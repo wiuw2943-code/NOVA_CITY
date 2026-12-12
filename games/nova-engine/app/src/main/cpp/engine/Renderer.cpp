@@ -779,6 +779,138 @@ void Renderer::drawBatches(const Mat4& vp, const Vec3& eye){
         glDrawArrays(GL_TRIANGLES,0,g.count);
     }
 }
+// 0.9.6 CGTE: upload a CPU mesh in batch vertex format (18 floats/vert).
+Renderer::BatchGroup Renderer::uploadBatchMesh(const std::vector<float>& data){
+    BatchGroup g; g.tex=0; g.count=(int)(data.size()/18);
+    glGenVertexArrays(1,&g.vao); glBindVertexArray(g.vao);
+    glGenBuffers(1,&g.vbo); glBindBuffer(GL_ARRAY_BUFFER,g.vbo);
+    glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)(data.size()*sizeof(float)),data.data(),GL_STATIC_DRAW);
+    const GLsizei stride=18*sizeof(float);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,(void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,(void*)(3*sizeof(float)));
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,(void*)(6*sizeof(float)));
+    glEnableVertexAttribArray(3); glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,stride,(void*)(8*sizeof(float)));
+    glEnableVertexAttribArray(4); glVertexAttribPointer(4,2,GL_FLOAT,GL_FALSE,stride,(void*)(12*sizeof(float)));
+    glEnableVertexAttribArray(5); glVertexAttribPointer(5,3,GL_FLOAT,GL_FALSE,stride,(void*)(14*sizeof(float)));
+    glEnableVertexAttribArray(6); glVertexAttribPointer(6,1,GL_FLOAT,GL_FALSE,stride,(void*)(17*sizeof(float)));
+    return g;
+}
+void Renderer::drawBatchGroup(const BatchGroup& g, const Mat4& vp, const Vec3& eye){
+    if(!batchProg_ || !g.vao || g.count<=0) return;
+    glUseProgram(batchProg_);
+    glUniformMatrix4fv(bVP_,1,GL_FALSE,vp.m);
+    glUniform3f(bLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
+    glUniform3f(bCam_,eye.x,eye.y,eye.z);
+    glUniform3f(bFog_,gFog[0],gFog[1],gFog[2]); glUniform1f(bFogDist_,gFogDist);
+    glUniform3f(bSun_,gSun[0],gSun[1],gSun[2]);
+    glUniform1f(bNight_,gNight);
+    glUniform1f(bTime_,gTime); glUniform1f(bRain_,rainF_); glUniform1f(bNightF_,gNight);
+    float lp[18]={0}; float lw[6]={0,0,0,0,0,0};
+    glUniform3fv(bLampPos_,6,lp); glUniform1fv(bLampW_,6,lw); glUniform1i(bLampN_,0);
+    glUniform1i(bTex_,0); glUniform1f(bUseTex_,0.0f);
+    glBindVertexArray(g.vao);
+    glDrawArrays(GL_TRIANGLES,0,g.count);
+}
+void Renderer::drawChunkDebug(const Mat4& vp, const RenderState& st){
+    // Tier colours: PERMANENT gold, ACTIVE green, SEMI yellow, UNLOADED grey.
+    const ChunkManager* mgr = st.demoMode==1 && st.terrain ? &st.terrain->chunks
+                            : (worldPtr_ ? &worldPtr_->chunks : nullptr);
+    if(!mgr) return;
+    int pcx=chunkCoord(st.playerPos.x), pcz=chunkCoord(st.playerPos.z);
+    int R=mgr->cfg.semiR+1;
+    for(int cz=pcz-R;cz<=pcz+R;cz++) for(int cx=pcx-R;cx<=pcx+R;cx++){
+        ChunkTier t=mgr->tierAt(cx,cz,pcx,pcz);
+        float col[4]={0.5f,0.5f,0.5f,1};
+        if(t==ChunkTier::PERMANENT){ col[0]=1.0f;col[1]=0.8f;col[2]=0.15f; }
+        else if(t==ChunkTier::ACTIVE){ col[0]=0.2f;col[1]=1.0f;col[2]=0.3f; }
+        else if(t==ChunkTier::SEMI){ col[0]=1.0f;col[1]=1.0f;col[2]=0.2f; }
+        float x0=cx*CHUNK_SIZE, z0=cz*CHUNK_SIZE;
+        float gy=0.3f;
+        if(st.demoMode==1&&st.terrain) gy=st.terrain->heightAt(x0+32,z0+32)+0.4f;
+        else if(st.demoMode==2&&st.voxel) gy=st.voxel->groundHeightAt(x0+32,z0+32)+0.15f;
+        drawBoxE(vp,Mat4::translation(x0+32,gy,z0+0.15f)*Mat4::scale(64,0.15f,0.3f),col,TEX_NONE,1,0.8f,col);
+        drawBoxE(vp,Mat4::translation(x0+32,gy,z0+63.85f)*Mat4::scale(64,0.15f,0.3f),col,TEX_NONE,1,0.8f,col);
+        drawBoxE(vp,Mat4::translation(x0+0.15f,gy,z0+32)*Mat4::scale(0.3f,0.15f,64),col,TEX_NONE,1,0.8f,col);
+        drawBoxE(vp,Mat4::translation(x0+63.85f,gy,z0+32)*Mat4::scale(0.3f,0.15f,64),col,TEX_NONE,1,0.8f,col);
+    }
+}
+void Renderer::drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st){
+    if(st.demoMode==1 && st.terrain){
+        const Terrain& ter=*st.terrain;
+        int pcx=chunkCoord(st.playerPos.x), pcz=chunkCoord(st.playerPos.z);
+        int budget=2; // max chunk mesh builds per frame (anti-hitch, documented)
+        // drop buffers outside the semi ring (permanent chunks keep theirs)
+        for(auto it=terrainBufs_.begin();it!=terrainBufs_.end();){
+            int cx=(int)(it->first>>32)-32768, cz=(int)(it->first&0xffffffff)-32768;
+            if(ter.chunks.tierAt(cx,cz,pcx,pcz)==ChunkTier::UNLOADED){
+                if(it->second.vbo) glDeleteBuffers(1,&it->second.vbo);
+                if(it->second.vao) glDeleteVertexArrays(1,&it->second.vao);
+                terrainLod_.erase(it->first); it=terrainBufs_.erase(it);
+            } else ++it;
+        }
+        for(int cz=pcz-ter.chunks.cfg.semiR;cz<=pcz+ter.chunks.cfg.semiR;cz++)
+        for(int cx=pcx-ter.chunks.cfg.semiR;cx<=pcx+ter.chunks.cfg.semiR;cx++){
+            ChunkTier t=ter.chunks.tierAt(cx,cz,pcx,pcz);
+            if(t==ChunkTier::UNLOADED) continue;
+            int lod=(t==ChunkTier::SEMI)?8:2;
+            int64_t k=chunkKey(cx,cz);
+            auto it=terrainBufs_.find(k);
+            bool need=(it==terrainBufs_.end())||terrainLod_[k]!=lod;
+            if(need&&budget>0){
+                budget--;
+                if(it!=terrainBufs_.end()){ if(it->second.vbo) glDeleteBuffers(1,&it->second.vbo); if(it->second.vao) glDeleteVertexArrays(1,&it->second.vao); }
+                std::vector<float> mesh; ter.buildChunkMesh(cx,cz,lod,mesh);
+                terrainBufs_[k]=uploadBatchMesh(mesh); terrainLod_[k]=lod;
+            }
+            auto jt=terrainBufs_.find(k);
+            if(jt!=terrainBufs_.end()) drawBatchGroup(jt->second,vp,eye);
+        }
+        // water plane + scatter (trees/rocks/bushes) on ACTIVE chunks near player
+        { float wc[4]={0.1f,0.35f,0.6f,1};
+          drawBox(vp,Mat4::translation(Terrain::OX,Terrain::WATER_Y-0.06f,Terrain::OZ)*Mat4::scale(950,0.12f,950),wc); }
+        float trunk[4]={0.4f,0.28f,0.16f,1}, leaf[4]={0.22f,0.5f,0.2f,1}, rock[4]={0.5f,0.5f,0.52f,1};
+        std::vector<ScatterItem> sc;
+        for(int cz=pcz-2;cz<=pcz+2;cz++) for(int cx=pcx-2;cx<=pcx+2;cx++){
+            sc.clear(); ter.scatterForChunk(cx,cz,sc);
+            for(auto& s:sc){
+                float dx=s.pos.x-eye.x, dz=s.pos.z-eye.z; if(dx*dx+dz*dz>170*170) continue;
+                if(s.kind==0){ drawCyl(vp,Mat4::translation(s.pos.x,s.pos.y+1.1f*s.scale,s.pos.z)*Mat4::scale(0.35f*s.scale,2.2f*s.scale,0.35f*s.scale),trunk,TEX_WOOD);
+                               drawSphere(vp,Mat4::translation(s.pos.x,s.pos.y+3.0f*s.scale,s.pos.z)*Mat4::scale(2.6f*s.scale,2.2f*s.scale,2.6f*s.scale),leaf,TEX_NONE); }
+                else if(s.kind==1){ drawSphere(vp,Mat4::translation(s.pos.x,s.pos.y+0.3f*s.scale,s.pos.z)*Mat4::scale(1.4f*s.scale,0.9f*s.scale,1.2f*s.scale),rock,TEX_NONE); }
+                else { drawSphere(vp,Mat4::translation(s.pos.x,s.pos.y+0.4f*s.scale,s.pos.z)*Mat4::scale(1.1f*s.scale,0.8f*s.scale,1.1f*s.scale),leaf,TEX_NONE); }
+            }
+        }
+    } else if(st.demoMode==2 && st.voxel){
+        const VoxelWorld& vox=*st.voxel;
+        if(!voxelBufBuilt_ || voxelVerSeen_!=vox.version()){
+            if(voxelBuf_.vbo) glDeleteBuffers(1,&voxelBuf_.vbo);
+            if(voxelBuf_.vao) glDeleteVertexArrays(1,&voxelBuf_.vao);
+            std::vector<float> mesh; vox.buildMesh(mesh);
+            voxelBuf_=uploadBatchMesh(mesh); voxelBufBuilt_=true; voxelVerSeen_=vox.version();
+        }
+        drawBatchGroup(voxelBuf_,vp,eye);
+        // highlight targeted block (12 thin emissive edges)
+        Vec3 e2{st.playerPos.x,st.playerPos.y+st.eyeH,st.playerPos.z};
+        float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
+        Vec3 dir{std::sin(st.camYaw)*cp,sp,std::cos(st.camYaw)*cp};
+        VoxelHit h=vox.raycast(e2,dir,6.0f);
+        if(h.hit){
+            float hl[4]={1,1,1,1}; float bx=VoxelWorld::OX+h.bx, by=h.by, bz=VoxelWorld::OZ+h.bz;
+            for(int i=0;i<2;i++) for(int j=0;j<2;j++){
+                drawBoxE(vp,Mat4::translation(bx+0.5f,by+i,bz+j)*Mat4::scale(1.04f,0.05f,0.05f),hl,TEX_NONE,1,1.2f,hl);
+                drawBoxE(vp,Mat4::translation(bx+j,by+i,bz+0.5f)*Mat4::scale(0.05f,0.05f,1.04f),hl,TEX_NONE,1,1.2f,hl);
+                drawBoxE(vp,Mat4::translation(bx+i,by+0.5f,bz+j)*Mat4::scale(0.05f,1.04f,0.05f),hl,TEX_NONE,1,1.2f,hl);
+            }
+        }
+    }
+    if(!st.firstPerson){ // simple TP body so the demo reads in third person
+        float body[4]={0.2f,0.35f,0.8f,1}, skin[4]={0.85f,0.62f,0.45f,1};
+        Mat4 base=Mat4::translation(st.playerPos)*Mat4::rotationY(st.playerYaw);
+        drawBox(vp,base*Mat4::translation(0,0.95f,0)*Mat4::scale(0.55f,1.1f,0.3f),body);
+        drawBox(vp,base*Mat4::translation(0,1.72f,0)*Mat4::scale(0.34f,0.36f,0.34f),skin);
+    }
+    if(st.chunkDebug) drawChunkDebug(vp,st);
+}
 void Renderer::render(const RenderState& st, const World& world, const Skeleton& skel){
     if(!ready_) return;
     applyPendingQuality(); // 0.9.1: GL-thread application of setQuality() requests
@@ -952,6 +1084,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
     }
     glUseProgram(sceneProg_); glUniform3f(uCam_,eye.x,eye.y,eye.z);
+    if(st.demoMode!=0){ drawDemo(vp,eye,st); } else { // 0.9.6 CGTE demos replace the HK world draw
     if(!batchBuilt_ && !batchFailed_) buildBatches(world); // 0.9.1: one-time static batch bake
     if(!batchFailed_ && !batches_.empty()){
         drawBatches(vp, eye); // whole static world in <=TEX_COUNT draw calls (fog handles distance)
@@ -1335,6 +1468,8 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
             if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; dvm(gunBase*Mat4::translation(0,0.01f,0.3f+blen)*Mat4::scale(0.16f,0.16f,0.16f), fl); }
         }
     }
+    if(st.chunkDebug) drawChunkDebug(vp,st); // 0.9.6 tier overlay in HK game too
+    } // end HK world draw (skipped in CGTE demo modes)
     // --- MSAA resolve into sceneTex ---
     if (useMsaa) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER,msaaFbo_);

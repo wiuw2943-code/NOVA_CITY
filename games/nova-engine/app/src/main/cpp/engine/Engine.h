@@ -4,6 +4,8 @@
 #include "World.h"
 #include "Skeleton.h"
 #include "Physics.h"
+#include "Terrain.h"
+#include "Voxel.h"
 #include <string>
 #include <vector>
 #include <mutex>
@@ -38,12 +40,26 @@ public:
     void discard(const std::string& itemJson);   // 0.9.3: toss item forward (arc) -> ground loot
     void setWaypoint(float x,float z,bool on);   // 0.9.3: big-map waypoint marker
     void setPhoneOut(bool on);                   // 0.9.3: raise/lower phone viewmodel
+    // 0.9.6 CGTE engine demos: 0=HK game (default), 1=procedural terrain, 2=voxel blocks.
+    // Dormant modules: zero cost while mode==0. Entering a demo saves the HK
+    // position; leaving restores it. chunkDebug draws tier-coloured borders.
+    void setDemoMode(int mode, bool chunkDebug);
     std::string stateJson();
     std::string exportGameplayJson(); // currency/kills/bag/completed for Java to merge into save
 private:
     Renderer renderer_;
     Scene scene_;
     World world_;
+    // 0.9.6 CGTE dormant engine modules (terrain/chunks/voxel demos)
+    Terrain terrain_;
+    VoxelWorld voxel_;
+    int demoMode_{0};            // 0 HK, 1 terrain, 2 voxel
+    bool chunkDebug_{false};
+    Vec3 hkSavedPos_{}; bool hkPosSaved_{false};
+    bool demoFirePrev_{false};
+    int demoChunksLoaded_{0};
+    void demoStep(float dt);
+    float demoGroundAt(float x, float z) const;
     Skeleton skeleton_;
     Body player_;
     bool initialized_{false};

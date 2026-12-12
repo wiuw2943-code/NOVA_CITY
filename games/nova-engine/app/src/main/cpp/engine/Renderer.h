@@ -3,6 +3,9 @@
 #include "Math.h"
 #include "World.h"
 #include "Skeleton.h"
+#include "Terrain.h"
+#include "Voxel.h"
+#include <unordered_map>
 namespace nova {
 struct RenderState {
     float time{0};
@@ -39,6 +42,11 @@ struct RenderState {
     float eyeH{1.62f};  // eye height above feet by stance
     float lean{0};      // lean offset in metres (right+), wall-clamped by Engine
     bool dive{false};   // mid-dive (sprint+prone lunge)
+    // 0.9.6 CGTE engine demos (dormant unless demoMode != 0)
+    int demoMode{0};        // 0 HK game, 1 procedural terrain, 2 voxel blocks
+    bool chunkDebug{false}; // tier-coloured chunk borders
+    const Terrain* terrain{nullptr};
+    const VoxelWorld* voxel{nullptr};
 };
 // Procedural texture ids (generated in C++, no asset files)
 enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_SIGN8=20, TEX_SIGN9=21, TEX_SIGN10=22, TEX_SIGN11=23, TEX_SIGN12=24, TEX_SIGN13=25, TEX_SIGN14=26, TEX_SIGN15=27, TEX_COUNT=28 }; // 0.9: +dirt/tile/8 signs; 0.9.4: 16 Traditional Chinese neon signs (Signs.h, generated)
@@ -108,6 +116,14 @@ private:
     void drawGlass(float x, float y, float w, float h, float r, float g, float b, float a, float t, bool blur);
     void blit(GLuint tex);
     void blurPass(GLuint src, GLuint dstFbo, int w, int h, float dx, float dy);
+    // 0.9.6 CGTE demo rendering (terrain chunk meshes + voxel mesh, batch format)
+    std::unordered_map<int64_t, BatchGroup> terrainBufs_;
+    std::unordered_map<int64_t, int> terrainLod_;
+    BatchGroup voxelBuf_; bool voxelBufBuilt_{false}; int voxelVerSeen_{-1};
+    void drawBatchGroup(const BatchGroup& g, const Mat4& vp, const Vec3& eye);
+    BatchGroup uploadBatchMesh(const std::vector<float>& data);
+    void drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st);
+    void drawChunkDebug(const Mat4& vp, const RenderState& st);
     void drawVehicle(const Mat4& vp, const Vehicle& c);
     void drawPed(const Mat4& vp, const Ped& p, float time);
 };

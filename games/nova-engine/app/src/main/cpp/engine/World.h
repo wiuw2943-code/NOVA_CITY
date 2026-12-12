@@ -1,5 +1,6 @@
 #pragma once
 #include "Math.h"
+#include "Chunk.h"
 #include <vector>
 #include <string>
 namespace nova {
@@ -155,6 +156,13 @@ public:
     void updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos, Vec3 playerVel,
                      const Vehicle* car);
     void addProp(float x, float z, int kind);
+    // 0.9.6 CGTE chunk ticking tiers: PERMANENT chunks (spawn + shops) always
+    // tick; ACTIVE full tick; SEMI tick every 4th frame (4x dt); UNLOADED
+    // frozen in place (state preserved, resumes on return). Engine sets
+    // chunkPlayerPos each step. Radii from ChunkConfig (quality-scaled in Engine).
+    ChunkManager chunks;
+    Vec3 chunkPlayerPos{};
+    int tickFrame{0};
     Vehicle policeCar;
     int drivingIdx{-1}; // index into vehicles, -1 on foot
     bool driving() const { return drivingIdx>=0; }

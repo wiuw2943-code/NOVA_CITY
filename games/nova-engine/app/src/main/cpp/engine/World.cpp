@@ -511,6 +511,9 @@ void World::build() {
     shop(0,-852,"gun","槍店·旺角"); shop(0,628,"store","便利店·中環"); shop(420,588,"clinic","診所·灣仔");
     shop(-560,-852,"car","車行·深水埗"); shop(40,-592,"clothes","服裝店·尖沙咀"); shop(-80,-572,"pharm","藥房·尖沙咀");
     shop(-160,-612,"safe","安全屋·尖沙咀"); shop(-600,-852,"garage","車庫·深水埗");
+    // 0.9.6 CGTE chunk tiers: spawn + every shop chunk is PERMANENT （永久刷新）
+    chunks.keepActiveAt(20, -525);
+    for (auto& s : shops) chunks.keepActiveAt(s.x, s.z);
     // ===== vehicles =====
     auto addCar=[&](float x,float z,float yaw,const char* type,const char* name,float r,float g,float b,float ms,bool pol=false,bool traf=false){
         Vehicle v; v.pos={x,0,z}; v.yaw=yaw; v.type=type; v.name=name; v.color[0]=r;v.color[1]=g;v.color[2]=b;v.color[3]=1; v.maxSpeed=ms; v.police=pol; v.traffic=traf; vehicles.push_back(v);
@@ -721,10 +724,16 @@ void World::updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos,
     // farther than 80m from the player are skipped entirely (zero per-frame
     // cost); the active set is capped by construction (~70 props in the world).
     const float GRAV = -22.0f;
+    tickFrame++;
     AABB playerBox = AABB::fromCenterHalf({playerPos.x, playerPos.y + 0.9f, playerPos.z}, {0.45f, 0.9f, 0.45f});
     for (auto& p : props) {
+        // 0.9.6 chunk tiers (supersedes the flat 80m LOD): UNLOADED chunks are
+        // frozen in place (state preserved, resume on return); SEMI chunks
+        // integrate every 4th frame with 4x dt; PERMANENT always integrates.
+        ChunkTier tier = chunks.tierAtPos(p.pos.x, p.pos.z, playerPos.x, playerPos.z);
+        if (!ChunkManager::shouldTick(tier, tickFrame)) continue;
+        float pdt = ChunkManager::tickDt(tier, dt);
         float dx = p.pos.x - playerPos.x, dz = p.pos.z - playerPos.z;
-        if (dx * dx + dz * dz > 80.0f * 80.0f) continue; // physics LOD sleep
         // --- interaction impulses (wake on contact) ---
         if (!car && p.box().overlaps(playerBox)) {
             float sp = std::sqrt(playerVel.x * playerVel.x + playerVel.z * playerVel.z);
@@ -756,20 +765,20 @@ void World::updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos,
         if (p.inWater) {
             // Buoyancy: spring toward floating depth + heavy damping (bobbing).
             float floatY = WATER_Y - p.half.y * 0.4f;
-            p.vel.y += ((floatY - p.pos.y) * 14.0f - p.vel.y * 3.5f) * dt;
-            p.vel.x *= std::exp(-2.2f * dt); p.vel.z *= std::exp(-2.2f * dt);
+            p.vel.y += ((floatY - p.pos.y) * 14.0f - p.vel.y * 3.5f) * pdt;
+            p.vel.x *= std::exp(-2.2f * pdt); p.vel.z *= std::exp(-2.2f * pdt);
         } else {
-            p.vel.y += GRAV * dt;
+            p.vel.y += GRAV * pdt;
             p.vel.y = std::max(p.vel.y, -30.0f);
         }
-        p.pos += p.vel * dt;
-        p.yaw += p.yawVel * dt;
-        p.yawVel *= std::exp(-2.5f * dt);
+        p.pos += p.vel * pdt;
+        p.yaw += p.yawVel * pdt;
+        p.yawVel *= std::exp(-2.5f * pdt);
         // Tilt springs back upright (cones with tipTarget settle lying down).
         float tipT = p.tipTarget;
-        p.tiltVX += ((tipT - p.tiltX) * 26.0f - p.tiltVX * 6.0f) * dt;
-        p.tiltVZ += ((0.0f - p.tiltZ) * 26.0f - p.tiltVZ * 6.0f) * dt;
-        p.tiltX += p.tiltVX * dt; p.tiltZ += p.tiltVZ * dt;
+        p.tiltVX += ((tipT - p.tiltX) * 26.0f - p.tiltVX * 6.0f) * pdt;
+        p.tiltVZ += ((0.0f - p.tiltZ) * 26.0f - p.tiltVZ * 6.0f) * pdt;
+        p.tiltX += p.tiltVX * pdt; p.tiltZ += p.tiltVZ * pdt;
         // --- ground (y=0 plane + solid tops under the prop) ---
         float gy = 0.0f;
         for (const auto& s : cols) {
@@ -783,7 +792,7 @@ void World::updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos,
             if (p.vel.y < -0.9f) p.vel.y = -p.vel.y * p.restitution; // bounce
             else p.vel.y = 0;
             float fric = p.kind == 2 ? 3.5f : 5.0f; // cones slide a bit more
-            p.vel.x *= std::exp(-fric * dt); p.vel.z *= std::exp(-fric * dt);
+            p.vel.x *= std::exp(-fric * pdt); p.vel.z *= std::exp(-fric * pdt);
         }
         // --- walls: axis push-out with restitution on the normal component ---
         for (const auto& s : cols) {
@@ -802,7 +811,7 @@ void World::updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos,
         // --- sleep when settled ---
         float sp2 = p.vel.length();
         if (grounded && sp2 < 0.12f && std::abs(p.yawVel) < 0.1f) {
-            p.sleepT += dt;
+            p.sleepT += pdt;
             if (p.sleepT > 0.6f) { p.sleeping = true; p.vel = {}; p.yawVel = 0; }
         } else p.sleepT = 0;
     }
@@ -854,9 +863,14 @@ void World::update(float dt) {
         auto& v=vehicles[i];
         if(!v.traffic) continue;
         if((int)i==drivingIdx) continue;
+        // 0.9.6 chunk tiers: traffic in UNLOADED chunks freezes in place
+        // (state preserved, resumes on return); SEMI moves every 4th frame.
+        ChunkTier vtier = chunks.tierAtPos(v.pos.x, v.pos.z, chunkPlayerPos.x, chunkPlayerPos.z);
+        if (!ChunkManager::shouldTick(vtier, tickFrame)) continue;
+        float vdt = ChunkManager::tickDt(vtier, dt);
         v.speed = v.type=="ferry"?8.0f:(v.type=="tram"?10.0f:12.0f);
         // 0.9.4 timetable feel: trams dwell 3s at stops, ferry dwells 4s at piers
-        if (v.dwellT > 0) { v.dwellT -= dt; v.speed = 0; }
+        if (v.dwellT > 0) { v.dwellT -= vdt; v.speed = 0; }
         else if (v.type=="tram") {
             static const float stops[4] = {-360,-120,120,360};
             for (int si=0;si<4;si++) if (std::abs(v.pos.x-stops[si])<3.0f && v.lastStop!=si) { v.dwellT=3.0f; v.lastStop=si; v.speed=0; break; }
@@ -864,14 +878,14 @@ void World::update(float dt) {
         } else if (v.type=="ferry") {
             if (std::abs(std::abs(v.pos.z)-460.0f)<4.0f && v.lastStop!= (v.pos.z>0?1:0)) { v.dwellT=4.0f; v.lastStop=(v.pos.z>0?1:0); v.speed=0; }
         }
-        v.pos.x += std::sin(v.yaw)*v.speed*dt;
-        v.pos.z += std::cos(v.yaw)*v.speed*dt;
+        v.pos.x += std::sin(v.yaw)*v.speed*vdt;
+        v.pos.z += std::cos(v.yaw)*v.speed*vdt;
         // 0.9 route bounds per traffic type (tram: island shore; ferry: harbour crossing; cars: map)
         if(v.type=="tram"){ if(v.pos.x>520||v.pos.x<-520) v.yaw += 3.14159f; v.pos.x=clampf(v.pos.x,-540,540); v.pos.z=545; }
         else if(v.type=="ferry"){ if(v.pos.z>462||v.pos.z<-462) v.yaw += 3.14159f; v.pos.z=clampf(v.pos.z,-470,470); v.pos.x=-300; }
         else { if(v.pos.x>1450||v.pos.x<-1450||v.pos.z>1650||v.pos.z<-1550) v.yaw += 3.14159f;
                v.pos.x=clampf(v.pos.x,-1470,1470); v.pos.z=clampf(v.pos.z,-1570,1670); }
-        v.wheelRot += v.speed*dt*2.5f;
+        v.wheelRot += v.speed*vdt*2.5f;
         // 0.9.5 traffic stops instead of passing through parked/player cars:
         // if the scripted move overlaps another vehicle, back out and dwell.
         if(v.speed>0){
@@ -879,7 +893,7 @@ void World::update(float dt) {
             for(size_t j=0;j<vehicles.size();j++){
                 if(j==i) continue;
                 if(!tb.overlaps(vehicles[j].box())) continue;
-                v.pos.x-=std::sin(v.yaw)*v.speed*dt; v.pos.z-=std::cos(v.yaw)*v.speed*dt;
+                v.pos.x-=std::sin(v.yaw)*v.speed*vdt; v.pos.z-=std::cos(v.yaw)*v.speed*vdt;
                 v.dwellT=std::max(v.dwellT,1.0f); v.speed=0;
                 break;
             }

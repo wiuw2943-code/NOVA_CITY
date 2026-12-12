@@ -41,4 +41,6 @@ public class NativeBridge {
     public static native void nativeDiscard(String itemJson);
     public static native void nativeSetWaypoint(float x, float z, boolean on);
     public static native void nativeSetPhoneOut(boolean on);
+    // 0.9.6 CGTE engine demos: 0=HK game, 1=procedural terrain, 2=voxel blocks
+    public static native void nativeSetDemoMode(int mode, boolean chunkDebug);
 }

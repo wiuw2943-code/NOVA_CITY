@@ -237,6 +237,7 @@ void Engine::setSettings(float sens,bool invertY,bool invertMove,const char* qua
     sens_=sens; invertY_=invertY; invertMove_=invertMove; quality_=quality?quality:"balanced";
     glassBlur_=glassBlur && quality_!="smooth"; firstPerson_=firstPerson;
     qualityTier_ = quality_=="smooth"?0:(quality_=="hd"?2:1);
+    world_.chunks.cfg = ChunkConfig::forQuality(qualityTier_); // 0.9.6 chunk tier radii by quality
     renderer_.setQuality(qualityTier_);
 }
 void Engine::setSettingsEx(float sens,float sensAds,float gyroSens,float gyroSensAds,float joySens,float joyDeadzone,
@@ -545,7 +546,94 @@ void Engine::updateMission(float dt){
         NOVA_LOGI("mission %s complete", m->id.c_str());
     }
 }
+void Engine::setDemoMode(int mode, bool chunkDebug){
+    chunkDebug_ = chunkDebug;
+    if (mode == demoMode_) return;
+    if (mode != 0 && demoMode_ == 0) { // entering a demo: remember HK spot
+        hkSavedPos_ = player_.pos; hkPosSaved_ = true;
+        world_.drivingIdx = -1; carAnimT_ = -1;
+    }
+    demoMode_ = mode;
+    player_.vel = {}; player_.grounded = false; stance_ = 0; player_.half.y = 0.9f;
+    if (mode == 1) {
+        terrain_.chunks.keepActiveAt(Terrain::OX, Terrain::OZ); // spawn chunk = PERMANENT
+        player_.pos = {Terrain::OX, terrain_.heightAt(Terrain::OX, Terrain::OZ) + 0.1f, Terrain::OZ};
+        NOVA_LOGI("demo: procedural terrain on");
+    } else if (mode == 2) {
+        if (!voxel_.generated()) voxel_.generate();
+        float cx = VoxelWorld::OX + 40.0f, cz = VoxelWorld::OZ + 40.0f;
+        player_.pos = {cx, voxel_.groundHeightAt(cx, cz) + 0.1f, cz};
+        NOVA_LOGI("demo: voxel blocks on");
+    } else if (hkPosSaved_) {
+        placePlayer(hkSavedPos_); hkPosSaved_ = false;
+        NOVA_LOGI("demo off: back to HK");
+    }
+}
+float Engine::demoGroundAt(float x, float z) const {
+    if (demoMode_ == 1) return terrain_.heightAt(x, z);
+    if (demoMode_ == 2) return voxel_.groundHeightAt(x, z);
+    return 0.0f;
+}
+void Engine::demoStep(float dt){
+    // Minimal on-foot controller for engine demos: same NOVA movement
+    // convention as the HK game (F=(sin,cos), R=(-cos,sin)), velocity
+    // accel/friction, gravity, jump; ground from the active module.
+    dayTime_ += dt / 60.0f; if (dayTime_ >= 24) dayTime_ -= 24;
+    float fwd = -joyY_, right = joyX_;
+    if (invertMove_) fwd = -fwd;
+    float len = std::sqrt(fwd * fwd + right * right);
+    float speed = len > 0.92f ? 9.0f : 5.5f; // demo sprint = full stick push
+    Vec3 wish{0, 0, 0};
+    if (len > 0.05f) {
+        float s = std::sin(camYaw_), c = std::cos(camYaw_);
+        Vec3 w{fwd * s + right * (-c), 0, fwd * c + right * s};
+        float wl = std::max(0.001f, w.length()); wish = {w.x / wl, 0, w.z / wl};
+        playerYaw_ = firstPerson_ ? camYaw_ : std::atan2(w.x, w.z);
+        animState_ = speed > 6 ? 2 : 1;
+    } else { animState_ = 0; if (firstPerson_) playerYaw_ = camYaw_; }
+    Vec3 target{wish.x * speed * std::min(1.0f, len), 0, wish.z * speed * std::min(1.0f, len)};
+    if (len <= 0.05f) target = {0, 0, 0};
+    float accel = player_.grounded ? 26.0f : 6.0f;
+    float dvx = target.x - player_.vel.x, dvz = target.z - player_.vel.z;
+    float dvLen = std::sqrt(dvx * dvx + dvz * dvz), maxDv = accel * dt;
+    if (dvLen > maxDv && dvLen > 0.001f) { dvx *= maxDv / dvLen; dvz *= maxDv / dvLen; }
+    player_.vel.x += dvx; player_.vel.z += dvz;
+    if (jumpQueued_ && player_.grounded) { player_.vel.y = 8.5f; player_.grounded = false; }
+    jumpQueued_ = false;
+    player_.vel.y = std::max(player_.vel.y - 22.0f * dt, -38.0f);
+    player_.pos.x += player_.vel.x * dt;
+    player_.pos.z += player_.vel.z * dt;
+    player_.pos.y += player_.vel.y * dt;
+    float g = demoGroundAt(player_.pos.x, player_.pos.z);
+    if (player_.pos.y <= g) { player_.pos.y = g; player_.vel.y = 0; player_.grounded = true; }
+    else player_.grounded = false;
+    if (!player_.grounded) animState_ = 3;
+    promptCode_ = 0;
+    if (demoMode_ == 1) {
+        std::vector<int64_t> dropped;
+        auto todo = terrain_.update(player_.pos.x, player_.pos.z, qualityTier_, 2, dropped);
+        (void)todo; // Renderer syncs GL buffers from terrain_ each frame (same budget)
+        demoChunksLoaded_ = (int)terrain_.loadedCount();
+    } else if (demoMode_ == 2) {
+        // dig = fire button edge, place = interact button edge (existing HUD buttons)
+        Vec3 eye{player_.pos.x, player_.pos.y + stanceEye(), player_.pos.z};
+        float cp = std::cos(fpPitch_), sp = std::sin(fpPitch_);
+        Vec3 dir{std::sin(camYaw_) * cp, sp, std::cos(camYaw_) * cp};
+        if (firing_ && !demoFirePrev_) {
+            VoxelHit h = voxel_.raycast(eye, dir, 6.0f);
+            if (h.hit && h.by > 0) voxel_.set(h.bx, h.by, h.bz, BLK_AIR);
+        }
+        if (actPressed_) {
+            VoxelHit h = voxel_.raycast(eye, dir, 6.0f);
+            if (h.hit) voxel_.set(h.bx + h.nx, h.by + h.ny, h.bz + h.nz, BLK_PLANK);
+        }
+    }
+    demoFirePrev_ = firing_;
+    actPressed_ = false;
+}
 void Engine::step(float dt){
+    if (demoMode_ != 0) { demoStep(dt); return; } // 0.9.6 demos bypass HK gameplay entirely
+    world_.chunkPlayerPos = player_.pos; // 0.9.6 chunk tiers for traffic/props
     world_.update(dt);
     dayTime_ += dt/60.0f; if(dayTime_>=24) dayTime_-=24; // 1 game hour per real minute
     weatherT_-=dt; if(weatherT_<=0){ weatherT_=120+rnd()*120; rain_ = rnd()<0.3f; }
@@ -959,6 +1047,8 @@ void Engine::frame(float dt){
     // 0.9.4 stance/lean: eye height by stance; lean offset (m, right+) clamped
     // by sampling the lean path against colliders so the eye never enters a wall.
     st.stance=stance_; st.eyeH=stanceEye(); st.dive=diveT_>=0;
+    st.demoMode=demoMode_; st.chunkDebug=chunkDebug_; // 0.9.6 CGTE demos
+    st.terrain=&terrain_; st.voxel=&voxel_;
     {
         float want = leanAmt_*0.4f;
         float rx=-std::cos(camYaw_), rz=std::sin(camYaw_); // right=( -cos, sin )
@@ -996,6 +1086,7 @@ std::string Engine::stateJson(){
     addi("onBridge",(world_.driving()&&std::abs(player_.pos.x)<12.0f&&std::abs(player_.pos.z)<500.0f)?1:0);
     addi("phoneOut",phoneOut_?1:0); addi("wpOn",wpOn_?1:0); addf("wpX",wpX_); addf("wpZ",wpZ_);
     addf("dayTime",dayTime_); addi("rain",rain_?1:0); addf("crashVol",crashVol_);
+    addi("demoMode",demoMode_); addi("demoChunks",demoChunksLoaded_); addi("chunkDebug",chunkDebug_?1:0);
     { const Vehicle* cc=world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr; addf("carHp",cc?cc->hp:100); }
     o+="\"shop\":\""+pendingShop_+"\","; pendingShop_="";
     o+="\"sound\":\""+soundEvent_+"\","; soundEvent_="";

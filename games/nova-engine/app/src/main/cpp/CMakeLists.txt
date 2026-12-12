@@ -13,6 +13,8 @@ add_library(nova_engine SHARED
     engine/Scene.cpp
     engine/Skeleton.cpp
     engine/World.cpp
+    engine/Terrain.cpp
+    engine/Voxel.cpp
 )
 target_include_directories(nova_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_options(nova_engine PRIVATE -Wall -Wextra -O2)

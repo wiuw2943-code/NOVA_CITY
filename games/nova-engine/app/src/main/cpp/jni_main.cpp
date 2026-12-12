@@ -72,4 +72,7 @@ JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetWaypoint(JNIEn
 JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetPhoneOut(JNIEnv*, jobject, jboolean on){
     g_engine.setPhoneOut(on==JNI_TRUE);
 }
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetDemoMode(JNIEnv*, jobject, jint mode, jboolean chunkDebug){
+    g_engine.setDemoMode((int)mode, chunkDebug==JNI_TRUE);
+}
 } // extern C

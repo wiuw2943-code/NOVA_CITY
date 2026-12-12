@@ -25,8 +25,10 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=15;
+    public int saveVersion=16;
     public boolean touchDebug=false; // 0.9.4: on-screen touch pointer debug readout
+    // 0.9.6 CGTE engine demos (dormant modules; absent in old saves -> all off)
+    public boolean demoTerrain=false, demoVoxel=false, chunkDebug=false;
     // 0.9.3: big-map waypoint (absent in old saves -> no waypoint)
     public double waypointX=0, waypointZ=0; public boolean hasWaypoint=false;
     public long currency=20000;
@@ -97,6 +99,7 @@ public class SaveManager {
             se.put("gyroSteer",gyroSteer); se.put("gyroInvert",gyroInvert);
             se.put("npcsEnabled",npcsEnabled); // 0.9.1
             se.put("touchDebug",touchDebug); // 0.9.4
+            se.put("demoTerrain",demoTerrain); se.put("demoVoxel",demoVoxel); se.put("chunkDebug",chunkDebug); // 0.9.6 CGTE demos
             o.put("settings",se);
             FileOutputStream fos=new FileOutputStream(file); fos.write(o.toString().getBytes("UTF-8")); fos.close();
         }catch(Exception ignored){}
@@ -152,6 +155,7 @@ public class SaveManager {
                 gyroSteer=se.optBoolean("gyroSteer",gyroSteer); gyroInvert=se.optBoolean("gyroInvert",gyroInvert);
                 npcsEnabled=se.optBoolean("npcsEnabled",npcsEnabled); // 0.9.1, absent in old saves -> stays false
                 touchDebug=se.optBoolean("touchDebug",touchDebug); // 0.9.4, absent -> false
+                demoTerrain=se.optBoolean("demoTerrain",demoTerrain); demoVoxel=se.optBoolean("demoVoxel",demoVoxel); chunkDebug=se.optBoolean("chunkDebug",chunkDebug); // 0.9.6, absent -> off
                 if(se.has("buttonLayoutJson")) buttonLayoutJson=se.optString("buttonLayoutJson","");
                 else if(se.has("buttonLayout")&&!se.isNull("buttonLayout")) buttonLayoutJson=se.getJSONObject("buttonLayout").toString(); // web layout import
             }
@@ -179,7 +183,7 @@ public class SaveManager {
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=15; // 0.9.5: no new save fields (lighting/touch/vehicle-collision fixes only); everything preserved
+            saveVersion=16; // 0.9.6 CGTE: demo toggles added (default off); everything else preserved
             return true;
         }catch(Exception e){ return false; }
     }

@@ -53,7 +53,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.4"; public static final int VERSION_CODE=14;
+    public static final String VERSION="0.9.6"; public static final int VERSION_CODE=16;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
@@ -212,6 +212,7 @@ public class MainActivity extends Activity {
         boolean effGlass = save.glassBlur && !safeMode;
         try{ NativeBridge.nativeSetSafeMode(safeMode); }catch(Throwable ignored){}
         try{ NativeBridge.nativeSetNpcsEnabled(save.npcsEnabled); }catch(Throwable ignored){}
+        try{ NativeBridge.nativeSetDemoMode(save.demoTerrain?1:(save.demoVoxel?2:0), save.chunkDebug); }catch(Throwable ignored){} // 0.9.6 CGTE demos
         NativeBridge.nativeSetSettingsEx(save.sens, save.sensAds, save.gyroSens, save.gyroSensAds,
             save.joySens, save.joyDeadzone, hasGyro?save.gyroMode:0, save.gyroSteer, save.gyroInvert,
             save.invertY, save.invertMove, effQuality, effGlass, save.firstPerson);
@@ -761,7 +762,7 @@ public class MainActivity extends Activity {
             b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ onHomeMenu(it[1]); } });
         }
         homeScreen.addView(menu,lp(340,-2,Gravity.LEFT|Gravity.CENTER_VERTICAL,34,40,0,0));
-        TextView ver=mkText("v"+VERSION+" · NOVA C++ 引擎 · JER-AN20 全面屏 · 陀螺仪瞄准 · 第一/第三人称",12,Color.WHITE);
+        TextView ver=mkText("CGTE Engine v"+VERSION+" · JER-AN20 全面屏 · 陀螺仪瞄准 · 第一/第三人称",12,Color.WHITE);
         ver.setShadowLayer(8,0,2,Color.BLACK);
         homeScreen.addView(ver,lp(-2,-2,Gravity.BOTTOM|Gravity.LEFT,36,0,0,16));
         root.addView(homeScreen,new FrameLayout.LayoutParams(-1,-1));
@@ -1152,6 +1153,11 @@ public class MainActivity extends Activity {
         final CheckBox glassCb=new CheckBox(this); glassCb.setText("液态玻璃真模糊+折射（关=假玻璃省电）"); glassCb.setTextColor(Color.WHITE); glassCb.setChecked(save.glassBlur); subBody.addView(glassCb);
         final CheckBox npcCb=new CheckBox(this); npcCb.setText("行人/NPC（测试版默认关，测地图时关着更流畅）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.1
         final CheckBox touchCb=new CheckBox(this); touchCb.setText("触控调试（显示指针ID/区域，截图反馈用）"); touchCb.setTextColor(Color.WHITE); touchCb.setChecked(save.touchDebug); subBody.addView(touchCb); // 0.9.4
+        // 0.9.6 CGTE engine demo section (dormant modules, default off)
+        subBody.addView(rowText("CGTE Engine 0.9.6 · 引擎演示（通用模块，默认关）"));
+        final CheckBox terCb=new CheckBox(this); terCb.setText("程序地形测试（种子地形岛，区块流式加载）"); terCb.setTextColor(Color.WHITE); terCb.setChecked(save.demoTerrain); subBody.addView(terCb);
+        final CheckBox voxCb=new CheckBox(this); voxCb.setText("方块测试（开火键挖方块，互动键放方块）"); voxCb.setTextColor(Color.WHITE); voxCb.setChecked(save.demoVoxel); subBody.addView(voxCb);
+        final CheckBox dbgCb=new CheckBox(this); dbgCb.setText("区块调试显示（金=永久/绿=活跃/黄=半刷新/灰=卸载）"); dbgCb.setTextColor(Color.WHITE); dbgCb.setChecked(save.chunkDebug); subBody.addView(dbgCb);
         subBody.addView(rowText("更新服务器地址（version.json）"));
         final EditText urlEt=new EditText(this); urlEt.setText(save.updateUrl); urlEt.setTextColor(Color.WHITE); subBody.addView(urlEt);
         Button saveBtn=rowBtn("保存设置");
@@ -1161,6 +1167,7 @@ public class MainActivity extends Activity {
             save.gyroSteer=gyroSteerCb.isChecked(); save.gyroInvert=gyroInvCb.isChecked();
             save.npcsEnabled=npcCb.isChecked(); // 0.9.1
             save.touchDebug=touchCb.isChecked(); if(hudTouch!=null) hudTouch.setVisibility(save.touchDebug?View.VISIBLE:View.GONE); // 0.9.4
+            save.demoTerrain=terCb.isChecked(); save.demoVoxel=voxCb.isChecked(); save.chunkDebug=dbgCb.isChecked(); // 0.9.6 CGTE demos
             String u=urlEt.getText().toString().trim(); if(u.length()>0) save.updateUrl=u;
             save.save(); pushSettingsToNative(); toast("设置已保存"); } });
         subBody.addView(saveBtn);
@@ -1182,7 +1189,7 @@ public class MainActivity extends Activity {
             boolean ok=save.importText(saveEt.getText().toString());
             if(ok){ layoutObj=null; applyLayout(); pushSaveToNative(); toast("导入成功，账号数据已迁移"); showSettings(); } else toast("导入失败：格式不对"); } });
         srow.addView(exp); srow.addView(imp); subBody.addView(srow);
-        subBody.addView(rowText("版本 v"+VERSION+" NOVA C++ 引擎 · 适配华为 Nova 7 Pro (JER-AN20) · 陀螺仪："+(hasGyro?"可用":"无")));
+        subBody.addView(rowText("CGTE Engine v"+VERSION+"（原 NOVA ENGINE）· 适配华为 Nova 7 Pro (JER-AN20) · 陀螺仪："+(hasGyro?"可用":"无")+" · License: MIT"));
     }
 
     // ---------- sounds (generated wav + SoundPool) ----------
