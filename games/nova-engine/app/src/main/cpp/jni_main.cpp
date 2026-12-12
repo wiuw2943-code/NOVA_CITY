@@ -1,0 +1,60 @@
+#include <jni.h>
+#include <string>
+#include "engine/Engine.h"
+static nova::Engine g_engine;
+static std::string j2s(JNIEnv* env, jstring s){
+    if(!s) return "";
+    const char* c=env->GetStringUTFChars(s,nullptr);
+    std::string r=c?c:"";
+    if(c) env->ReleaseStringUTFChars(s,c);
+    return r;
+}
+extern "C" {
+JNIEXPORT jboolean JNICALL Java_com_nova_engine_NativeBridge_nativeInit(JNIEnv*, jobject, jint w, jint h){
+    return g_engine.initGL(w,h) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeResize(JNIEnv*, jobject, jint w, jint h){
+    g_engine.resize(w,h);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeFrame(JNIEnv*, jobject, jfloat dt){
+    g_engine.frame(dt);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeShutdown(JNIEnv*, jobject){
+    g_engine.shutdown();
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetJoy(JNIEnv*, jobject, jfloat x, jfloat y){
+    g_engine.setJoy(x,y);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeLook(JNIEnv*, jobject, jfloat dx, jfloat dy){
+    g_engine.look(dx,dy);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetBtn(JNIEnv* env, jobject, jstring id, jboolean down){
+    g_engine.setBtn(j2s(env,id).c_str(), down==JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeAction(JNIEnv* env, jobject, jstring id){
+    g_engine.action(j2s(env,id).c_str());
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetSettings(JNIEnv* env, jobject, jfloat sens, jboolean invertY, jboolean invertMove, jstring quality, jboolean glassBlur, jboolean firstPerson){
+    g_engine.setSettings(sens, invertY==JNI_TRUE, invertMove==JNI_TRUE, j2s(env,quality).c_str(), glassBlur==JNI_TRUE, firstPerson==JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetSettingsEx(JNIEnv* env, jobject, jfloat sens, jfloat sensAds, jfloat gyroSens, jfloat gyroSensAds, jfloat joySens, jfloat joyDeadzone, jint gyroMode, jboolean gyroSteer, jboolean gyroInvert, jboolean invertY, jboolean invertMove, jstring quality, jboolean glassBlur, jboolean firstPerson){
+    g_engine.setSettingsEx(sens, sensAds, gyroSens, gyroSensAds, joySens, joyDeadzone, (int)gyroMode,
+        gyroSteer==JNI_TRUE, gyroInvert==JNI_TRUE, invertY==JNI_TRUE, invertMove==JNI_TRUE,
+        j2s(env,quality).c_str(), glassBlur==JNI_TRUE, firstPerson==JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeGyro(JNIEnv*, jobject, jfloat wx, jfloat wy, jfloat wz, jfloat dt){
+    g_engine.gyro(wx, wy, wz, dt);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeApplySave(JNIEnv* env, jobject, jstring json){
+    g_engine.applySaveJson(j2s(env,json));
+}
+JNIEXPORT jstring JNICALL Java_com_nova_engine_NativeBridge_nativeStateJson(JNIEnv* env, jobject){
+    return env->NewStringUTF(g_engine.stateJson().c_str());
+}
+JNIEXPORT jstring JNICALL Java_com_nova_engine_NativeBridge_nativeExportJson(JNIEnv* env, jobject){
+    return env->NewStringUTF(g_engine.exportGameplayJson().c_str());
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeStartMission(JNIEnv* env, jobject, jstring id){
+    g_engine.startMission(j2s(env,id));
+}
+} // extern C

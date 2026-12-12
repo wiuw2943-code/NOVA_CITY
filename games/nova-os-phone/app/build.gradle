@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.nova.os'
+    compileSdk 34
+    buildToolsVersion '34.0.0'
+    defaultConfig { applicationId 'com.nova.os'; minSdk 23; targetSdk 33; versionCode 6; versionName '0.1.5' }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core:1.12.0'
+}

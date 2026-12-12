@@ -1,0 +1,523 @@
+#include "Renderer.h"
+#include <android/log.h>
+#include <cmath>
+#include <algorithm>
+#include <cstring>
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR,"NOVA_ENGINE",__VA_ARGS__)
+namespace nova {
+static GLuint compile(GLenum type,const char* src){GLuint s=glCreateShader(type);glShaderSource(s,1,&src,nullptr);glCompileShader(s);GLint ok=0;glGetShaderiv(s,GL_COMPILE_STATUS,&ok);if(!ok){char log[1024];glGetShaderInfoLog(s,sizeof(log),nullptr,log);LOGE("Shader: %s",log);glDeleteShader(s);return 0;}return s;}
+static GLuint program(const char* vs,const char* fs){GLuint a=compile(GL_VERTEX_SHADER,vs),b=compile(GL_FRAGMENT_SHADER,fs);if(!a||!b)return 0;GLuint p=glCreateProgram();glAttachShader(p,a);glAttachShader(p,b);glLinkProgram(p);glDeleteShader(a);glDeleteShader(b);GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok){char log[1024];glGetProgramInfoLog(p,sizeof(log),nullptr,log);LOGE("Link: %s",log);glDeleteProgram(p);return 0;}return p;}
+
+static const char* sceneVS="#version 300 es\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv; uniform mat4 uMVP; uniform mat4 uModel; uniform float uUvScale; out vec3 vNorm; out vec3 vWorld; out vec2 vUv; void main(){vNorm=mat3(uModel)*aNorm; vec4 w=uModel*vec4(aPos,1.0); vWorld=w.xyz; vUv=aUv*uUvScale; gl_Position=uMVP*vec4(aPos,1.0);}";
+static const char* sceneFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; uniform vec4 uTint; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; out vec4 frag; void main(){vec3 n=normalize(vNorm); vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 V=normalize(uCam-vWorld); vec3 H=normalize(L+V); float spec=pow(max(dot(n,H),0.0),28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=uTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/125.0,0.15,1.0); vec3 c=base*(uSun*(0.34+0.62*d)+vec3(0.10,0.12,0.16)*hemi)+vec3(spec)*uSun; c=mix(uFog,c,fog); frag=vec4(c,uTint.a);}";
+static const char* quadVS="#version 300 es\nlayout(location=0) in vec2 aPos; out vec2 uv; void main(){uv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0);}";
+static const char* blurFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; uniform vec2 uDir; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb*0.227; c+=texture(uTex,uv+uDir*1.3846).rgb*0.316; c+=texture(uTex,uv-uDir*1.3846).rgb*0.316; c+=texture(uTex,uv+uDir*3.2308).rgb*0.070; c+=texture(uTex,uv-uDir*3.2308).rgb*0.070; frag=vec4(c,1.0);}";
+static const char* blitFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb; float d=distance(uv,vec2(0.5)); c*=1.0-0.28*smoothstep(0.45,0.95,d); frag=vec4(c,1.0);}"; // subtle vignette (0.6)
+static const char* skyFS="#version 300 es\nprecision highp float; in vec2 uv; uniform vec3 uTop; uniform vec3 uBot; uniform vec2 uSunPos; uniform float uTime; uniform float uDay; out vec4 frag; float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float noise(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);} void main(){vec3 c=mix(uBot,uTop,pow(uv.y,0.8)); float sd=distance(uv*vec2(2.2,1.0),uSunPos*vec2(2.2,1.0)); c+=vec3(1.0,0.85,0.55)*smoothstep(0.22,0.02,sd)*0.9*uDay; c+=vec3(1.0,0.7,0.4)*smoothstep(0.55,0.05,sd)*0.25*uDay; float cl=noise(uv*vec2(7.0,3.5)+vec2(uTime*0.008,0.0))*noise(uv*vec2(15.0,7.0)-vec2(uTime*0.005,0.0)); float cm=smoothstep(0.32,0.55,cl)*smoothstep(0.35,0.75,uv.y); c=mix(c,vec3(1.0,0.98,0.95)*(0.35+0.65*uDay),cm*0.55); frag=vec4(c,1.0);}";
+static const char* glassFS="#version 300 es\nprecision highp float; in vec2 uv; uniform vec4 uRect; uniform vec4 uColor; uniform float uTime; uniform sampler2D uBlur; uniform float uUseBlur; out vec4 frag;\nfloat sdRoundBox(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+vec2(r); return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}\nvoid main(){vec2 p=(uv-uRect.xy)/uRect.zw-0.5; float d=sdRoundBox(p,vec2(0.5),0.14); float aa=fwidth(d)*1.4; float mask=1.0-smoothstep(-aa,aa,d); if(mask<0.01) discard;\nfloat edge=1.0-smoothstep(0.0,0.05,abs(d));\nvec2 refr=normalize(p+vec2(1e-4))*edge*0.012 + vec2(sin(uv.y*40.0+uTime)*0.0015);\nvec3 bg=texture(uBlur,uv+refr).rgb;\nfloat sweep=0.5+0.5*sin((uv.x*2.3+uv.y*1.2)*6.0+uTime*0.45);\nvec3 glassCol=mix(uColor.rgb,bg,0.55)*(0.92+0.08*sweep);\nvec3 col=mix(uColor.rgb*(0.92+0.08*sweep),glassCol,uUseBlur);\nfloat alpha=uColor.a+edge*0.25; frag=vec4(col+vec3(0.22,0.32,0.42)*edge,alpha*mask);}";
+
+// cube with normals+UVs: pos(3)+norm(3)+uv(2), 36 verts (0.6 textured)
+static float cubeData[36*8];
+static float cylData[12*6*8];
+static void buildCyl(){
+    const int SEG=12; int o=0;
+    auto push=[&](float x,float y,float z,float nx,float ny,float nz,float u,float v){
+        cylData[o++]=x;cylData[o++]=y;cylData[o++]=z;cylData[o++]=nx;cylData[o++]=ny;cylData[o++]=nz;cylData[o++]=u;cylData[o++]=v; };
+    for(int i=0;i<SEG;i++){
+        float a0=i*6.28318f/SEG, a1=(i+1)*6.28318f/SEG;
+        float x0=std::cos(a0)*0.5f,z0=std::sin(a0)*0.5f,x1=std::cos(a1)*0.5f,z1=std::sin(a1)*0.5f;
+        // side quad (axis = Y)
+        push(x0,-0.5f,z0, x0*2,0,z0*2, i/(float)SEG,0); push(x1,-0.5f,z1, x1*2,0,z1*2, (i+1)/(float)SEG,0); push(x1,0.5f,z1, x1*2,0,z1*2, (i+1)/(float)SEG,1);
+        push(x0,-0.5f,z0, x0*2,0,z0*2, i/(float)SEG,0); push(x1,0.5f,z1, x1*2,0,z1*2, (i+1)/(float)SEG,1); push(x0,0.5f,z0, x0*2,0,z0*2, i/(float)SEG,1);
+        // caps
+        push(0,0.5f,0, 0,1,0, 0.5f,0.5f); push(x1,0.5f,z1, 0,1,0, x1+0.5f,z1+0.5f); push(x0,0.5f,z0, 0,1,0, x0+0.5f,z0+0.5f);
+        push(0,-0.5f,0, 0,-1,0, 0.5f,0.5f); push(x0,-0.5f,z0, 0,-1,0, x0+0.5f,z0+0.5f); push(x1,-0.5f,z1, 0,-1,0, x1+0.5f,z1+0.5f);
+    }
+}
+static void buildCube(){
+    struct F{float n[3]; float v[4][3];};
+    F faces[6]={
+        {{0,0,1}, {{-.5f,-.5f,.5f},{.5f,-.5f,.5f},{.5f,.5f,.5f},{-.5f,.5f,.5f}}},
+        {{0,0,-1},{{.5f,-.5f,-.5f},{-.5f,-.5f,-.5f},{-.5f,.5f,-.5f},{.5f,.5f,-.5f}}},
+        {{-1,0,0},{{-.5f,-.5f,-.5f},{-.5f,-.5f,.5f},{-.5f,.5f,.5f},{-.5f,.5f,-.5f}}},
+        {{1,0,0}, {{.5f,-.5f,.5f},{.5f,-.5f,-.5f},{.5f,.5f,-.5f},{.5f,.5f,.5f}}},
+        {{0,1,0}, {{-.5f,.5f,.5f},{.5f,.5f,.5f},{.5f,.5f,-.5f},{-.5f,.5f,-.5f}}},
+        {{0,-1,0},{{-.5f,-.5f,-.5f},{.5f,-.5f,-.5f},{.5f,-.5f,.5f},{-.5f,-.5f,.5f}}},
+    };
+    int idx[6]={0,1,2,0,2,3};
+    float uvs[4][2]={{0,0},{1,0},{1,1},{0,1}};
+    int o=0;
+    for(auto& f: faces) for(int i=0;i<6;i++){ auto& v=f.v[idx[i]]; auto& uv=uvs[idx[i]]; cubeData[o++]=v[0];cubeData[o++]=v[1];cubeData[o++]=v[2];cubeData[o++]=f.n[0];cubeData[o++]=f.n[1];cubeData[o++]=f.n[2];cubeData[o++]=uv[0];cubeData[o++]=uv[1]; }
+}
+static const float quadData[]={-1,-1, 1,-1, -1,1, 1,-1, 1,1, -1,1};
+
+void Renderer::setQuality(int tier){
+    int want = tier==2?4:(tier==1?2:0); // MSAA samples: hd 4x, balanced 2x, smooth off
+    if(want==msaaSamples_ && tier==qualityTier_) { qualityTier_=tier; return; }
+    qualityTier_=tier; msaaSamples_=want;
+    if(ready_ && width_>0 && height_>0){
+        GLuint texs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,texs);
+        GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);
+        GLuint rbs[]={sceneDepth_,msaaColor_,msaaDepth_}; glDeleteRenderbuffers(3,rbs);
+        sceneTex_=blurTex_=blurTex2_=sceneFbo_=blurFbo_=blurFbo2_=msaaFbo_=sceneDepth_=msaaColor_=msaaDepth_=0;
+        makeFbos();
+    }
+}
+bool Renderer::makeFbos(){
+    auto mkTex=[&](int w,int h,GLuint& tex,GLuint& fbo){
+        glGenTextures(1,&tex); glBindTexture(GL_TEXTURE_2D,tex);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1,&fbo); glBindFramebuffer(GL_FRAMEBUFFER,fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,tex,0);
+    };
+    mkTex(width_,height_,sceneTex_,sceneFbo_);
+    glGenRenderbuffers(1,&sceneDepth_); glBindRenderbuffer(GL_RENDERBUFFER,sceneDepth_);
+    glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,width_,height_);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,sceneDepth_);
+    if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){LOGE("scene FBO incomplete");return false;}
+    // 0.6 MSAA: multisample renderbuffers resolved into sceneTex via blitFramebuffer (fallback: samples=0)
+    if(msaaSamples_>0){
+        glGenFramebuffers(1,&msaaFbo_); glBindFramebuffer(GL_FRAMEBUFFER,msaaFbo_);
+        glGenRenderbuffers(1,&msaaColor_); glBindRenderbuffer(GL_RENDERBUFFER,msaaColor_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER,msaaSamples_,GL_RGBA8,width_,height_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,msaaColor_);
+        glGenRenderbuffers(1,&msaaDepth_); glBindRenderbuffer(GL_RENDERBUFFER,msaaDepth_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER,msaaSamples_,GL_DEPTH_COMPONENT24,width_,height_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,msaaDepth_);
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){ LOGE("MSAA FBO incomplete, fallback"); msaaSamples_=0; }
+    }
+    blurW_=std::max(2,width_/2); blurH_=std::max(2,height_/2);
+    mkTex(blurW_,blurH_,blurTex_,blurFbo_);
+    mkTex(blurW_,blurH_,blurTex2_,blurFbo2_);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    return true;
+}
+
+void Renderer::makeTextures(){
+    // Procedural 256x256 textures (GTA-style detail without asset files): noise, bricks, planks, tiles.
+    const int S=256; static unsigned char px[256*256*4];
+    unsigned rng=987654321u; auto rnd=[&](){ rng=rng*1664525u+1013904223u; return (rng>>8)/16777216.0f; };
+    auto noise2=[&](int x,int y,float sc){ float v=std::sin(x*0.11f*sc)*std::cos(y*0.13f*sc)+std::sin((x+y)*0.05f*sc); return 0.5f+0.25f*v; };
+    for(int id=1;id<TEX_COUNT;id++){
+        for(int y=0;y<S;y++) for(int x=0;x<S;x++){
+            float r=0.8f,g=0.8f,b=0.8f; float n=noise2(x,y,1.0f)*0.5f+rnd()*0.5f;
+            switch(id){
+                case TEX_ASPHALT: { float v=0.32f+n*0.18f; r=g=b=v; if((x%64)<2||(y%64)<2){r=g=b=v*0.7f;} break; }
+                case TEX_CONCRETE: { float v=0.72f+n*0.2f; r=v; g=v*0.99f; b=v*0.96f; if((x%85)<2||(y%85)<2){r*=0.75f;g*=0.75f;b*=0.75f;} break; }
+                case TEX_BRICK: { int row=y/21; int off=(row%2)*32; bool mortar=((y%21)<3)||(((x+off)%64)<3); if(mortar){r=0.78f;g=0.75f;b=0.7f;} else {r=0.62f+n*0.25f; g=0.32f+n*0.12f; b=0.24f+n*0.1f;} break; }
+                case TEX_PLASTER: { float v=0.82f+n*0.16f; r=v; g=v*0.97f; b=v*0.9f; if(rnd()<0.004f){r*=0.7f;g*=0.7f;b*=0.7f;} break; }
+                case TEX_ROOF: { int ty=y/28; bool line=(y%28)<3; float v=0.5f+n*0.25f; r=v; g=v*0.55f; b=v*0.42f; if(line){r*=0.6f;g*=0.6f;b*=0.6f;} if(((x+ty*16)%42)<2){r*=0.8f;g*=0.8f;b*=0.8f;} break; }
+                case TEX_GRASS: { r=0.3f+n*0.25f; g=0.62f+n*0.3f; b=0.24f+n*0.18f; break; }
+                case TEX_WOOD: { float grain=0.5f+0.5f*std::sin(y*0.55f+std::sin(x*0.05f)*3.0f); r=0.55f+grain*0.25f; g=0.38f+grain*0.16f; b=0.22f+grain*0.1f; if((y%64)<3){r*=0.65f;g*=0.65f;b*=0.65f;} break; }
+                case TEX_METAL: { float v=0.62f+n*0.22f; r=v*0.95f; g=v; b=v*1.05f; if((x%52)<2){r*=0.7f;g*=0.7f;b*=0.7f;} if((x%52)==26&&(y%52)==26){r=g=b=0.35f;} break; }
+                default: break;
+            }
+            int o=(y*S+x)*4; auto cl=[](float v){ return (unsigned char)std::max(0.0f,std::min(255.0f,v*255)); };
+            px[o]=cl(r); px[o+1]=cl(g); px[o+2]=cl(b); px[o+3]=255;
+        }
+        glGenTextures(1,&tex_[id]); glBindTexture(GL_TEXTURE_2D,tex_[id]);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,S,S,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        // anisotropy if available
+        const char* ext=(const char*)glGetString(GL_EXTENSIONS);
+        if(ext && std::strstr(ext,"texture_filter_anisotropic")){
+            GLfloat maxA=1; glGetFloatv(0x84FF,&maxA); // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+            glTexParameterf(GL_TEXTURE_2D,0x84FE,std::min(8.0f,maxA)); // GL_TEXTURE_MAX_ANISOTROPY_EXT
+        }
+    }
+}
+bool Renderer::initGL(int width, int height){
+    // GLSurfaceView (Java) owns EGL context in merged build; context is current here.
+    if(ready_) { resize(width,height); return true; }
+    sceneProg_=program(sceneVS,sceneFS); blurProg_=program(quadVS,blurFS);
+    glassProg_=program(quadVS,glassFS); blitProg_=program(quadVS,blitFS); skyProg_=program(quadVS,skyFS);
+    if(!sceneProg_||!blurProg_||!glassProg_||!blitProg_||!skyProg_){return false;}
+    uMvp_=glGetUniformLocation(sceneProg_,"uMVP"); uTint_=glGetUniformLocation(sceneProg_,"uTint"); uLight_=glGetUniformLocation(sceneProg_,"uLight");
+    buildCube(); buildCyl(); makeTextures();
+    glGenVertexArrays(1,&cubeVao_); glBindVertexArray(cubeVao_);
+    glGenBuffers(1,&cubeVbo_); glBindBuffer(GL_ARRAY_BUFFER,cubeVbo_);
+    glBufferData(GL_ARRAY_BUFFER,sizeof(cubeData),cubeData,GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(3*sizeof(float)));
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(6*sizeof(float)));
+    glGenVertexArrays(1,&cylVao_); glBindVertexArray(cylVao_);
+    glGenBuffers(1,&cylVbo_); glBindBuffer(GL_ARRAY_BUFFER,cylVbo_);
+    glBufferData(GL_ARRAY_BUFFER,sizeof(cylData),cylData,GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(3*sizeof(float)));
+    glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,8*sizeof(float),(void*)(6*sizeof(float)));
+    glGenVertexArrays(1,&quadVao_); glBindVertexArray(quadVao_);
+    glGenBuffers(1,&quadVbo_); glBindBuffer(GL_ARRAY_BUFFER,quadVbo_);
+    glBufferData(GL_ARRAY_BUFFER,sizeof(quadData),quadData,GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr);
+    width_=width; height_=height;
+    if(width_>0&&height_>0&&!makeFbos()){return false;}
+    glViewport(0,0,width_,height_); glEnable(GL_DEPTH_TEST);
+    ready_=true; return true;
+}
+void Renderer::resize(int w,int h){
+    if(w==width_&&h==height_) return; width_=w; height_=h;
+    if(!ready_) return;
+    // recreate FBOs at new size
+    GLuint objs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,objs);
+    GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);
+    GLuint rbs[]={sceneDepth_,msaaColor_,msaaDepth_}; glDeleteRenderbuffers(3,rbs);
+    msaaFbo_=msaaColor_=msaaDepth_=0;
+    makeFbos(); glViewport(0,0,w,h);
+}
+static float gFog[3]={0.55f,0.68f,0.82f}; static float gSun[3]={1,1,1}; static float gSunDir[3]={0.4f,0.85f,0.35f}; static float gTime=0;
+void Renderer::drawBox(const Mat4& vp, const Mat4& model, const float* tint){ drawBoxTex(vp,model,tint,TEX_NONE,1.0f); }
+void Renderer::drawBoxTex(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale){
+    Mat4 mvp = vp * model;
+    glUseProgram(sceneProg_);
+    glUniformMatrix4fv(uMvp_,1,GL_FALSE,mvp.m);
+    glUniformMatrix4fv(glGetUniformLocation(sceneProg_,"uModel"),1,GL_FALSE,model.m);
+    glUniform4fv(uTint_,1,tint);
+    glUniform3f(uLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
+    glUniform3f(glGetUniformLocation(sceneProg_,"uFog"),gFog[0],gFog[1],gFog[2]);
+    glUniform3f(glGetUniformLocation(sceneProg_,"uSun"),gSun[0],gSun[1],gSun[2]);
+    glUniform1f(glGetUniformLocation(sceneProg_,"uUvScale"),uvScale);
+    bool useTex = tex>TEX_NONE && tex<TEX_COUNT && tex_[tex]!=0;
+    glUniform1f(glGetUniformLocation(sceneProg_,"uUseTex"),useTex?1.0f:0.0f);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,useTex?tex_[tex]:0);
+    glUniform1i(glGetUniformLocation(sceneProg_,"uTex"),0);
+    glBindVertexArray(cubeVao_);
+    glDrawArrays(GL_TRIANGLES,0,36);
+}
+void Renderer::drawCyl(const Mat4& vp, const Mat4& model, const float* tint, int tex){
+    Mat4 mvp = vp * model;
+    glUseProgram(sceneProg_);
+    glUniformMatrix4fv(uMvp_,1,GL_FALSE,mvp.m);
+    glUniformMatrix4fv(glGetUniformLocation(sceneProg_,"uModel"),1,GL_FALSE,model.m);
+    glUniform4fv(uTint_,1,tint);
+    glUniform3f(uLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
+    glUniform3f(glGetUniformLocation(sceneProg_,"uFog"),gFog[0],gFog[1],gFog[2]);
+    glUniform3f(glGetUniformLocation(sceneProg_,"uSun"),gSun[0],gSun[1],gSun[2]);
+    glUniform1f(glGetUniformLocation(sceneProg_,"uUvScale"),1.0f);
+    bool useTex = tex>TEX_NONE && tex<TEX_COUNT && tex_[tex]!=0;
+    glUniform1f(glGetUniformLocation(sceneProg_,"uUseTex"),useTex?1.0f:0.0f);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,useTex?tex_[tex]:0);
+    glUniform1i(glGetUniformLocation(sceneProg_,"uTex"),0);
+    glBindVertexArray(cylVao_);
+    glDrawArrays(GL_TRIANGLES,0,12*12);
+}
+void Renderer::blit(GLuint tex){
+    glUseProgram(blitProg_); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,tex);
+    glUniform1i(glGetUniformLocation(blitProg_,"uTex"),0);
+    glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
+}
+void Renderer::blurPass(GLuint src, GLuint dstFbo, int w, int h, float dx, float dy){
+    glBindFramebuffer(GL_FRAMEBUFFER,dstFbo); glViewport(0,0,w,h);
+    glUseProgram(blurProg_); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,src);
+    glUniform1i(glGetUniformLocation(blurProg_,"uTex"),0);
+    glUniform2f(glGetUniformLocation(blurProg_,"uDir"),dx,dy);
+    glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
+}
+void Renderer::drawGlass(float x,float y,float w,float h,float r,float g,float b,float a,float t,bool blur){
+    glUseProgram(glassProg_);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,blurTex2_);
+    glUniform1i(glGetUniformLocation(glassProg_,"uBlur"),0);
+    glUniform1f(glGetUniformLocation(glassProg_,"uUseBlur"),blur?1.0f:0.0f);
+    glUniform4f(glGetUniformLocation(glassProg_,"uRect"),x,y,w,h);
+    glUniform4f(glGetUniformLocation(glassProg_,"uColor"),r,g,b,a);
+    glUniform1f(glGetUniformLocation(glassProg_,"uTime"),t);
+    glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
+}
+void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
+    bool moto = c.type=="moto";
+    Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw) * Mat4::rotationZ(moto? -c.steerVis*0.7f : 0.0f);
+    float body[4]={c.color[0],c.color[1],c.color[2],1};
+    float dark[4]={0.08f,0.08f,0.1f,1}; float glassC[4]={0.5f,0.75f,0.9f,1};
+    if(moto){
+        drawBox(vp, base*Mat4::translation(0,0.55f,0)*Mat4::scale(0.35f,0.4f,1.9f), body);
+        drawBox(vp, base*Mat4::translation(0,0.85f,-0.25f)*Mat4::scale(0.3f,0.18f,0.7f), dark);
+        drawCyl(vp, base*Mat4::translation(0,0.32f,0.85f)*Mat4::rotationZ(1.5708f)*Mat4::rotationY(c.wheelRot)*Mat4::scale(0.64f,0.12f,0.64f), dark, TEX_METAL);
+        drawCyl(vp, base*Mat4::translation(0,0.32f,-0.85f)*Mat4::rotationZ(1.5708f)*Mat4::rotationY(c.wheelRot)*Mat4::scale(0.64f,0.12f,0.64f), dark, TEX_METAL);
+        if(c.headlights){ float hl[4]={1.6f,1.5f,1.0f,1}; drawBox(vp, base*Mat4::translation(0,0.7f,1.0f)*Mat4::scale(0.22f,0.18f,0.06f), hl); }
+        return;
+    }
+    float len = c.type=="pickup"?4.6f:4.2f;
+    float chrome[4]={0.75f,0.78f,0.82f,1}; float plate[4]={0.92f,0.92f,0.9f,1};
+    drawBoxTex(vp, base*Mat4::translation(0,0.55f,0)*Mat4::scale(1.8f,0.65f,len), body, TEX_METAL, 2.0f);
+    drawBoxTex(vp, base*Mat4::translation(0,0.95f,0.15f)*Mat4::scale(1.7f,0.18f,len*0.92f), body, TEX_METAL, 2.0f); // shoulder line
+    if(c.type=="pickup"){
+        drawBox(vp, base*Mat4::translation(0,1.05f,0.9f)*Mat4::scale(1.6f,0.55f,1.3f), glassC); // cab front
+        drawBox(vp, base*Mat4::translation(-0.82f,0.85f,-1.2f)*Mat4::scale(0.1f,0.55f,1.9f), body); // bed walls
+        drawBox(vp, base*Mat4::translation(0.82f,0.85f,-1.2f)*Mat4::scale(0.1f,0.55f,1.9f), body);
+        drawBox(vp, base*Mat4::translation(0,0.85f,-2.15f)*Mat4::scale(1.7f,0.55f,0.1f), body);
+        drawBox(vp, base*Mat4::translation(0,0.62f,-1.2f)*Mat4::scale(1.55f,0.08f,1.9f), dark); // bed floor
+    } else {
+        drawBox(vp, base*Mat4::translation(0,1.05f,-0.2f)*Mat4::scale(1.6f,0.55f,2.0f), glassC); // cabin glass
+        drawBox(vp, base*Mat4::translation(0,1.36f,-0.2f)*Mat4::scale(1.5f,0.08f,1.8f), body); // roof
+        drawBox(vp, base*Mat4::translation(-0.82f,1.05f,-0.2f)*Mat4::scale(0.06f,0.5f,0.12f), body); // B-pillars
+        drawBox(vp, base*Mat4::translation(0.82f,1.05f,-0.2f)*Mat4::scale(0.06f,0.5f,0.12f), body);
+    }
+    drawBox(vp, base*Mat4::translation(0,0.45f,len/2+0.02f)*Mat4::scale(1.5f,0.3f,0.08f), dark); // grille
+    drawBox(vp, base*Mat4::translation(0,0.28f,len/2+0.06f)*Mat4::scale(1.85f,0.22f,0.12f), chrome); // front bumper
+    drawBox(vp, base*Mat4::translation(0,0.28f,-len/2-0.06f)*Mat4::scale(1.85f,0.22f,0.12f), chrome); // rear bumper
+    drawBox(vp, base*Mat4::translation(0,0.5f,-len/2-0.1f)*Mat4::scale(0.5f,0.16f,0.03f), plate); // plate
+    drawBox(vp, base*Mat4::translation(-0.95f,1.05f,0.75f)*Mat4::scale(0.08f,0.14f,0.22f), dark); // mirrors
+    drawBox(vp, base*Mat4::translation(0.95f,1.05f,0.75f)*Mat4::scale(0.08f,0.14f,0.22f), dark);
+    drawBox(vp, base*Mat4::translation(-0.91f,0.72f,0.1f)*Mat4::scale(0.02f,0.05f,0.3f), chrome); // door handles
+    drawBox(vp, base*Mat4::translation(0.91f,0.72f,0.1f)*Mat4::scale(0.02f,0.05f,0.3f), chrome);
+    drawBoxTex(vp, base*Mat4::translation(0,0.82f,len/2-0.55f)*Mat4::rotationX(0.16f)*Mat4::scale(1.7f,0.1f,1.1f), body, TEX_METAL, 1.0f); // sloped hood (0.6)
+    float wx[4]={-0.85f,0.85f,-0.85f,0.85f}, wz[4]={1.35f,1.35f,-1.35f,-1.35f};
+    for(int i=0;i<4;i++){
+        drawCyl(vp, base*Mat4::translation(wx[i],0.32f,wz[i])*Mat4::rotationZ(1.5708f)*Mat4::rotationY(c.wheelRot)*Mat4::scale(0.64f,0.3f,0.64f), dark, TEX_METAL);
+        drawCyl(vp, base*Mat4::translation(wx[i]+(wx[i]<0?-0.14f:0.14f),0.32f,wz[i])*Mat4::rotationZ(1.5708f)*Mat4::scale(0.32f,0.06f,0.32f), chrome, TEX_METAL); // hubcap
+    }
+    if(c.headlights){ float hl[4]={1.7f,1.6f,1.05f,1};
+        drawBox(vp, base*Mat4::translation(-0.6f,0.65f,len/2+0.03f)*Mat4::scale(0.35f,0.18f,0.06f), hl);
+        drawBox(vp, base*Mat4::translation(0.6f,0.65f,len/2+0.03f)*Mat4::scale(0.35f,0.18f,0.06f), hl);
+        float tl[4]={1.4f,0.25f,0.2f,1};
+        drawBox(vp, base*Mat4::translation(-0.6f,0.65f,-len/2-0.03f)*Mat4::scale(0.35f,0.15f,0.06f), tl);
+        drawBox(vp, base*Mat4::translation(0.6f,0.65f,-len/2-0.03f)*Mat4::scale(0.35f,0.15f,0.06f), tl); }
+    if(c.hp<45){ float sm[4]={0.35f,0.35f,0.38f,1};
+        for(int i=0;i<3;i++) drawBox(vp, base*Mat4::translation(0.1f*i-0.1f,1.1f+i*0.45f,len/2-0.4f)*Mat4::scale(0.4f+i*0.15f,0.35f,0.4f+i*0.15f), sm); }
+    if(c.type=="taxi"){ float y[4]={1.2f,1.05f,0.3f,1}; drawBox(vp, base*Mat4::translation(0,1.5f,-0.2f)*Mat4::scale(0.8f,0.22f,0.4f), y); }
+    if(c.police){ bool ph=((int)(gTime*3))%2==0;
+        float rd[4]={1.4f,0.2f,0.15f,1}; float bl[4]={0.25f,0.45f,1.4f,1}; float dim[4]={0.4f,0.15f,0.15f,1}; float dimb[4]={0.12f,0.2f,0.5f,1};
+        drawBox(vp, base*Mat4::translation(-0.3f,1.5f,-0.2f)*Mat4::scale(0.55f,0.18f,0.5f), ph?rd:dim);
+        drawBox(vp, base*Mat4::translation(0.3f,1.5f,-0.2f)*Mat4::scale(0.55f,0.18f,0.5f), ph?dimb:bl); }
+}
+void Renderer::drawPed(const Mat4& vp, const Ped& p, float time){
+    if(!p.alive && !p.down) return;
+    float bob = p.down?0:std::sin(p.walkPhase)*0.05f;
+    float y = p.down?0.2f:0.0f;
+    Mat4 base = Mat4::translation(p.pos.x, y, p.pos.z) * Mat4::rotationY(p.yaw);
+    float body[4]={p.color[0],p.color[1],p.color[2],1};
+    float skin[4]={0.88f,0.69f,0.52f,1};
+    float dark[4]={0.15f,0.15f,0.2f,1};
+    drawBox(vp, base*Mat4::translation(0,0.95f+bob,0)*Mat4::scale(0.55f,0.8f,0.32f), body);
+    drawBox(vp, base*Mat4::translation(0,1.62f+bob,0)*Mat4::scale(0.36f,0.38f,0.36f), skin);
+    float sw = p.down?0:std::sin(p.walkPhase)*0.18f;
+    drawBox(vp, base*Mat4::translation(-0.16f,0.3f,sw)*Mat4::scale(0.2f,0.6f,0.24f), dark);
+    drawBox(vp, base*Mat4::translation(0.16f,0.3f,-sw)*Mat4::scale(0.2f,0.6f,0.24f), dark);
+    if(p.hostile){ float g[4]={0.1f,0.1f,0.1f,1}; drawBox(vp, base*Mat4::translation(0.3f,1.15f,0.35f)*Mat4::scale(0.08f,0.12f,0.55f), g); }
+    (void)time;
+}
+void Renderer::render(const RenderState& st, const World& world, const Skeleton& skel){
+    if(!ready_) return;
+    gTime=st.time;
+    if(width_<=0||height_<=0) return;
+    if(!sceneFbo_) { if(!makeFbos()) return; }
+    // --- scene to FBO (MSAA renderbuffer if enabled, resolved later) ---
+    bool useMsaa = msaaSamples_>0 && msaaFbo_!=0;
+    glBindFramebuffer(GL_FRAMEBUFFER,useMsaa?msaaFbo_:sceneFbo_); glViewport(0,0,width_,height_);
+    glEnable(GL_DEPTH_TEST); glDisable(GL_BLEND);
+    { // day/night sky + sun
+        float t=st.dayTime;
+        float dayF = clampf(std::sin((t-6.0f)/12.0f*3.14159f),0.0f,1.0f); // 0 night .. 1 noon
+        float duskF = clampf(1.0f-std::abs(t-18.5f)/1.5f,0.0f,1.0f)+clampf(1.0f-std::abs(t-6.0f)/1.2f,0.0f,1.0f);
+        float skyR=0.08f+0.47f*dayF+0.35f*duskF, skyG=0.1f+0.58f*dayF+0.12f*duskF, skyB=0.22f+0.6f*dayF;
+        if(st.rain){ skyR*=0.65f; skyG*=0.7f; skyB*=0.8f; }
+        glClearColor(skyR,skyG,skyB,1);
+        gFog[0]=skyR; gFog[1]=skyG; gFog[2]=skyB;
+        float sunA=(t-6.0f)/12.0f*3.14159f;
+        gSunDir[0]=std::cos(sunA)*0.6f; gSunDir[1]=std::max(0.08f,std::sin(sunA)); gSunDir[2]=0.35f;
+        float sunI=0.25f+0.85f*dayF; if(st.rain) sunI*=0.7f;
+        gSun[0]=sunI; gSun[1]=sunI*(0.92f+0.08f*dayF); gSun[2]=sunI*(0.8f+0.2f*dayF);
+    }
+    glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    { // 0.6 sky: gradient + sun disc + procedural clouds (depth off, drawn first)
+        glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE);
+        glUseProgram(skyProg_);
+        float t2=st.dayTime; float dayF2=clampf(std::sin((t2-6.0f)/12.0f*3.14159f),0.0f,1.0f);
+        float dusk2=clampf(1.0f-std::abs(t2-18.5f)/1.5f,0.0f,1.0f);
+        glUniform3f(glGetUniformLocation(skyProg_,"uTop"), 0.05f+0.25f*dayF2, 0.08f+0.38f*dayF2, 0.25f+0.5f*dayF2);
+        glUniform3f(glGetUniformLocation(skyProg_,"uBot"), gFog[0],gFog[1],gFog[2]);
+        float sunU=clampf((t2-6.0f)/12.0f,0.0f,1.0f);
+        glUniform2f(glGetUniformLocation(skyProg_,"uSunPos"), sunU, 0.35f+0.5f*dayF2);
+        glUniform1f(glGetUniformLocation(skyProg_,"uTime"), st.time);
+        glUniform1f(glGetUniformLocation(skyProg_,"uDay"), std::max(dayF2,dusk2*0.7f));
+        glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
+        glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
+    }
+    float aspect=height_>0?float(width_)/height_:1;
+    float fov = st.ads?0.55f:1.05f;
+    Mat4 proj=Mat4::perspective(fov,aspect,0.08f,180.0f);
+    Vec3 eye, target;
+    const Vehicle* car = world.drivingIdx>=0 ? &world.vehicles[world.drivingIdx] : nullptr;
+    if (st.firstPerson && !st.driving) {
+        // FIRST PERSON (ported from extraction_game): forward=(sin yaw, cos yaw) in NOVA convention.
+        // NOTE: extraction_game Java used forward=(-sin,-cos); do NOT copy its formula here.
+        float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
+        eye = {st.playerPos.x, st.playerPos.y+1.62f, st.playerPos.z};
+        Vec3 fwd{std::sin(st.camYaw)*cp, sp, std::cos(st.camYaw)*cp};
+        target = eye + fwd;
+    } else if (st.driving && car) {
+        target = {car->pos.x,1.0f,car->pos.z};
+        float cyaw = car->yaw + st.camYaw;
+        float dist=9.0f;
+        eye={target.x - std::sin(cyaw)*std::cos(st.camPitch)*dist,
+             target.y + std::sin(st.camPitch)*dist,
+             target.z - std::cos(cyaw)*std::cos(st.camPitch)*dist};
+    } else {
+        target = {st.playerPos.x,st.playerPos.y+1.4f,st.playerPos.z};
+        float dist=6.0f;
+        eye={target.x - std::sin(st.camYaw)*std::cos(st.camPitch)*dist,
+             target.y + std::sin(st.camPitch)*dist,
+             target.z - std::cos(st.camYaw)*std::cos(st.camPitch)*dist};
+    }
+    Mat4 vp = proj * lookAt(eye,target,{0,1,0});
+    glUseProgram(sceneProg_); glUniform3f(glGetUniformLocation(sceneProg_,"uCam"),eye.x,eye.y,eye.z);
+    for (const auto& b : world.boxes)
+        drawBoxTex(vp, Mat4::translation(b.center)*Mat4::rotationY(b.rotY)*Mat4::rotationX(b.rotX)*Mat4::scale(b.size.x,b.size.y,b.size.z), b.color, b.tex, b.uvScale);
+    // 0.6 blob shadows (balanced/hd only; smooth = none) + night lamp light pools
+    if (st.qualityTier>0) {
+        float sh[4]={0.02f,0.02f,0.03f,1};
+        for (const auto& v : world.vehicles)
+            drawBox(vp, Mat4::translation(v.pos.x,0.03f,v.pos.z)*Mat4::rotationY(v.yaw)*Mat4::scale(2.2f,0.02f,4.8f), sh);
+        for (const auto& pd : world.peds) if(pd.alive||pd.down)
+            drawBox(vp, Mat4::translation(pd.pos.x,0.03f,pd.pos.z)*Mat4::scale(0.9f,0.02f,0.9f), sh);
+        if(!st.driving) drawBox(vp, Mat4::translation(st.playerPos.x,0.03f,st.playerPos.z)*Mat4::scale(0.9f,0.02f,0.9f), sh);
+    }
+    { bool night2 = st.dayTime<6.5f||st.dayTime>18.5f;
+      if(night2){ float pool[4]={0.55f,0.48f,0.3f,1};
+        for (const auto& lp : world.lamps) drawBox(vp, Mat4::translation(lp.x,0.04f,lp.z)*Mat4::scale(4.5f,0.02f,4.5f), pool); } }
+    // traffic lights (cycle by time) + night lamp glow
+    for (const auto& tl : world.trafficLights) {
+        float pole[4]={0.2f,0.2f,0.22f,1};
+        drawBox(vp, Mat4::translation(tl.x,1.6f,tl.z)*Mat4::scale(0.16f,3.2f,0.16f), pole);
+        int phase = (int)(st.time/6.0f)%3;
+        float cols[3][4]={{1.2f,0.2f,0.15f,1},{1.2f,0.9f,0.2f,1},{0.25f,1.2f,0.35f,1}};
+        float off[4]={0.25f,0.25f,0.28f,1};
+        for(int i=0;i<3;i++) drawBox(vp, Mat4::translation(tl.x,3.1f-i*0.42f,tl.z)*Mat4::scale(0.34f,0.34f,0.2f), phase==i?cols[i]:off);
+    }
+    { bool night = st.dayTime<6.5f||st.dayTime>18.5f;
+      if(night){ float glow[4]={1.5f,1.35f,0.85f,1};
+        for (const auto& lp : world.lamps) drawBox(vp, Mat4::translation(lp)*Mat4::scale(0.55f,0.3f,0.55f), glow); } }
+    // rain streaks around camera (quality-gated by Engine)
+    if (st.rain) {
+        float rc[4]={0.75f,0.85f,1.0f,1};
+        for(int i=0;i<120;i++){
+            float rx=eye.x+((i*37)%40)-20.0f, rz=eye.z+((i*53)%40)-20.0f;
+            float ry=std::fmod((float)i*1.7f - st.time*14.0f, 12.0f); if(ry<0) ry+=12.0f;
+            drawBox(vp, Mat4::translation(rx,ry,rz)*Mat4::scale(0.03f,0.55f,0.03f), rc);
+        }
+    }
+    for (const auto& d : world.doors) {
+        float tint[4]={d.color.x,d.color.y,d.color.z,1};
+        Mat4 m = Mat4::translation(d.hinge) * Mat4::rotationY(-d.angle) * Mat4::translation(d.width/2, d.height/2, 0) * Mat4::scale(d.width, d.height, 0.1f);
+        drawBox(vp, m, tint);
+    }
+    for (const auto& v : world.vehicles) drawVehicle(vp, v);
+    if (world.policeCar.pos.x!=0 || world.policeCar.pos.z!=0) drawVehicle(vp, world.policeCar);
+    for (const auto& p : world.peds) drawPed(vp, p, st.time);
+    // loot crates (glowing-ish boxes)
+    for (const auto& l : world.loots) {
+        if(l.taken) continue;
+        float tint[4]={1.0f,0.85f,0.3f,1};
+        float bob=0.15f+0.08f*std::sin(st.time*3.0f+l.pos.x);
+        drawBox(vp, Mat4::translation(l.pos.x,bob,l.pos.z)*Mat4::rotationY(st.time)*Mat4::scale(0.55f,0.55f,0.55f), tint);
+    }
+    // mission marker beam
+    if (st.markerOn) {
+        float tint[4]={1.0f,0.85f,0.2f,1};
+        drawBox(vp, Mat4::translation(st.markerX,5.0f,st.markerZ)*Mat4::scale(0.6f,10.0f,0.6f), tint);
+        drawBox(vp, Mat4::translation(st.markerX,0.2f,st.markerZ)*Mat4::scale(3.0f,0.15f,3.0f), tint);
+    }
+    // character from skeleton (third person only; FP hides body)
+    if (!st.driving && !st.firstPerson) {
+        Mat4 root = Mat4::translation(st.playerPos) * Mat4::rotationY(st.playerYaw);
+        for (const auto& b : skel.bones())
+            drawBox(vp, root * b.world * Mat4::translation(b.partOffset) * Mat4::scale(b.partScale.x,b.partScale.y,b.partScale.z), b.color);
+    }
+    // FP view-model gun (multi-part, camera space, no roll)
+    if (st.firstPerson && !st.driving) {
+        float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
+        Vec3 fwd{std::sin(st.camYaw)*cp, sp, std::cos(st.camYaw)*cp};
+        Vec3 right{-std::cos(st.camYaw),0,std::sin(st.camYaw)}; // R = cross(F,up) in NOVA convention
+        Vec3 upv = cross(right, fwd);
+        float adsShift = st.ads?0.0f:0.22f;
+        float bob = std::sin(st.time*8.0f)*0.008f;
+        Vec3 gp = eye + fwd*(0.55f-st.gunKick) + right*adsShift + upv*(-0.18f+bob);
+        Mat4 gunBase = Mat4::translation(gp) * Mat4::rotationY(st.camYaw) * Mat4::rotationX(-st.fpPitch);
+        float dark[4]={0.12f,0.12f,0.14f,1}; float mid[4]={0.3f,0.3f,0.33f,1}; float wood[4]={0.45f,0.3f,0.16f,1};
+        float glove[4]={0.25f,0.22f,0.18f,1}; float steel[4]={0.55f,0.58f,0.62f,1};
+        int wi=st.weaponIdx; // 0 akm 1 m4a1 2 mp5 3 s12k 4 mosin 5 pistol 6 knife
+        if(wi==6){ // knife
+            drawBox(vp, gunBase*Mat4::translation(0,-0.02f,0.02f)*Mat4::scale(0.04f,0.05f,0.16f), dark);
+            drawBox(vp, gunBase*Mat4::translation(0,0.0f,0.22f)*Mat4::scale(0.015f,0.06f,0.26f), steel);
+            drawBox(vp, gunBase*Mat4::translation(0,-0.06f,-0.04f)*Mat4::scale(0.07f,0.08f,0.12f), glove);
+        } else if(wi==5){ // pistol
+            drawBox(vp, gunBase*Mat4::translation(0,0.02f,0.1f)*Mat4::scale(0.055f,0.07f,0.24f), dark);
+            drawBox(vp, gunBase*Mat4::translation(0,-0.09f,0.0f)*Mat4::scale(0.05f,0.16f,0.07f), mid);
+            drawBox(vp, gunBase*Mat4::translation(0,-0.05f,-0.02f)*Mat4::scale(0.07f,0.09f,0.1f), glove);
+            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; drawBox(vp, gunBase*Mat4::translation(0,0.02f,0.28f)*Mat4::scale(0.12f,0.12f,0.12f), fl); }
+        } else {
+            float blen = wi==4?0.62f:(wi==2?0.22f:(wi==3?0.34f:0.3f));
+            float bw = wi==3?0.1f:0.06f;
+            drawBox(vp, gunBase*Mat4::translation(0,0,0.05f)*Mat4::scale(0.09f,0.13f,0.42f), wi==0?wood:dark); // receiver
+            drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.26f+blen/2)*Mat4::scale(bw,0.08f,blen), mid);       // barrel/handguard
+            drawBox(vp, gunBase*Mat4::translation(0,-0.11f,0.02f)*Mat4::scale(0.07f,0.16f,0.1f), wi==0?wood:mid); // mag
+            drawBox(vp, gunBase*Mat4::translation(0,0.09f,0.05f)*Mat4::scale(0.05f,0.06f,0.12f), dark);          // sight
+            drawBox(vp, gunBase*Mat4::translation(0,-0.02f,-0.22f)*Mat4::scale(0.08f,0.1f,0.18f), wi==0||wi==4?wood:dark); // stock
+            drawBox(vp, gunBase*Mat4::translation(0,-0.1f,-0.06f)*Mat4::scale(0.06f,0.12f,0.07f), dark);          // grip
+            drawBox(vp, gunBase*Mat4::translation(0,-0.07f,-0.05f)*Mat4::scale(0.08f,0.08f,0.11f), glove);        // hand
+            if(wi==4) drawBox(vp, gunBase*Mat4::translation(0,0.13f,0.08f)*Mat4::scale(0.05f,0.05f,0.3f), dark);  // scope
+            if(wi==3) drawBox(vp, gunBase*Mat4::translation(0,-0.05f,0.3f)*Mat4::scale(0.09f,0.09f,0.2f), wood);  // pump
+            if(wi==2) drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.52f)*Mat4::scale(0.05f,0.05f,0.16f), dark); // suppressor-ish
+            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.3f+blen)*Mat4::scale(0.16f,0.16f,0.16f), fl); }
+        }
+    }
+    // --- MSAA resolve into sceneTex ---
+    if (useMsaa) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,msaaFbo_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,sceneFbo_);
+        glBlitFramebuffer(0,0,width_,height_,0,0,width_,height_,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+    }
+    // --- blur (real background blur for glass) ---
+    if (st.glassBlur) {
+        blurPass(sceneTex_, blurFbo_, blurW_, blurH_, 1.0f/blurW_, 0);
+        blurPass(blurTex_, blurFbo2_, blurW_, blurH_, 0, 1.0f/blurH_);
+    }
+    // --- blit scene + glass HUD to screen ---
+    glBindFramebuffer(GL_FRAMEBUFFER,0); glViewport(0,0,width_,height_);
+    glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND);
+    blit(sceneTex_);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    float t = st.time;
+    // 0.5 fix: NO full-size GL glass panels here. Java HUD panels are content-sized
+    // (wrap_content + padding, same proportions as EXTRACTION Java v0.4.0); the old
+    // fixed-fraction GL quads showed as huge EMPTY rectangles covering half the screen.
+    // Only a slim FPS bar remains (top-left, under the Java minimap is avoided: place at very top edge).
+    float fw = clampf(st.fps/120.0f,0.02f,1.0f)*0.12f;
+    drawGlass(.44f,.975f,fw,.012f, .3f,.95f,.5f,.55f, t, false);
+    // FP crosshair + hitmarker
+    if (st.firstPerson && st.showCrosshair && !st.driving) {
+        float a = st.ads?0.35f:0.85f;
+        drawGlass(.497f,.47f,.006f,.06f, 1,1,1,a, t, false);
+        drawGlass(.485f,.497f,.03f,.006f, 1,1,1,a, t, false);
+        if (st.hitmark>0.05f) drawGlass(.49f,.49f,.02f,.02f, 1,0.3f,0.2f,st.hitmark, t, false);
+    }
+    // damage vignette (red glass full-screen, alpha by dmgFlash)
+    if (st.dmgFlash>0.02f) drawGlass(0,0,1,1, 0.9f,0.1f,0.08f, st.dmgFlash*0.45f, t, false);
+    glDisable(GL_BLEND);
+    // No eglSwapBuffers: GLSurfaceView swaps after onDrawFrame returns.
+}
+void Renderer::shutdown(){
+    ready_=false;
+    GLuint progs[]={sceneProg_,blurProg_,glassProg_,blitProg_,skyProg_};
+    for(int i=0;i<5;i++) if(progs[i]) glDeleteProgram(progs[i]);
+    GLuint texs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,texs);
+    glDeleteTextures(TEX_COUNT,tex_);
+    GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);
+    GLuint rbs[]={sceneDepth_,msaaColor_,msaaDepth_}; glDeleteRenderbuffers(3,rbs);
+    if(cubeVbo_) glDeleteBuffers(1,&cubeVbo_); if(quadVbo_) glDeleteBuffers(1,&quadVbo_); if(cylVbo_) glDeleteBuffers(1,&cylVbo_);
+    if(cubeVao_) glDeleteVertexArrays(1,&cubeVao_); if(quadVao_) glDeleteVertexArrays(1,&quadVao_); if(cylVao_) glDeleteVertexArrays(1,&cylVao_);
+    sceneProg_=blurProg_=glassProg_=blitProg_=skyProg_=0;
+    sceneTex_=blurTex_=blurTex2_=sceneFbo_=blurFbo_=blurFbo2_=sceneDepth_=msaaFbo_=msaaColor_=msaaDepth_=0;
+    cubeVao_=cubeVbo_=quadVao_=quadVbo_=cylVao_=cylVbo_=0;
+    for(int i=0;i<TEX_COUNT;i++) tex_[i]=0;
+}
+}

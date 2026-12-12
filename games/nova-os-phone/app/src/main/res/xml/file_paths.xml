@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Photos taken by the system camera, saved via FileProvider EXTRA_OUTPUT. -->
+    <external-files-path name="nova_photos" path="Pictures" />
+    <cache-path name="nova_cache" path="." />
+</paths>

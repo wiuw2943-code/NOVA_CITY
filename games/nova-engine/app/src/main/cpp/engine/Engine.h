@@ -1,0 +1,94 @@
+#pragma once
+#include "Renderer.h"
+#include "Scene.h"
+#include "World.h"
+#include "Skeleton.h"
+#include "Physics.h"
+#include <string>
+#include <vector>
+namespace nova {
+// Merged game core (NOVA C++ engine + extraction_game first-person gameplay).
+// Java layer owns EGL (GLSurfaceView), menus/text/save UI; this class owns 3D + gameplay.
+struct BagItem { std::string name; int value; float w; int gw,gh,rarity; std::string icon; };
+struct MissionDef { std::string id; float x,z; int reward; int kind; }; // kind 0=reach,1=collect
+class Engine {
+public:
+    bool initGL(int w,int h);
+    void resize(int w,int h);
+    void frame(float dt);
+    void shutdown();
+    // input from Java
+    void setJoy(float x,float y);            // joyY<0 = push up = forward
+    void look(float dx,float dy);            // drag deltas (pixels)
+    void setBtn(const char* id,bool down);   // fire,ads,jump,act,gas,brake,left,right,hand
+    void action(const char* id);             // door,car,loot,reload,swap,med,pause...
+    void setSettings(float sens,bool invertY,bool invertMove,const char* quality,bool glassBlur,bool firstPerson);
+    // 0.6 extended settings + gyroscope
+    void setSettingsEx(float sens,float sensAds,float gyroSens,float gyroSensAds,float joySens,float joyDeadzone,
+                       int gyroMode,bool gyroSteer,bool gyroInvert,bool invertY,bool invertMove,
+                       const char* quality,bool glassBlur,bool firstPerson);
+    void gyro(float wx,float wy,float wz,float dt); // rad/s device coords, landscape-mapped in Engine
+    void applySaveJson(const std::string& json);
+    void startMission(const std::string& id);
+    std::string stateJson();
+    std::string exportGameplayJson(); // currency/kills/bag/completed for Java to merge into save
+private:
+    Renderer renderer_;
+    Scene scene_;
+    World world_;
+    Skeleton skeleton_;
+    Body player_;
+    bool initialized_{false};
+    int winW_{0}, winH_{0};
+    float joyX_{0}, joyY_{0};
+    float camYaw_{0}, camPitch_{0.35f}, fpPitch_{0};
+    float playerYaw_{0};
+    bool btnJump_{false}, btnAct_{false}, actPressed_{false};
+    bool firing_{false}, ads_{false}, gas_{false}, brakeBtn_{false}, steerL_{false}, steerR_{false}, handbrake_{false};
+    bool jumpQueued_{false};
+    float throttle_{0}, steer_{0}, brake_{0};
+    float fpsSmooth_{60}, time_{0};
+    float animTime_{0}; int animState_{0};
+    bool glassBlur_{true}; bool firstPerson_{true};
+    float sens_{1.4f}; bool invertY_{false}, invertMove_{false};
+    // 0.6 sensitivities / gyro
+    float sensAds_{1.0f}, gyroSens_{1.2f}, gyroSensAds_{0.9f}, joySens_{1.0f}, joyDeadzone_{0.12f};
+    int gyroMode_{1}; // 0 off, 1 always, 2 ADS only
+    bool gyroSteer_{false}, gyroInvert_{false};
+    float gyroSmX_{0}, gyroSmY_{0}, gyroSmZ_{0}, gyroSteerVal_{0};
+    int qualityTier_{1}; // 0 smooth, 1 balanced, 2 hd
+    std::string quality_{"balanced"};
+    // gameplay (ported from extraction_game)
+    float hp_{100}, armor_{50}, stam_{100};
+    bool bleed_{false}, fracture_{false}; float pain_{0};
+    int wanted_{0}; long currency_{20000}; int kills_{0};
+    std::string slots_[3]{"m4a1","pistol","knife"}; int slot_{0};
+    int mag_[3]{30,12,0}; int reserve_[3]{120,48,0};
+    float fireCd_{0}, reloadT_{0}, gunKick_{0}, dmgFlash_{0}, hitmark_{0};
+    int meds_[4]{0,0,0,0}; // bandage,painkiller,surgery,medkit
+    bool attach_[6]{false,false,false,false,false,false}; // reddot,scope4,silencer,grip,stock,extmag
+    std::vector<BagItem> bag_;
+    std::vector<MissionDef> missions_;
+    std::string activeMission_; std::vector<std::string> completed_;
+    float missionTimer_{0}; int collectCount_{0};
+    int promptCode_{0}; // 0 none 1 door-open 2 door-close 3 car 4 loot 5 driving
+    float policeCd_{0};
+    float dayTime_{10.0f}; bool rain_{false}; float weatherT_{90};
+    std::string pendingShop_; std::string soundEvent_;
+    float outfit_[3]{0.12f,0.62f,0.78f}; int carColorIdx_{-1}; int carUpgrade_{0};
+    float wantedDecayT_{0}; int escortPed_{-1};
+    unsigned rng_{12345};
+    float rnd(){ rng_=rng_*1664525u+1013904223u; return (rng_>>8)/16777216.0f; }
+    void step(float dt);
+    void shoot();
+    void doReload();
+    void useMed();
+    void hitPed(Ped& p,float dmg,bool head);
+    void damagePlayer(float dmg);
+    void respawnClinic();
+    void updatePeds(float dt);
+    void updatePolice(float dt);
+    void updateMission(float dt);
+    const MissionDef* curMission();
+};
+}

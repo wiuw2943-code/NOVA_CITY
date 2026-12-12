@@ -1,0 +1,1006 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>撤离行动 EXTRACTION</title>
+<script src="three.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+:root{--sat:env(safe-area-inset-top,0px);--sal:env(safe-area-inset-left,0px);--sar:env(safe-area-inset-right,0px);--sab:env(safe-area-inset-bottom,0px);
+--glass:rgba(255,255,255,.14);--glass2:rgba(255,255,255,.20);--gborder:rgba(255,255,255,.38)}
+html,body{width:100vw;height:100vh;height:100dvh}
+body{background:#0a0d0a;color:#f2f0e8;font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
+#game{position:fixed;inset:0;width:100vw;height:100vh}
+#game canvas{display:block;width:100%!important;height:100%!important}
+.glass{background:var(--glass);backdrop-filter:blur(16px) saturate(170%);-webkit-backdrop-filter:blur(16px) saturate(170%);
+ border:1px solid var(--gborder);border-radius:18px;box-shadow:0 8px 32px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.45)}
+.screen{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;z-index:20;
+ background:linear-gradient(180deg,rgba(20,26,18,.88),rgba(10,13,10,.94) 60%);padding:calc(12px + var(--sat)) calc(18px + var(--sar)) calc(12px + var(--sab)) calc(18px + var(--sal));text-align:center;overflow:auto}
+.screen.on{display:flex}
+h1{font-size:40px;letter-spacing:6px;color:#e8d5a3;text-shadow:0 2px 14px #000}
+.sub{color:#c9d2bd;letter-spacing:3px;margin:6px 0 12px}
+.btn{background:var(--glass2);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+ border:1px solid var(--gborder);color:#fff;padding:12px 26px;margin:5px;font-size:17px;min-width:210px;cursor:pointer;border-radius:999px;
+ box-shadow:0 6px 20px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.5)}
+.btn:active,.btn:hover{background:rgba(255,255,255,.30)}
+.btn.sm{min-width:0;padding:8px 15px;font-size:14px;margin:3px}
+.btn:disabled{opacity:.45}
+.btn.gold{border-color:rgba(232,213,163,.8);color:#ffe9a8}
+.small{font-size:13px;color:#c2cbb6;max-width:580px;line-height:1.7}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;width:100%}
+.card{background:var(--glass);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);border:1px solid var(--gborder);border-radius:16px;padding:12px;text-align:left;font-size:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.card b{color:#ffe9a8}
+.panel{background:var(--glass);backdrop-filter:blur(18px) saturate(170%);-webkit-backdrop-filter:blur(18px) saturate(170%);border:1px solid var(--gborder);padding:16px;max-width:700px;width:97%;max-height:86vh;overflow:auto;text-align:left;border-radius:20px;box-shadow:0 10px 36px rgba(0,0,0,.3),inset 0 1px 0 rgba(255,255,255,.45)}
+.item{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid rgba(255,255,255,.18);padding:7px 2px;font-size:15px;gap:8px}
+.pill{background:var(--glass2);backdrop-filter:blur(12px);border:1px solid var(--gborder);border-radius:999px;padding:5px 13px;color:#ffe9a8}
+.topbar{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-bottom:10px}
+/* ===== HUD (redesigned, no overlaps @2340x1080) ===== */
+#hud{position:fixed;inset:0;pointer-events:none;display:none;z-index:10}
+#hud.on{display:block}
+#cross{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:22px;color:#fff;text-shadow:0 0 4px #000}
+#hitmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);font-size:28px;color:#ffdd55;opacity:0}
+#scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at center,transparent 26%,rgba(0,0,0,.96) 27%)}
+#vignette{position:absolute;inset:0;background:radial-gradient(transparent 55%,rgba(200,0,0,.55));opacity:0}
+#topCenter{position:absolute;top:calc(8px + var(--sat));left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:4px}
+#timer{font-size:20px;padding:4px 16px;color:#fff}
+#compass{padding:2px 12px;font-size:13px;color:#fff}
+#fps{padding:2px 9px;font-size:12px;color:#b6ffb6;display:none}
+#lootPanel{position:absolute;top:calc(8px + var(--sat));right:calc(12px + var(--sar));padding:7px 12px;font-size:13px;color:#fff;max-width:34vw;text-align:right;line-height:1.5}
+#barsPanel{position:absolute;left:calc(14px + var(--sal));bottom:calc(168px + var(--sab));width:216px;padding:10px 12px;color:#fff}
+.barrow{display:flex;align-items:center;gap:7px;margin:4px 0;font-size:13px}
+.barrow .lab{width:34px;flex:none}.barrow .num{width:52px;flex:none;text-align:right;font-size:12px}
+.bar{flex:1;height:11px;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.35);border-radius:99px;overflow:hidden}
+.bar>i{display:block;height:100%;background:#7ac74f;border-radius:99px}
+#stam>i{background:#e8d26a}#armorbar>i{background:#7ab5d8}
+#statusChips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.chip{display:none;align-items:center;gap:4px;font-size:12px;padding:3px 9px;border-radius:999px;color:#fff;
+ background:rgba(180,40,40,.35);border:1px solid rgba(255,255,255,.4);backdrop-filter:blur(10px)}
+.chip.on{display:inline-flex}
+#weaponPanel{position:absolute;left:50%;bottom:calc(14px + var(--sab));transform:translateX(-50%);padding:7px 18px;text-align:center;color:#fff;min-width:190px}
+#ammoNum{font-size:24px;font-weight:700;line-height:1.1}
+#weaponName{font-size:12px;color:#ffe9a8}
+#msg{position:absolute;top:19%;left:50%;transform:translateX(-50%);font-size:18px;color:#ffe9a8;text-shadow:0 1px 5px #000;text-align:center;white-space:pre-line;max-width:88%}
+#prompt{position:absolute;bottom:24%;left:50%;transform:translateX(-50%);padding:8px 16px;display:none;color:#fff}
+#extractbar{position:absolute;top:30%;left:50%;transform:translateX(-50%);width:270px;display:none;text-align:center;padding:10px;color:#fff}
+#extractbar .bar{margin-top:6px}#extractfill{background:#5fd35f}
+.touch{position:absolute;pointer-events:auto;user-select:none;touch-action:none;transform:translate(-50%,-50%)}
+#joy{border-radius:50%;background:var(--glass);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);border:1px solid var(--gborder);box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+#joyknob{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:42%;height:42%;border-radius:50%;background:rgba(255,255,255,.35);border:1px solid rgba(255,255,255,.5)}
+.tbtn{border-radius:50%;color:#fff;font-size:13px;background:var(--glass2);backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+ border:1px solid var(--gborder);box-shadow:0 6px 18px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.5)}
+.tbtn:active{background:rgba(255,255,255,.38)}
+#btnFire{background:rgba(200,60,60,.38);font-size:16px}
+#btnAds{background:rgba(70,110,200,.35)}#btnAct{background:rgba(60,170,110,.35)}
+#btnSwap{background:rgba(150,110,200,.35)}#btnMed{background:rgba(200,120,120,.38)}
+#updateDlg{display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;align-items:center;justify-content:center}
+#updateDlg.on{display:flex}
+label{display:block;margin:10px 0;font-size:15px}
+input[type=range]{width:100%}
+select,input[type=text],textarea{width:100%;padding:9px;background:rgba(255,255,255,.12);color:#fff;border:1px solid var(--gborder);border-radius:12px}
+textarea{min-height:90px;font-size:12px}
+/* ===== Grid inventory (Arena Breakout style) ===== */
+.invWrap{display:flex;gap:12px;flex-wrap:wrap}
+.invGrid{position:relative;display:grid;gap:3px;background:rgba(0,0,0,.28);border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:6px}
+.invCell{width:44px;height:44px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.10);border-radius:8px}
+.invItem{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:10px;cursor:pointer;
+ background:rgba(255,255,255,.16);backdrop-filter:blur(8px);border:2px solid #ccc;color:#fff;text-align:center;overflow:hidden;padding:2px}
+.invItem .ic{font-size:20px;line-height:1}.invItem .nm{font-size:10px;line-height:1.15;margin-top:2px}
+.invItem .vl{font-size:9px;color:#ffe9a8}
+.invItem.sel{outline:2px solid #fff;box-shadow:0 0 0 3px rgba(255,233,168,.5)}
+.r0{border-color:#e8e8e8}.r1{border-color:#5fd35f}.r2{border-color:#4da3ff}.r3{border-color:#b06bff}.r4{border-color:#ffcf3f;background:rgba(255,207,63,.22)}
+.rname0{color:#e8e8e8}.rname1{color:#7de87d}.rname2{color:#7db8ff}.rname3{color:#cf9bff}.rname4{color:#ffdf6b}
+.capbar{height:10px;background:rgba(0,0,0,.4);border-radius:99px;overflow:hidden;border:1px solid rgba(255,255,255,.3)}
+.capbar>i{display:block;height:100%;background:linear-gradient(90deg,#7ac74f,#e8d26a)}
+.tabs{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
+.tab{padding:7px 16px;border-radius:999px;cursor:pointer;color:#fff;background:var(--glass);border:1px solid var(--gborder);backdrop-filter:blur(12px)}
+.tab.on{background:rgba(255,233,168,.35);color:#ffe9a8}
+#detailCard{min-width:210px;flex:1}
+.locked{opacity:.55;filter:grayscale(.6)}
+/* layout editor */
+#layoutEditor{z-index:30}
+#editArea{position:fixed;inset:0}
+.editEl{position:absolute;transform:translate(-50%,-50%);border:2px dashed rgba(255,233,168,.85);cursor:move}
+.editEl.sel{border-color:#fff;background:rgba(255,233,168,.25)}
+</style></head><body>
+<div id="game"></div>
+<div id="hud">
+ <div id="vignette"></div><div id="scope"></div><div id="cross">+</div><div id="hitmark">✕</div>
+ <div id="topCenter"><div id="timer" class="glass">10:00</div><div id="compass" class="glass">北 N</div><div id="fps" class="glass">60 FPS</div></div>
+ <div id="lootPanel" class="glass">战利品 ¥0</div>
+ <div id="barsPanel" class="glass">
+  <div class="barrow"><span class="lab">生命</span><div class="bar"><i id="hp"></i></div><span class="num" id="hpnum">100</span></div>
+  <div class="barrow"><span class="lab">护甲</span><div class="bar" id="armorbar"><i></i></div><span class="num" id="armornum">0</span></div>
+  <div class="barrow"><span class="lab">体力</span><div class="bar" id="stam"><i></i></div><span class="num"></span></div>
+  <div id="statusChips"><span class="chip" id="chipBleed">🩸 出血·绷带</span><span class="chip" id="chipPain">😖 疼痛</span><span class="chip" id="chipFrac">🦴 骨折·手术包</span></div>
+ </div>
+ <div id="weaponPanel" class="glass"><div id="ammoNum">30 / 120</div><div id="weaponName">—</div></div>
+ <div id="msg"></div><div id="prompt" class="glass"></div>
+ <div id="extractbar" class="glass"><div id="extractTxt">正在撤离…</div><div class="bar"><i id="extractfill"></i></div></div>
+ <div id="joy" class="touch" data-layout="joy"><div id="joyknob"></div></div>
+ <button id="btnFire" class="touch tbtn" data-layout="btnFire">开火</button>
+ <button id="btnAds" class="touch tbtn" data-layout="btnAds">开镜</button>
+ <button id="btnJump" class="touch tbtn" data-layout="btnJump">跳</button>
+ <button id="btnAct" class="touch tbtn" data-layout="btnAct">搜刮</button>
+ <button id="btnReload" class="touch tbtn" data-layout="btnReload">换弹</button>
+ <button id="btnSwap" class="touch tbtn" data-layout="btnSwap">切枪</button>
+ <button id="btnMed" class="touch tbtn" data-layout="btnMed">医疗</button>
+ <button id="btnBag" class="touch tbtn" data-layout="btnBag">背包</button>
+ <button id="btnPause" class="touch tbtn" data-layout="btnPause">暂停</button>
+</div>
+
+<div id="menu" class="screen on">
+ <h1>撤离行动</h1><div class="sub">EXTRACTION · 暗区式撤离射击（单机版）</div>
+ <div class="topbar"><span class="pill" id="menuKoen"></span><span class="pill" id="menuStash"></span><span class="pill" id="menuLoadout"></span></div>
+ <div class="card" style="max-width:560px;width:96%;text-align:center" id="charCard"></div>
+ <button class="btn gold" onclick="showScreen('mapsel')">▶ 开始行动</button>
+ <div><button class="btn sm" onclick="showScreen('loadout');renderLoadout()">配装 / 职业预设</button>
+ <button class="btn sm" onclick="showWarehouse()">仓库</button>
+ <button class="btn sm" onclick="showMarket()">市场</button>
+ <button class="btn sm" onclick="showVendors()">联络人</button></div>
+ <div><button class="btn sm" onclick="showModding()">改枪</button>
+ <button class="btn sm" onclick="showTasks()">任务</button>
+ <button class="btn sm" onclick="showScreen('help')">玩法说明</button>
+ <button class="btn sm" onclick="showScreen('settings')">设置</button>
+ <button class="btn sm" onclick="checkUpdate(true)">检查更新</button></div>
+ <p class="small" style="margin-top:10px">版本 <span id="verTxt"></span> · 适配：华为 Nova 7 Pro (JER-AN20) 全面屏 · 存档自动保留，更新不丢账号</p>
+ <p class="small" id="updateStatus"></p>
+</div>
+
+<div id="mapsel" class="screen"><h1 style="font-size:28px">选择地图</h1>
+<div class="grid" style="max-width:660px;margin:12px 0">
+ <div class="card"><b>🌾 农场镇（新地图）</b><br><span class="small">小镇街区 · 中央仓库高价值区 · 可进房屋<br>8名敌人 · 物资普通 · 免费进入 · 10分钟</span><br><button class="btn sm gold" onclick="startRaid('farmtown')">进入行动</button></div>
+ <div class="card locked"><b>🏔 北山</b><br><span class="small">敬请期待</span><br><button class="btn sm" disabled>未开放</button></div>
+ <div class="card locked"><b>🏖 海滨别墅</b><br><span class="small">敬请期待</span><br><button class="btn sm" disabled>未开放</button></div>
+</div><button class="btn" onclick="showScreen('menu')">返回大厅</button></div>
+
+<div id="loadout" class="screen"><div class="panel"><h2>配装 / 职业预设</h2><div id="loadoutBody"></div>
+<p class="small">带入行动的武器、护甲、药品在阵亡时丢失；成功撤离则保留。</p></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">返回大厅</button></div>
+
+<div id="warehouse" class="screen"><div class="panel" style="max-width:820px"><h2>仓库</h2><div id="whBody"></div></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">返回大厅</button></div>
+
+<div id="market" class="screen"><div class="panel"><h2>市场</h2><div id="mkBody"></div></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">返回大厅</button></div>
+
+<div id="vendors" class="screen"><div class="panel"><h2>联络人</h2><div id="vdBody"></div></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">返回大厅</button></div>
+
+<div id="modding" class="screen"><div class="panel"><h2>改枪</h2><div id="mdBody"></div></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">返回大厅</button></div>
+
+<div id="tasks" class="screen"><div class="panel"><h2>任务</h2><div id="tkBody"></div></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">返回大厅</button></div>
+
+<div id="help" class="screen"><div class="panel"><h2>玩法说明</h2>
+<p class="small">电脑：WASD移动 · 鼠标视角（点画面锁定）· 左键开火 · 右键开镜 · 1/2/3切枪 · Shift奔跑 · 空格跳 · C蹲 · E搜刮 · R换弹 · H医疗 · Tab背包 · Esc暂停<br><br>
+手机（Nova 7 Pro 全面屏横屏）：左摇杆移动（上推=前进）· 右半屏滑动转视角。按键可在「设置 → 编辑按键布局」里拖动、缩放、调透明度。<br><br>
+规则：农场镇一张精细地图。中央仓库是高价值区，房子可以进去搜。两个撤离点：东北角免费、西南角付费2000（站10秒）。出血用绷带、疼痛用止痛药、骨折用手术包（医疗按钮自动用）。阵亡丢失带入装备与本局战利品，撤离成功存入仓库。更新版本不会丢存档。</p></div>
+<button class="btn" onclick="showScreen('menu')">返回</button></div>
+
+<div id="settings" class="screen"><div class="panel"><h2>设置（Nova 7 Pro / 麒麟985）</h2>
+<label>视角灵敏度 <input type="range" id="sens" min="0.5" max="3" step="0.1"></label>
+<label>音量 <input type="range" id="vol" min="0" max="1" step="0.1"></label>
+<label>画质 <select id="quality"><option value="smooth">流畅（像素比1.0，关阴影）</option><option value="balanced">均衡（像素比1.5，推荐）</option><option value="hd">高清（像素比2.0，全细节阴影）</option></select></label>
+<label><input type="checkbox" id="showFps"> 显示 FPS</label>
+<label><input type="checkbox" id="invertY"> 反转视角Y轴</label>
+<label><input type="checkbox" id="invertMove"> 移动方向反转（默认关；前进键反了才开）</label>
+<label>更新服务器地址（version.json）<input type="text" id="updateUrlInput"></label>
+<div style="margin:12px 0"><button class="btn sm gold" onclick="openLayoutEditor()">🎛 编辑按键布局</button>
+<button class="btn sm" onclick="resetLayout()">恢复默认布局</button></div>
+<h3 style="margin:12px 0 6px">存档备份（更新不丢账号）</h3>
+<p class="small">存档保存在本机，覆盖安装新版会自动保留。也可以导出一份文本备份，换机/重装时导入。</p>
+<textarea id="saveBox" placeholder="导出后这里会出现存档文本；导入时把文本粘贴到这里"></textarea>
+<div><button class="btn sm" onclick="exportSave()">导出存档</button><button class="btn sm" onclick="importSave()">导入存档</button></div>
+<p class="small" id="saveStatus"></p>
+</div><button class="btn" onclick="saveSettings();showScreen('menu')">保存并返回</button></div>
+
+<div id="layoutEditor" class="screen" style="background:rgba(10,13,10,.82)"><div id="editArea"></div>
+<div class="panel" style="position:relative;z-index:5;max-width:520px">
+<h2>编辑按键布局</h2><p class="small">拖动任意按键到喜欢的位置，点选后用下面滑杆调大小和透明度。保存后自动记住，更新版本也保留。</p>
+<div id="editSelName" style="margin:8px 0;color:#ffe9a8">未选中按键</div>
+<label>大小 <input type="range" id="editSize" min="0.7" max="1.6" step="0.05" value="1"></label>
+<label>透明度 <input type="range" id="editOpacity" min="0.3" max="1" step="0.05" value="1"></label>
+<div><button class="btn sm gold" onclick="saveLayoutFromEditor()">保存布局</button>
+<button class="btn sm" onclick="resetLayout();openLayoutEditor()">恢复默认</button>
+<button class="btn sm" onclick="closeLayoutEditor()">返回设置</button></div></div></div>
+
+<div id="bag" class="screen" style="background:rgba(0,0,0,.55)"><div class="panel" style="max-width:820px"><h2>背包（本局）</h2>
+<div class="tabs"><span class="tab on" id="tabBag" onclick="bagTab('bag')">🎒 背包</span><span class="tab" id="tabRig" onclick="bagTab('rig')">🦺 胸挂</span><span class="tab" id="tabPocket" onclick="bagTab('pocket')">👖 口袋</span></div>
+<div id="bagBody"></div><div id="bagTotal" style="margin-top:10px;color:#ffe9a8"></div></div>
+<button class="btn" onclick="closeBag()">关闭</button></div>
+
+<div id="pause" class="screen" style="background:rgba(0,0,0,.55)"><h1 style="font-size:30px">已暂停</h1>
+<button class="btn" onclick="resumeGame()">继续</button>
+<button class="btn" onclick="endRaid(false,'主动放弃行动')">放弃行动（丢战利品）</button></div>
+
+<div id="result" class="screen"><h1 id="resultTitle" style="font-size:32px">撤离成功</h1><div id="resultText" class="small" style="font-size:16px;margin:16px;white-space:pre-line"></div>
+<button class="btn" onclick="showScreen('menu');refreshMenu()">回大厅</button>
+<button class="btn" onclick="showScreen('mapsel')">再来一局</button></div>
+
+<div id="updateDlg"><div class="panel"><h2>发现新版本</h2><div id="updateText" style="margin:12px 0;line-height:1.7"></div>
+<button class="btn" id="btnDownload">下载新版APK</button><button class="btn" onclick="document.getElementById('updateDlg').classList.remove('on')">以后再说</button></div></div>
+<script>
+"use strict";
+const VERSION="0.3.0"; const VERSION_CODE=3;
+const el=id=>document.getElementById(id);
+function showScreen(id){document.querySelectorAll(".screen").forEach(s=>s.classList.remove("on"));if(id)el(id).classList.add("on");}
+function money(n){return "¥"+Math.round(n).toLocaleString();}
+
+/* ===== MIGRATION_START (pure functions, node-testable) ===== */
+function defaultSave(){return{saveVersion:3,currency:20000,warehouse:[],ownedWeapons:["pistol","knife"],attachments:{},
+ loadout:"assault",stats:{extracts:0,kills:0,bestHaul:0},claimed:{},fluct:0.9+Math.random()*0.2,
+ meds:{bandage:0,painkiller:0,surgery:0,medkit:0},
+ settings:{sens:1.4,vol:0.7,quality:"balanced",showFps:false,invertY:false,invertMove:false,
+  updateUrl:"https://example.com/extraction/version.json",buttonLayout:null}};}
+function migrateSave(raw){
+  var s=defaultSave(); if(!raw||typeof raw!=="object")return s;
+  // v3 current format
+  if(raw.saveVersion>=3||raw.currency!==undefined){
+    s.currency=(typeof raw.currency==="number"?raw.currency:s.currency);
+    s.warehouse=Array.isArray(raw.warehouse)?raw.warehouse:s.warehouse;
+    s.ownedWeapons=Array.isArray(raw.ownedWeapons)&&raw.ownedWeapons.length?raw.ownedWeapons:s.ownedWeapons;
+    s.attachments=raw.attachments||{}; s.loadout=raw.loadout||s.loadout;
+    s.stats=Object.assign(s.stats,raw.stats||{}); s.claimed=raw.claimed||{};
+    s.fluct=(typeof raw.fluct==="number"?raw.fluct:s.fluct);
+    s.meds=Object.assign(s.meds,raw.meds||{});
+    s.settings=Object.assign(s.settings,raw.settings||{});
+    s.saveVersion=3; return s;
+  }
+  // v0.2.0 format: extraction_profile2 {koen,stash,ownedWeapons,attachments,loadout,stats,claimed,fluct,med_*}
+  if(raw.koen!==undefined||raw.stash!==undefined){
+    s.currency=(typeof raw.koen==="number"?raw.koen:s.currency);
+    s.warehouse=(raw.stash||[]).map(function(i){return{name:i.name,value:i.value,w:(i.w||1),gw:(i.gw||1),gh:(i.gh||1),rarity:(i.rarity||0),icon:(i.icon||"📦")};});
+    s.ownedWeapons=Array.isArray(raw.ownedWeapons)&&raw.ownedWeapons.length?raw.ownedWeapons:s.ownedWeapons;
+    s.attachments=raw.attachments||{}; s.loadout=raw.loadout||s.loadout;
+    s.stats=Object.assign(s.stats,raw.stats||{}); s.claimed=raw.claimed||{};
+    s.fluct=(typeof raw.fluct==="number"?raw.fluct:s.fluct);
+    s.meds.bandage=raw.med_bandage||0; s.meds.painkiller=raw.med_painkiller||0;
+    s.meds.surgery=raw.med_surgery||0; s.meds.medkit=raw.med_medkit||0;
+    s.saveVersion=3; return s;
+  }
+  // v0.1.0 format: extraction_stash {money,items}
+  if(raw.money!==undefined||raw.items!==undefined){
+    s.currency=Math.max(s.currency,raw.money||0);
+    s.warehouse=(raw.items||[]).map(function(i){return{name:i.name,value:i.value,w:1,gw:1,gh:1,rarity:0,icon:"📦"};});
+    s.saveVersion=3; return s;
+  }
+  return s;
+}
+/* ===== MIGRATION_END ===== */
+const SAVE_KEY="extraction_save_v1";
+function loadSave(){
+  try{
+    var raw=localStorage.getItem(SAVE_KEY);
+    if(raw){var p=JSON.parse(raw);var m=migrateSave(p);localStorage.setItem(SAVE_KEY,JSON.stringify(m));return m;}
+    var old2=localStorage.getItem("extraction_profile2");
+    if(old2){var m2=migrateSave(JSON.parse(old2));
+      m2.settings.sens=parseFloat(localStorage.getItem("extraction_sens")||m2.settings.sens);
+      m2.settings.vol=parseFloat(localStorage.getItem("extraction_vol")||m2.settings.vol);
+      m2.settings.quality=localStorage.getItem("extraction_quality")||m2.settings.quality;
+      m2.settings.showFps=localStorage.getItem("extraction_fps")==="1";
+      m2.settings.updateUrl=localStorage.getItem("extraction_update_url")||m2.settings.updateUrl;
+      localStorage.setItem(SAVE_KEY,JSON.stringify(m2));return m2;}
+    var old1=localStorage.getItem("extraction_stash");
+    if(old1){var m1=migrateSave(JSON.parse(old1));localStorage.setItem(SAVE_KEY,JSON.stringify(m1));return m1;}
+  }catch(e){try{localStorage.setItem("extraction_save_backup_raw",String(localStorage.getItem(SAVE_KEY)||""));}catch(_){}}
+  var d=defaultSave();try{localStorage.setItem(SAVE_KEY,JSON.stringify(d));}catch(_){} return d;
+}
+let SAVE=loadSave();
+function saveGame(){try{localStorage.setItem(SAVE_KEY,JSON.stringify(SAVE));}catch(e){}}
+let SENS=SAVE.settings.sens, VOL=SAVE.settings.vol, QUALITY=SAVE.settings.quality, SHOWFPS=SAVE.settings.showFps;
+let UPDATE_URL=SAVE.settings.updateUrl;
+el("verTxt").textContent="v"+VERSION; el("updateUrlInput").value=UPDATE_URL;
+el("sens").value=SENS; el("vol").value=VOL; el("quality").value=QUALITY; el("showFps").checked=SHOWFPS;
+el("invertY").checked=!!SAVE.settings.invertY; el("invertMove").checked=!!SAVE.settings.invertMove;
+function saveSettings(){SENS=parseFloat(el("sens").value);VOL=parseFloat(el("vol").value);QUALITY=el("quality").value;SHOWFPS=el("showFps").checked;
+ SAVE.settings.sens=SENS;SAVE.settings.vol=VOL;SAVE.settings.quality=QUALITY;SAVE.settings.showFps=SHOWFPS;
+ SAVE.settings.invertY=el("invertY").checked;SAVE.settings.invertMove=el("invertMove").checked;
+ UPDATE_URL=el("updateUrlInput").value.trim()||UPDATE_URL;SAVE.settings.updateUrl=UPDATE_URL;saveGame();applyQuality();}
+function exportSave(){el("saveBox").value=JSON.stringify(SAVE);el("saveStatus").textContent="已导出，复制这段文本保存好。";}
+function importSave(){try{var p=JSON.parse(el("saveBox").value);SAVE=migrateSave(p);saveGame();
+ SENS=SAVE.settings.sens;VOL=SAVE.settings.vol;QUALITY=SAVE.settings.quality;SHOWFPS=SAVE.settings.showFps;UPDATE_URL=SAVE.settings.updateUrl;
+ el("sens").value=SENS;el("vol").value=VOL;el("quality").value=QUALITY;el("showFps").checked=SHOWFPS;
+ el("invertY").checked=!!SAVE.settings.invertY;el("invertMove").checked=!!SAVE.settings.invertMove;el("updateUrlInput").value=UPDATE_URL;
+ applyLayout();refreshMenu();el("saveStatus").textContent="导入成功，账号数据已恢复。";}
+ catch(e){el("saveStatus").textContent="导入失败：文本格式不对。";}}
+
+/* ===== 数据定义（带格子尺寸/稀有度/图标） ===== */
+const RARITY_NAMES=["普通","优秀","稀有","史诗","传说"];
+const ITEMS=[
+ {name:"显卡",value:8500,w:1.2,gw:2,gh:1,rarity:3,icon:"🖥️"},{name:"金条",value:12000,w:1,gw:1,gh:1,rarity:4,icon:"🪙"},
+ {name:"现金",value:3000,w:0.2,gw:1,gh:1,rarity:1,icon:"💵"},{name:"医疗包",value:800,w:0.5,gw:1,gh:1,rarity:1,icon:"🩹"},
+ {name:"弹药盒",value:600,w:0.8,gw:1,gh:1,rarity:0,icon:"🧰"},{name:"军用手表",value:4500,w:0.2,gw:1,gh:1,rarity:2,icon:"⌚"},
+ {name:"电子元件",value:1500,w:0.4,gw:1,gh:1,rarity:1,icon:"🔌"},{name:"罐头食品",value:200,w:0.5,gw:1,gh:1,rarity:0,icon:"🥫"},
+ {name:"加密U盘",value:6000,w:0.1,gw:1,gh:1,rarity:3,icon:"💾"},{name:"机械键盘",value:2200,w:1,gw:2,gh:1,rarity:2,icon:"⌨️"},
+ {name:"望远镜",value:3800,w:0.6,gw:1,gh:2,rarity:2,icon:"🔭"},{name:"古董花瓶",value:15000,w:2,gw:2,gh:2,rarity:4,icon:"🏺"},
+ {name:"机密文件",value:20000,w:0.3,gw:2,gh:2,rarity:4,icon:"📁"},{name:"夜视仪",value:9500,w:0.8,gw:2,gh:1,rarity:3,icon:"🥽"},
+ {name:"止痛药",value:600,w:0.1,gw:1,gh:1,rarity:0,icon:"💊"},{name:"绷带",value:400,w:0.1,gw:1,gh:1,rarity:0,icon:"🩹"}];
+function itemByName(n){return ITEMS.find(i=>i.name===n)||{name:n,value:500,w:1,gw:1,gh:1,rarity:0,icon:"📦"};}
+const WEAPONS={
+ akm:{name:"AKM 突击步枪",dmg:38,rate:0.11,mag:30,reload:2.0,spread:0.016,recoil:0.012,range:90,price:12000,auto:true,w:3.5,zoom:1.4,desc:"伤害高，后坐力大"},
+ m4a1:{name:"M4A1 突击步枪",dmg:30,rate:0.09,mag:30,reload:1.7,spread:0.008,recoil:0.006,range:90,price:14000,auto:true,w:3,zoom:1.4,desc:"稳定均衡"},
+ mp5:{name:"MP5 冲锋枪",dmg:22,rate:0.06,mag:32,reload:1.5,spread:0.014,recoil:0.004,range:45,price:8000,auto:true,w:2.5,zoom:1.3,desc:"射速快，近战强"},
+ s12k:{name:"S12K 霰弹枪",dmg:11,rate:0.7,mag:6,reload:2.6,spread:0.06,recoil:0.03,range:22,price:9000,auto:false,pellets:8,w:3.6,zoom:1.2,desc:"8发弹丸，贴脸秒人"},
+ mosin:{name:"莫辛 栓动狙击枪",dmg:95,rate:1.4,mag:5,reload:2.8,spread:0.001,recoil:0.04,range:220,price:16000,auto:false,w:4,zoom:4,desc:"一枪爆头，4倍镜"},
+ pistol:{name:"手枪",dmg:20,rate:0.25,mag:12,reload:1.2,spread:0.012,recoil:0.008,range:40,price:2500,auto:false,w:1,zoom:1.2,desc:"副武器"},
+ knife:{name:"军刀",dmg:55,rate:0.45,mag:999,reload:0,spread:0,recoil:0,range:2.2,price:800,auto:false,melee:true,w:0.3,zoom:1,desc:"无声，移速+15%"}};
+const ATTACH={reddot:{name:"红点瞄具",price:3000,desc:"开镜更准（散布-30%）"},scope4:{name:"4倍镜",price:6000,desc:"开镜4倍（仅步枪/狙）"},
+ silencer:{name:"消音器",price:4500,desc:"敌人发现距离-40%"},grip:{name:"垂直握把",price:2500,desc:"后坐力-35%"},
+ stock:{name:"枪托",price:2500,desc:"后坐力-20%，散布-15%"},extmag:{name:"扩容弹匣",price:3500,desc:"弹匣+50%"}};
+const ARMORS={0:{name:"无护甲",reduce:0,price:0,w:0,dur:0},1:{name:"1级甲（轻）",reduce:0.2,price:3000,w:3,dur:50},
+ 2:{name:"2级甲（中）",reduce:0.35,price:7000,w:5,dur:80},3:{name:"3级甲（重）",reduce:0.5,price:14000,w:8,dur:120}};
+const MEDS={bandage:{name:"绷带",price:400,desc:"止血"},painkiller:{name:"止痛药",price:600,desc:"止痛60秒"},
+ surgery:{name:"手术包",price:1800,desc:"治骨折"},medkit:{name:"医疗包",price:1200,desc:"回50血"}};
+const MAPCFG={name:"农场镇",enemies:8,lootMul:1.2,entry:0,time:600};
+const PRESETS={assault:{name:"突击",weapon:"m4a1",armor:2,bagCols:6,bagRows:4,meds:{bandage:2,painkiller:1,surgery:0,medkit:1}},
+ sniper:{name:"狙击",weapon:"mosin",armor:1,bagCols:6,bagRows:3,meds:{bandage:2,painkiller:1,surgery:1,medkit:1}},
+ scav:{name:"搜刮跑刀",weapon:"knife",armor:0,bagCols:6,bagRows:6,meds:{bandage:1,painkiller:0,surgery:0,medkit:1}}};
+const TASKS=[{id:"t1",name:"成功撤离1次",goal:1,reward:5000,key:"extracts"},
+ {id:"t2",name:"累计击杀3名敌人",goal:3,reward:8000,key:"kills"},
+ {id:"t3",name:"单局带出价值≥20000物资",goal:20000,reward:15000,key:"bestHaul"}];
+
+/* ===== 格子背包/仓库系统 ===== */
+function gridCells(items){var n=0;items.forEach(function(i){n+=(i.gw||1)*(i.gh||1);});return n;}
+function findFit(items,cols,rows,w,h){
+  var occ={};items.forEach(function(it){if(it.gx===undefined)return;
+   for(var y=0;y<(it.gh||1);y++)for(var x=0;x<(it.gw||1);x++)occ[(it.gx+x)+","+(it.gy+y)]=1;});
+  for(var gy=0;gy<=rows-h;gy++)for(var gx=0;gx<=cols-w;gx++){var ok=true;
+   for(var y2=0;y2<h;y2++)for(var x2=0;x2<w;x2++)if(occ[(gx+x2)+","+(gy+y2)])ok=false;
+   if(ok)return{gx:gx,gy:gy};}
+  return null;}
+function placeAll(items,cols,rows){var placed=[];
+ items.forEach(function(it){var f=findFit(placed,cols,rows,it.gw||1,it.gh||1);
+  if(f){it.gx=f.gx;it.gy=f.gy;placed.push(it);}else{delete it.gx;delete it.gy;}});
+ return placed;}
+function renderInvGrid(items,cols,rows,cell,onTap,selIdx){
+  var cellPx=44,gap=3,pad=6;
+  var html='<div class="invGrid" style="grid-template-columns:repeat('+cols+','+cellPx+'px);width:'+(cols*(cellPx+gap)+pad*2)+'px">';
+  for(var i=0;i<cols*rows;i++)html+='<div class="invCell"></div>';
+  items.forEach(function(it,idx){if(it.gx===undefined)return;
+   var l=pad+it.gx*(cellPx+gap),t=pad+it.gy*(cellPx+gap);
+   var wdt=(it.gw||1)*cellPx+((it.gw||1)-1)*gap,hgt=(it.gh||1)*cellPx+((it.gh||1)-1)*gap;
+   html+='<div class="invItem r'+(it.rarity||0)+(idx===selIdx?' sel':'')+'" style="left:'+l+'px;top:'+t+'px;width:'+wdt+'px;height:'+hgt+'px" onclick="'+onTap+'('+idx+')">'
+    +'<span class="ic">'+(it.icon||"📦")+'</span><span class="nm">'+it.name+'</span><span class="vl">'+money(it.value)+'</span></div>';});
+  html+='</div>';return html;}
+function normItem(it){var d=itemByName(it.name);return{name:it.name,value:it.value,w:(it.w!==undefined?it.w:d.w),
+ gw:(it.gw||d.gw),gh:(it.gh||d.gh),rarity:(it.rarity!==undefined?it.rarity:d.rarity),icon:(it.icon||d.icon)};}
+SAVE.warehouse=SAVE.warehouse.map(normItem);placeAll(SAVE.warehouse,8,8);
+
+/* ===== 自动更新 ===== */
+function cmpVer(a,b){const pa=String(a).split(".").map(Number),pb=String(b).split(".").map(Number);for(let i=0;i<3;i++){if((pa[i]||0)>(pb[i]||0))return 1;if((pa[i]||0)<(pb[i]||0))return -1;}return 0;}
+async function fetchManifest(url){const c=new AbortController();const t=setTimeout(()=>c.abort(),6000);
+ try{const r=await fetch(url,{signal:c.signal,cache:"no-store"});clearTimeout(t);if(!r.ok)return null;return await r.json();}catch(e){clearTimeout(t);return null;}}
+async function checkUpdate(manual){const st=el("updateStatus");if(manual)st.textContent="正在检查更新…";
+ let m=await fetchManifest(UPDATE_URL); if(!m)m=await fetchManifest("version.json");
+ if(!m){if(manual)st.textContent="检查更新失败：连不上更新服务器（"+UPDATE_URL+"）。";return;}
+ if(cmpVer(m.version||"0",VERSION)>0||(m.versionCode||0)>VERSION_CODE){
+  el("updateText").innerHTML="当前 v"+VERSION+" → 新版本 <b>v"+m.version+"</b><br>"+(m.changelog||"")+"<br><span class='small'>下载安装即可覆盖升级，存档会自动保留。</span>";
+  el("btnDownload").onclick=()=>openExternal(m.apkUrl||""); el("updateDlg").classList.add("on"); st.textContent="";}
+ else if(manual)st.textContent="已是最新版本 v"+VERSION;}
+function openExternal(url){if(!url)return;if(window.AndroidBridge&&AndroidBridge.openUrl)AndroidBridge.openUrl(url);else window.open(url,"_blank");}
+setTimeout(()=>checkUpdate(false),1500);
+
+/* ===== 音效 ===== */
+let AC=null;function audio(){if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();if(AC.state==="suspended")AC.resume();return AC;}
+function beep(f,d,t,v){try{const ac=audio(),o=ac.createOscillator(),g=ac.createGain();o.type=t||"square";o.frequency.value=f;
+ g.gain.setValueAtTime((v||0.2)*VOL,ac.currentTime);g.gain.exponentialRampToValueAtTime(0.001,ac.currentTime+d);o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+d);}catch(e){}}
+function gunSound(sil){try{const ac=audio(),len=ac.sampleRate*0.12,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+ for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*(1-i/len);const s=ac.createBufferSource();s.buffer=buf;
+ const g=ac.createGain();g.gain.value=(sil?0.18:0.5)*VOL;const f=ac.createBiquadFilter();f.type="lowpass";f.frequency.value=sil?700:1800;
+ s.connect(f);f.connect(g);g.connect(ac.destination);s.start();}catch(e){}}
+
+/* ===== 按键布局（可编辑，存档保留） ===== */
+const LAYOUT_DEFS={
+ joy:{label:"摇杆",x:12,y:78,size:130},btnFire:{label:"开火",x:90,y:68,size:92},btnAds:{label:"开镜",x:78,y:62,size:62},
+ btnJump:{label:"跳",x:79,y:86,size:62},btnAct:{label:"搜刮",x:91,y:46,size:62},btnReload:{label:"换弹",x:82,y:44,size:56},
+ btnSwap:{label:"切枪",x:92,y:28,size:56},btnMed:{label:"医疗",x:83,y:27,size:56},btnBag:{label:"背包",x:92,y:14,size:54},
+ btnPause:{label:"暂停",x:5,y:9,size:48}};
+function defaultLayout(){var o={};Object.keys(LAYOUT_DEFS).forEach(function(k){var d=LAYOUT_DEFS[k];o[k]={x:d.x,y:d.y,scale:1,opacity:1};});return o;}
+function getLayout(){if(!SAVE.settings.buttonLayout)SAVE.settings.buttonLayout=defaultLayout();return SAVE.settings.buttonLayout;}
+function applyLayout(){var L=getLayout();
+ Object.keys(LAYOUT_DEFS).forEach(function(k){var e=el(k);if(!e)return;var d=LAYOUT_DEFS[k],v=L[k]||{x:d.x,y:d.y,scale:1,opacity:1};
+  e.style.left=v.x+"vw";e.style.top=v.y+"vh";e.style.right="auto";e.style.bottom="auto";
+  var sz=d.size*(v.scale||1);e.style.width=sz+"px";e.style.height=sz+"px";e.style.opacity=(v.opacity!==undefined?v.opacity:1);});}
+function resetLayout(){SAVE.settings.buttonLayout=defaultLayout();saveGame();applyLayout();}
+let editSel=null,editLayout=null;
+function openLayoutEditor(){editLayout=JSON.parse(JSON.stringify(getLayout()));showScreen("layoutEditor");renderEditArea();}
+function renderEditArea(){var area=el("editArea");area.innerHTML="";
+ Object.keys(LAYOUT_DEFS).forEach(function(k){var d=LAYOUT_DEFS[k],v=editLayout[k];
+  var b=document.createElement("button");b.className="tbtn editEl"+(editSel===k?" sel":"");b.textContent=d.label;b.dataset.k=k;
+  var sz=d.size*(v.scale||1);b.style.cssText="left:"+v.x+"vw;top:"+v.y+"vh;width:"+sz+"px;height:"+sz+"px;opacity:"+(v.opacity!==undefined?v.opacity:1);
+  b.addEventListener("pointerdown",function(ev){ev.preventDefault();editSel=k;el("editSelName").textContent="已选中："+d.label;
+   el("editSize").value=v.scale||1;el("editOpacity").value=(v.opacity!==undefined?v.opacity:1);
+   var sx=ev.clientX,sy=ev.clientY,ox=v.x,oy=v.y;
+   function mv(e2){v.x=Math.max(3,Math.min(97,ox+(e2.clientX-sx)/innerWidth*100));v.y=Math.max(4,Math.min(96,oy+(e2.clientY-sy)/innerHeight*100));
+    b.style.left=v.x+"vw";b.style.top=v.y+"vh";}
+   function up(){removeEventListener("pointermove",mv);removeEventListener("pointerup",up);}
+   addEventListener("pointermove",mv);addEventListener("pointerup",up);renderEditSel();});
+  area.appendChild(b);});}
+function renderEditSel(){document.querySelectorAll(".editEl").forEach(function(b){b.classList.toggle("sel",b.dataset.k===editSel);});}
+el("editSize").addEventListener("input",function(){if(!editSel)return;editLayout[editSel].scale=parseFloat(this.value);renderEditArea();});
+el("editOpacity").addEventListener("input",function(){if(!editSel)return;editLayout[editSel].opacity=parseFloat(this.value);renderEditArea();});
+function saveLayoutFromEditor(){SAVE.settings.buttonLayout=editLayout;saveGame();applyLayout();el("editSelName").textContent="布局已保存 ✅（更新版本也保留）";}
+function closeLayoutEditor(){showScreen("settings");}
+applyLayout();
+
+/* ===== 大厅 ===== */
+function refreshMenu(){el("menuKoen").textContent="科恩币 "+money(SAVE.currency);
+ el("menuStash").textContent="仓库 "+gridCells(SAVE.warehouse)+"/64 格";
+ el("menuLoadout").textContent="配装："+PRESETS[SAVE.loadout].name+" · "+WEAPONS[PRESETS[SAVE.loadout].weapon].name;
+ el("charCard").innerHTML="<b>特遣队员</b> · 撤离 "+SAVE.stats.extracts+" 次 · 击杀 "+SAVE.stats.kills+" · 最佳单局 "+money(SAVE.stats.bestHaul)+
+ "<br><span class='small'>主武器："+WEAPONS[PRESETS[SAVE.loadout].weapon].name+" + 手枪 + 军刀 · "+ARMORS[PRESETS[SAVE.loadout].armor].name+" · 存档已保留</span>";}
+refreshMenu();
+function renderLoadout(){let h="<div class='item'><span>当前预设</span><b>"+PRESETS[SAVE.loadout].name+"</b></div>";
+ Object.keys(PRESETS).forEach(k=>{const p=PRESETS[k];h+="<div class='card' style='margin:8px 0'><b>"+p.name+"</b> · "+WEAPONS[p.weapon].name+
+ " · "+ARMORS[p.armor].name+" · 背包 "+p.bagCols+"×"+p.bagRows+" 格<br><span class='small'>药品：绷带×"+p.meds.bandage+" 止痛×"+p.meds.painkiller+" 手术×"+p.meds.surgery+" 医疗包×"+p.meds.medkit+
+ "</span><br><button class='btn sm' onclick=\"SAVE.loadout='"+k+"';saveGame();renderLoadout();refreshMenu()\">"+(SAVE.loadout===k?"使用中":"选择")+"</button></div>";});
+ h+="<p class='small'>已拥有武器："+SAVE.ownedWeapons.map(w=>WEAPONS[w].name).join("、")+"</p>";
+ el("loadoutBody").innerHTML=h;}
+/* 仓库：暗区式格子重做 */
+let whSel=-1,whSort="value";
+function showWarehouse(){placeAll(SAVE.warehouse,8,8);
+ var used=gridCells(SAVE.warehouse);var total=SAVE.warehouse.reduce(function(s,i){return s+i.value;},0);
+ var wt=SAVE.warehouse.reduce(function(s,i){return s+(i.w||1);},0);
+ let h="<div class='topbar' style='justify-content:flex-start'><span class='pill'>科恩币 "+money(SAVE.currency)+"</span>"
+  +"<span class='pill'>总价值 "+money(total*SAVE.fluct)+"</span><span class='pill'>总重 "+wt.toFixed(1)+"kg</span></div>"
+  +"<div class='small'>容量 "+used+" / 64 格</div><div class='capbar' style='margin:4px 0 10px'><i style='width:"+(used/64*100)+"%'></i></div>"
+  +"<div style='margin:6px 0'><button class='btn sm' onclick=\"sortWarehouse('value')\">按价值排序</button>"
+  +"<button class='btn sm' onclick=\"sortWarehouse('rarity')\">按稀有度排序</button>"
+  +"<button class='btn sm' onclick='sellAllJunk()'>卖掉白色杂物</button>"
+  +"<button class='btn sm' onclick='sellAll()'>全部出售</button></div>"
+  +"<div class='invWrap'><div>"+renderInvGrid(SAVE.warehouse,8,8,44,"selectWhItem",whSel)+"</div>"
+  +"<div id='detailCard' class='card'>"+whDetailHtml()+"</div></div>"
+  +"<p class='small' style='margin-top:8px'>点任意物品看详情，可出售。稀有度：<span class='rname0'>白·普通</span> <span class='rname1'>绿·优秀</span> <span class='rname2'>蓝·稀有</span> <span class='rname3'>紫·史诗</span> <span class='rname4'>金·传说</span>。行情 ×"+SAVE.fluct.toFixed(2)+"</p>";
+ el("whBody").innerHTML=h;showScreen("warehouse");}
+function whDetailHtml(){if(whSel<0||!SAVE.warehouse[whSel])return "<b>物品详情</b><br><span class='small'>点左边格子里的物品查看。</span>";
+ var it=SAVE.warehouse[whSel];
+ return "<div style='font-size:34px'>"+(it.icon||"📦")+"</div><b class='rname"+(it.rarity||0)+"'>"+it.name+"</b> <span class='small'>"+RARITY_NAMES[it.rarity||0]+"</span>"
+ +"<br><span class='small'>价值 "+money(it.value)+" · 出售得 "+money(it.value*SAVE.fluct)+"<br>重量 "+(it.w||1)+"kg · 占格 "+(it.gw||1)+"×"+(it.gh||1)+"</span>"
+ +"<br><button class='btn sm gold' onclick='sellStash("+whSel+")'>出售</button> <button class='btn sm' onclick='dropWhItem("+whSel+")'>丢弃</button>";}
+function selectWhItem(i){whSel=i;showWarehouse();}
+function sortWarehouse(by){SAVE.warehouse.sort(function(a,b){return by==="rarity"?((b.rarity||0)-(a.rarity||0)||b.value-a.value):(b.value-a.value);});
+ SAVE.warehouse.forEach(function(it){delete it.gx;delete it.gy;});whSel=-1;saveGame();showWarehouse();}
+function sellStash(i){const it=SAVE.warehouse.splice(i,1)[0];SAVE.currency+=Math.round(it.value*SAVE.fluct);whSel=-1;saveGame();showWarehouse();refreshMenu();beep(880,0.1,"sine",0.2);}
+function dropWhItem(i){SAVE.warehouse.splice(i,1);whSel=-1;saveGame();showWarehouse();refreshMenu();}
+function sellAllJunk(){var s=0;SAVE.warehouse=SAVE.warehouse.filter(function(it){if((it.rarity||0)===0){s+=it.value*SAVE.fluct;return false;}return true;});
+ SAVE.currency+=Math.round(s);whSel=-1;saveGame();showWarehouse();refreshMenu();}
+function sellAll(){let s=0;SAVE.warehouse.forEach(it=>s+=it.value*SAVE.fluct);SAVE.warehouse=[];SAVE.currency+=Math.round(s);whSel=-1;saveGame();showWarehouse();refreshMenu();}
+function showMarket(){let h="<div class='item'><span>科恩币</span><b>"+money(SAVE.currency)+"</b></div><h3 style='margin:8px 0'>武器</h3>";
+ Object.keys(WEAPONS).forEach(k=>{const w=WEAPONS[k];const owned=SAVE.ownedWeapons.includes(k);
+  h+="<div class='item'><span>"+w.name+"<br><span class='small'>"+w.desc+" · 伤害"+w.dmg+" 弹匣"+w.mag+"</span></span><span>"+money(w.price)+
+  " <button class='btn sm' "+(owned?"disabled":"")+" onclick=\"buyWeapon('"+k+"',1)\">"+(owned?"已拥有":"购买")+"</button></span></div>";});
+ h+="<h3 style='margin:8px 0'>药品（买入存入，下局自动携带）</h3>";
+ Object.keys(MEDS).forEach(k=>{h+="<div class='item'><span>"+MEDS[k].name+" <span class='small'>"+MEDS[k].desc+" · 已存 "+(SAVE.meds[k]||0)+"</span></span><span>"+money(MEDS[k].price)+
+  " <button class='btn sm' onclick=\"buyMed('"+k+"')\">购买</button></span></div>";});
+ h+="<p class='small'>出售战利品请到「仓库」格子界面。</p>";
+ el("mkBody").innerHTML=h;showScreen("market");}
+function buyWeapon(k,disc){const p=Math.round(WEAPONS[k].price*(disc||1));if(SAVE.currency<p){alert("科恩币不足");return;}
+ SAVE.currency-=p;SAVE.ownedWeapons.push(k);saveGame();showMarket();refreshMenu();beep(880,0.12,"sine",0.2);}
+function buyMed(k){const p=MEDS[k].price;if(SAVE.currency<p){alert("科恩币不足");return;}
+ SAVE.currency-=p;SAVE.meds[k]=(SAVE.meds[k]||0)+1;saveGame();showMarket();refreshMenu();}
+function showVendors(){let h="<div class='card'><b>军火商 · 迪克文森</b><br><span class='small'>武器9折</span><br>";
+ ["akm","mp5","s12k"].forEach(k=>{const owned=SAVE.ownedWeapons.includes(k);
+  h+="<div class='item'><span>"+WEAPONS[k].name+"</span><span>"+money(WEAPONS[k].price*0.9)+" <button class='btn sm' "+(owned?"disabled":"")+" onclick=\"buyWeapon('"+k+"',0.9);showVendors()\">"+(owned?"已拥有":"购买")+"</button></span></div>";});
+ h+="</div><div class='card' style='margin-top:10px'><b>医生 · 艾薇塔</b><br><span class='small'>药品8折</span><br>";
+ Object.keys(MEDS).forEach(k=>{h+="<div class='item'><span>"+MEDS[k].name+"</span><span>"+money(MEDS[k].price*0.8)+" <button class='btn sm' onclick=\"buyMedV('"+k+"')\">购买</button></span></div>";});
+ h+="</div>"; el("vdBody").innerHTML=h;showScreen("vendors");}
+function buyMedV(k){const p=Math.round(MEDS[k].price*0.8);if(SAVE.currency<p){alert("科恩币不足");return;}
+ SAVE.currency-=p;SAVE.meds[k]=(SAVE.meds[k]||0)+1;saveGame();showVendors();refreshMenu();}
+function showModding(){let h="<div class='item'><span>科恩币</span><b>"+money(SAVE.currency)+"</b></div><p class='small'>配件买入后自动装到当前配装主武器上，属性真实生效。</p>";
+ Object.keys(ATTACH).forEach(k=>{const a=ATTACH[k];const owned=SAVE.attachments[k];
+  h+="<div class='item'><span>"+a.name+"<br><span class='small'>"+a.desc+"</span></span><span>"+money(a.price)+
+  " <button class='btn sm' "+(owned?"disabled":"")+" onclick=\"buyAttach('"+k+"')\">"+(owned?"已安装":"购买安装")+"</button></span></div>";});
+ el("mdBody").innerHTML=h;showScreen("modding");}
+function buyAttach(k){const p=ATTACH[k].price;if(SAVE.currency<p){alert("科恩币不足");return;}
+ SAVE.currency-=p;SAVE.attachments[k]=true;saveGame();showModding();refreshMenu();beep(880,0.12,"sine",0.2);}
+function showTasks(){let h="";TASKS.forEach(t=>{const cur=SAVE.stats[t.key]||0;const done=cur>=t.goal;const claimed=SAVE.claimed[t.id];
+ h+="<div class='item'><span>"+t.name+"<br><span class='small'>进度 "+Math.min(cur,t.goal)+" / "+t.goal+" · 奖励 "+money(t.reward)+"</span></span>"+
+ (claimed?"<span>已领取</span>":"<button class='btn sm' "+(done?"":"disabled")+" onclick=\"claimTask('"+t.id+"')\">领取</button>")+"</div>";});
+ el("tkBody").innerHTML=h;showScreen("tasks");}
+function claimTask(id){const t=TASKS.find(x=>x.id===id);SAVE.currency+=t.reward;SAVE.claimed[id]=true;saveGame();showTasks();refreshMenu();}
+
+/* ===== Three.js 精细地图：农场镇（全新设计，弃用旧随机方块图） ===== */
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9db8d6);scene.fog=new THREE.Fog(0x9db8d6,30,150);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,400);
+const renderer=new THREE.WebGLRenderer({antialias:true,powerPreference:"high-performance"});
+renderer.setSize(innerWidth,innerHeight);document.getElementById("game").appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xdfe8ff,0x4a5038,0.95));
+const sun=new THREE.DirectionalLight(0xfff2d0,1.1);sun.position.set(50,70,25);sun.castShadow=true;
+sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-110;sun.shadow.camera.right=110;sun.shadow.camera.top=110;sun.shadow.camera.bottom=-110;
+scene.add(sun);
+const colliders=[];const geoCache={};
+function boxGeo(w,h,d){const k=w+"_"+h+"_"+d;if(!geoCache[k])geoCache[k]=new THREE.BoxGeometry(w,h,d);return geoCache[k];}
+function canvasTex(w,h,draw,rx,ry){var c=document.createElement("canvas");c.width=w;c.height=h;draw(c.getContext("2d"),w,h);
+ var t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;if(rx)t.repeat.set(rx,ry||rx);return t;}
+function noiseFill(g,w,h,base,cols,n,s){g.fillStyle=base;g.fillRect(0,0,w,h);
+ for(var i=0;i<n;i++){g.fillStyle=cols[i%cols.length];g.globalAlpha=0.25+Math.random()*0.5;
+  g.fillRect(Math.random()*w,Math.random()*h,s+Math.random()*s,s+Math.random()*s);}g.globalAlpha=1;}
+const TEX={
+ grass:canvasTex(256,256,function(g,w,h){noiseFill(g,w,h,"#5f7a42",["#6d8a4c","#54703a","#7a9a55","#4c6335"],900,5);
+  g.strokeStyle="#7fa35c";for(var i=0;i<260;i++){var x=Math.random()*w,y=Math.random()*h;g.beginPath();g.moveTo(x,y);g.lineTo(x+2,y-5-Math.random()*4);g.stroke();}},40,40),
+ dirt:canvasTex(256,256,function(g,w,h){noiseFill(g,w,h,"#7a6448",["#8a7352","#6b563c","#94805e"],700,6);},8,8),
+ asphalt:canvasTex(256,256,function(g,w,h){noiseFill(g,w,h,"#3c3f42",["#484c50","#33363a","#555a5e"],800,4);},10,2),
+ brick:canvasTex(256,256,function(g,w,h){g.fillStyle="#9a6a52";g.fillRect(0,0,w,h);g.strokeStyle="#7c5540";g.lineWidth=3;
+  for(var y=0;y<h;y+=32){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();
+   for(var x=((y/32)%2)*32;x<w;x+=64){g.beginPath();g.moveTo(x,y);g.lineTo(x,y+32);g.stroke();}}
+  noiseFill(g,w,h,"rgba(0,0,0,0)",["#a87a5e","#8a5f47"],160,8);},2,1),
+ concrete:canvasTex(256,256,function(g,w,h){noiseFill(g,w,h,"#a8a49a",["#b8b4aa","#98948a","#c2beb2"],500,7);
+  g.strokeStyle="rgba(90,88,80,.5)";g.lineWidth=2;g.strokeRect(4,4,w-8,h-8);},2,1),
+ wood:canvasTex(256,256,function(g,w,h){g.fillStyle="#8a6a44";g.fillRect(0,0,w,h);g.strokeStyle="#6f5334";g.lineWidth=3;
+  for(var y=0;y<h;y+=42){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();}
+  g.strokeStyle="rgba(110,82,50,.6)";for(var i=0;i<40;i++){var yy=Math.random()*h;g.beginPath();g.moveTo(0,yy);g.bezierCurveTo(w*0.3,yy+4,w*0.6,yy-4,w,yy);g.stroke();}},2,2),
+ corrugated:canvasTex(256,256,function(g,w,h){for(var x=0;x<w;x+=24){g.fillStyle="#7d8a94";g.fillRect(x,0,12,h);g.fillStyle="#5f6d77";g.fillRect(x+12,0,12,h);}
+  noiseFill(g,w,h,"rgba(0,0,0,0)",["#8a6a4a","#6d7a84"],120,7);},3,1),
+ roof:canvasTex(256,256,function(g,w,h){g.fillStyle="#7a4a3a";g.fillRect(0,0,w,h);g.strokeStyle="#5f382c";g.lineWidth=3;
+  for(var y=0;y<h;y+=28){g.beginPath();g.moveTo(0,y);g.lineTo(w,y);g.stroke();
+   for(var x=((y/28)%2)*20;x<w;x+=40){g.beginPath();g.moveTo(x,y);g.lineTo(x,y+28);g.stroke();}}},3,2),
+ rust:canvasTex(256,256,function(g,w,h){noiseFill(g,w,h,"#7a5a44",["#8a6a4a","#664832","#9a7a55","#5a6d77"],600,8);},1,1)};
+function matTex(tex,color){return new THREE.MeshLambertMaterial({map:tex,color:(color||0xffffff)});}
+function matCol(c){return new THREE.MeshLambertMaterial({color:c});}
+const M={grass:matTex(TEX.grass),dirt:matTex(TEX.dirt),asphalt:matTex(TEX.asphalt),brick:matTex(TEX.brick),
+ concrete:matTex(TEX.concrete),wood:matTex(TEX.wood),corr:matTex(TEX.corrugated),roof:matTex(TEX.roof),rust:matTex(TEX.rust),
+ white:matCol(0xf2f2ee),dark:matCol(0x2b2e33),glass:new THREE.MeshLambertMaterial({color:0x9fd4e8,emissive:0x223a44}),
+ door:matCol(0x4a3520),leaf:matCol(0x4e7a38),leaf2:matCol(0x5f8a42),trunk:matCol(0x6b4a30),sand:matCol(0xc2b28a),
+ red:matCol(0xa83c32),blue:matCol(0x3a6ea8),green:matCol(0x4a7a4a),yellow:matCol(0xd8b23a),orange:matCol(0xc96a2e)};
+function addCollider(x,z,w,d,h,mesh){colliders.push({minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2,h:h,mesh:mesh});}
+function addBox(x,z,w,d,h,mat,y,shadow){const m=new THREE.Mesh(boxGeo(w,h,d),mat);m.position.set(x,y!==undefined?y:h/2,z);
+ if(shadow){m.castShadow=true;m.receiveShadow=true;}scene.add(m);addCollider(x,z,w,d,h,m);return m;}
+function addDecoBox(x,y,z,w,h,d,mat,parent){const m=new THREE.Mesh(boxGeo(w,h,d),mat);m.position.set(x,y,z);(parent||scene).add(m);return m;}
+/* 地面与道路 */
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(220,220),M.grass);ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;scene.add(ground);
+function addGroundPlane(x,z,w,d,mat,y){var m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),mat);m.rotation.x=-Math.PI/2;m.position.set(x,y||0.02,z);m.receiveShadow=true;scene.add(m);return m;}
+addGroundPlane(0,0,200,9,M.asphalt);            /* 东西主路 */
+addGroundPlane(0,0,9,200,M.asphalt);            /* 南北主路 */
+addGroundPlane(0,0,34,34,M.dirt,0.015);          /* 中央土广场 */
+addGroundPlane(-45,45,40,26,M.dirt,0.012);addGroundPlane(48,-48,44,30,M.dirt,0.012);
+for(var i=-9;i<=9;i++){if(i===0)continue;
+ addGroundPlane(i*10,0,4,0.45,M.white,0.035);addGroundPlane(0,i*10,0.45,4,M.white,0.035);} /* 车道虚线 */
+for(var s2=-3;s2<=3;s2++){addGroundPlane(s2*1.4,-7,0.8,4,M.white,0.035);addGroundPlane(-7,s2*1.4,4,0.8,M.white,0.035);} /* 斑马线 */
+/* 围墙 */
+addBox(0,-100,202,2,5,M.concrete,2.5,true);addBox(0,100,202,2,5,M.concrete,2.5,true);
+addBox(-100,0,2,202,5,M.concrete,2.5,true);addBox(100,0,2,202,5,M.concrete,2.5,true);
+/* 房屋 */
+function addWindows(parent,w,d,h){var wm=M.glass,fm=M.white;
+ [[0,d/2+0.03,0],[0,-d/2-0.03,Math.PI]].forEach(function(f){
+  [-w/4,w/4].forEach(function(off){var fr=new THREE.Mesh(boxGeo(1.15,1.15,0.06),fm);
+   fr.position.set(off,h*0.55,f[1]);fr.rotation.y=f[2];parent.add(fr);
+   var gl=new THREE.Mesh(boxGeo(0.95,0.95,0.08),wm);gl.position.set(off,h*0.55,f[1]);gl.rotation.y=f[2];parent.add(gl);
+   var bar=new THREE.Mesh(boxGeo(0.95,0.07,0.09),fm);bar.position.set(off,h*0.55,f[1]);bar.rotation.y=f[2];parent.add(bar);});});}
+function addRoof(parent,w,d,h){var g=new THREE.Group();
+ var slope=Math.sqrt((d/2)*(d/2)+1.8*1.8)+0.5;
+ var r1=new THREE.Mesh(boxGeo(w+0.7,0.14,slope),M.roof);r1.position.set(0,h+0.9,-d/4);r1.rotation.x=Math.atan2(1.8,d/2);g.add(r1);
+ var r2=new THREE.Mesh(boxGeo(w+0.7,0.14,slope),M.roof);r2.position.set(0,h+0.9,d/4);r2.rotation.x=-Math.atan2(1.8,d/2);g.add(r2);
+ var ridge=new THREE.Mesh(boxGeo(w+0.7,0.16,0.3),M.dark);ridge.position.set(0,h+1.82,0);g.add(ridge);
+ parent.add(g);return g;}
+function makeHouse(x,z,w,d,h,mat,enterable){
+ var g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+ if(!enterable){var body=new THREE.Mesh(boxGeo(w,h,d),mat);body.position.y=h/2;body.castShadow=true;body.receiveShadow=true;g.add(body);
+  addCollider(x,z,w,d,h,body);
+  var door=new THREE.Mesh(boxGeo(1.1,2.1,0.08),M.door);door.position.set(0,1.05,d/2+0.04);g.add(door);
+  var knob=new THREE.Mesh(new THREE.SphereGeometry(0.06,8,8),M.yellow);knob.position.set(0.4,1.05,d/2+0.1);g.add(knob);
+  addWindows(g,w,d,h);addRoof(g,w,d,h);
+ }else{
+  var t=0.25;
+  var back=new THREE.Mesh(boxGeo(w,h,t),mat);back.position.set(0,h/2,-d/2);g.add(back);addCollider(x,z-d/2,w,t,h,back);
+  var left=new THREE.Mesh(boxGeo(t,h,d),mat);left.position.set(-w/2,h/2,0);g.add(left);addCollider(x-w/2,z,t,d,h,left);
+  var right=new THREE.Mesh(boxGeo(t,h,d),mat);right.position.set(w/2,h/2,0);g.add(right);addCollider(x+w/2,z,t,d,h,right);
+  var segW=(w-1.4)/2;
+  var fl=new THREE.Mesh(boxGeo(segW,h,t),mat);fl.position.set(-(1.4/2+segW/2),h/2,d/2);g.add(fl);addCollider(x-(1.4/2+segW/2),z+d/2,segW,t,h,fl);
+  var fr2=new THREE.Mesh(boxGeo(segW,h,t),mat);fr2.position.set(1.4/2+segW/2,h/2,d/2);g.add(fr2);addCollider(x+1.4/2+segW/2,z+d/2,segW,t,h,fr2);
+  var lintel=new THREE.Mesh(boxGeo(1.4,h-2.2,t),mat);lintel.position.set(0,2.2+(h-2.2)/2,d/2);g.add(lintel);
+  var floor=new THREE.Mesh(new THREE.PlaneGeometry(w,d),M.wood);floor.rotation.x=-Math.PI/2;floor.position.y=0.04;g.add(floor);
+  var door=new THREE.Mesh(boxGeo(1.3,2.15,0.07),M.door);door.position.set(0.75,1.07,d/2-0.35);door.rotation.y=0.7;g.add(door);
+  addWindows(g,w,d,h);addRoof(g,w,d,h);
+  /* 家具 */
+  var table=new THREE.Mesh(boxGeo(1.8,0.08,0.9),M.wood);table.position.set(-w/4,0.75,0);g.add(table);
+  [[-0.8,-0.35],[0.8,-0.35],[-0.8,0.35],[0.8,0.35]].forEach(function(o){var leg=new THREE.Mesh(boxGeo(0.08,0.75,0.08),M.dark);leg.position.set(-w/4+o[0],0.37,o[1]);g.add(leg);});
+  var crate=new THREE.Mesh(boxGeo(0.9,0.9,0.9),M.wood);crate.position.set(w/4,0.45,-d/4);g.add(crate);addCollider(x+w/4,z-d/4,0.9,0.9,0.9,crate);
+  var shelf=new THREE.Mesh(boxGeo(2,1.6,0.35),M.dark);shelf.position.set(0,0.8,-d/2+0.35);g.add(shelf);
+ }
+ return g;}
+/* 集装箱（波纹+编号贴图） */
+function containerTex(txt,color){return canvasTex(256,128,function(g,w,h){g.fillStyle=color;g.fillRect(0,0,w,h);
+ for(var x=0;x<w;x+=18){g.fillStyle="rgba(0,0,0,.22)";g.fillRect(x,0,6,h);g.fillStyle="rgba(255,255,255,.12)";g.fillRect(x+9,0,3,h);}
+ g.fillStyle="#fff";g.font="bold 26px sans-serif";g.fillText(txt,16,44);g.font="16px sans-serif";g.fillText("MAX 30480 KG",16,72);g.fillText("FARMTOWN LOGISTICS",16,96);},1,1);}
+function makeContainer(x,z,rot,color,txt){var tex=containerTex(txt,color);
+ var m=new THREE.Mesh(boxGeo(6,2.6,2.4),new THREE.MeshLambertMaterial({map:tex}));
+ m.position.set(x,1.3,z);m.rotation.y=rot||0;m.castShadow=true;m.receiveShadow=true;scene.add(m);
+ var w2=(rot&&Math.abs(Math.sin(rot))>0.5)?2.4:6,d2=(rot&&Math.abs(Math.sin(rot))>0.5)?6:2.4;
+ addCollider(x,z,w2,d2,2.6,m);return m;}
+function makeCrate(x,z,s,y){var m=new THREE.Mesh(boxGeo(s,s,s),M.wood);m.position.set(x,(y||0)+s/2,z);m.castShadow=true;scene.add(m);
+ addCollider(x,z,s,s,(y||0)+s,m);
+ var e1=new THREE.Mesh(boxGeo(s+0.04,0.1,s+0.04),M.dark);e1.position.set(x,(y||0)+s*0.5,z);scene.add(e1);return m;}
+function makeBarrel(x,z,color){var m=new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.95,14),color||M.blue);
+ m.position.set(x,0.48,z);m.castShadow=true;scene.add(m);addCollider(x,z,0.7,0.7,0.95,m);
+ var band=new THREE.Mesh(new THREE.CylinderGeometry(0.36,0.36,0.08,14),M.dark);band.position.set(x,0.7,z);scene.add(band);return m;}
+function makeTree(x,z,s){var g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+ var trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.16*s,0.24*s,1.8*s,8),M.trunk);trunk.position.y=0.9*s;trunk.castShadow=true;g.add(trunk);
+ addCollider(x,z,0.5,0.5,2,trunk);
+ [[0,2.5,0,1.25],[0.6,2.1,0.3,0.9],[-0.6,2.2,-0.3,0.95]].forEach(function(o,i){
+  var f=new THREE.Mesh(new THREE.SphereGeometry(o[3]*s,10,8),i%2?M.leaf2:M.leaf);
+  f.position.set(o[0]*s,o[1]*s,o[2]*s);f.castShadow=true;g.add(f);});return g;}
+function makeBush(x,z){var m=new THREE.Mesh(new THREE.SphereGeometry(0.65,9,7),M.leaf2);m.position.set(x,0.42,z);m.scale.y=0.7;scene.add(m);return m;}
+function makeGrassTuft(x,z){var g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+ for(var i=0;i<3;i++){var c=new THREE.Mesh(new THREE.ConeGeometry(0.09,0.5,5),M.leaf2);c.position.set((Math.random()-0.5)*0.3,0.25,(Math.random()-0.5)*0.3);g.add(c);}return g;}
+function makeFence(x,z,len,rot){var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rot||0;scene.add(g);
+ var n=Math.max(2,Math.round(len/2));
+ for(var i=0;i<=n;i++){var p=new THREE.Mesh(boxGeo(0.12,1.1,0.12),M.wood);p.position.set(-len/2+i*(len/n),0.55,0);g.add(p);}
+ [0.4,0.85].forEach(function(y){var r=new THREE.Mesh(boxGeo(len,0.09,0.05),M.wood);r.position.set(0,y,0);g.add(r);});
+ var w2=(rot&&Math.abs(Math.sin(rot))>0.5)?0.3:len,d2=(rot&&Math.abs(Math.sin(rot))>0.5)?len:0.3;
+ var proxy=new THREE.Mesh(boxGeo(w2,1.1,d2),M.wood);proxy.visible=false;proxy.position.set(x,0.55,z);scene.add(proxy);addCollider(x,z,w2,d2,1.1,proxy);return g;}
+function makeLamp(x,z){var g=new THREE.Group();g.position.set(x,0,z);scene.add(g);
+ var pole=new THREE.Mesh(new THREE.CylinderGeometry(0.07,0.09,4.4,8),M.dark);pole.position.y=2.2;g.add(pole);addCollider(x,z,0.25,0.25,4,pole);
+ var arm=new THREE.Mesh(boxGeo(1.1,0.08,0.08),M.dark);arm.position.set(0.5,4.35,0);g.add(arm);
+ var lamp=new THREE.Mesh(boxGeo(0.5,0.12,0.24),new THREE.MeshLambertMaterial({color:0xfff6c8,emissive:0x776622}));lamp.position.set(1,4.28,0);g.add(lamp);return g;}
+function makeCar(x,z,rot,color){var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rot||0;scene.add(g);
+ var body=new THREE.Mesh(boxGeo(4.2,0.65,1.8),color||M.rust);body.position.y=0.55;body.castShadow=true;g.add(body);
+ var cabin=new THREE.Mesh(boxGeo(2.1,0.6,1.6),M.dark);cabin.position.set(-0.2,1.15,0);g.add(cabin);
+ var win=new THREE.Mesh(boxGeo(2.0,0.45,1.65),M.glass);win.position.set(-0.2,1.18,0);g.add(win);
+ [[-1.45,-0.85],[1.45,-0.85],[-1.45,0.85],[1.45,0.85]].forEach(function(o){
+  var wh=new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.34,0.22,12),M.dark);wh.rotation.x=Math.PI/2;wh.position.set(o[0],0.34,o[1]);g.add(wh);});
+ var w2=(rot&&Math.abs(Math.sin(rot))>0.5)?1.9:4.3,d2=(rot&&Math.abs(Math.sin(rot))>0.5)?4.3:1.9;
+ addCollider(x,z,w2,d2,1.4,body);return g;}
+function makeSandbags(x,z,rot){var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rot||0;scene.add(g);
+ for(var row=0;row<3;row++)for(var i=0;i<4;i++){var b=new THREE.Mesh(boxGeo(0.85,0.3,0.45),M.sand);
+  b.position.set(-1.3+i*0.88+(row%2)*0.3,0.16+row*0.3,0);b.castShadow=true;g.add(b);}
+ var w2=(rot&&Math.abs(Math.sin(rot))>0.5)?0.6:3.8,d2=(rot&&Math.abs(Math.sin(rot))>0.5)?3.8:0.6;
+ var proxy=new THREE.Mesh(boxGeo(w2,1,d2),M.sand);proxy.visible=false;proxy.position.set(x,0.5,z);scene.add(proxy);addCollider(x,z,w2,d2,1,proxy);return g;}
+function makeSign(x,z,rot,text,bg){var tex=canvasTex(256,96,function(g,w,h){g.fillStyle=bg||"#2e4a2e";g.fillRect(0,0,w,h);
+ g.strokeStyle="#fff";g.lineWidth=5;g.strokeRect(6,6,w-12,h-12);g.fillStyle="#fff";g.font="bold 34px sans-serif";g.textAlign="center";g.fillText(text,w/2,h/2+12);},1,1);
+ var g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=rot||0;scene.add(g);
+ [-0.8,0.8].forEach(function(o){var p=new THREE.Mesh(boxGeo(0.1,2.4,0.1),M.dark);p.position.set(o,1.2,0);g.add(p);});
+ var board=new THREE.Mesh(boxGeo(2.4,0.9,0.08),new THREE.MeshLambertMaterial({map:tex}));board.position.y=2.1;g.add(board);return g;}
+/* —— 农场镇布局（手工设计，非随机） —— */
+makeSign(-4,8,0.6,"农场镇 FARMTOWN","#2e4a2e");makeSign(70,-70,-0.8,"撤离点 →","#1e6b34");makeSign(-70,-70,0.8,"付费撤离点","#8a6d1e");
+makeHouse(-22,-20,10,8,4,M.brick,true);makeHouse(22,-22,10,8,4,M.concrete,true);
+makeHouse(-24,20,9,7,3.6,M.concrete,false);makeHouse(24,22,11,8,4.2,M.brick,false);
+makeHouse(-55,-35,10,8,4,M.brick,false);makeHouse(55,-38,10,8,4,M.concrete,true);
+makeHouse(-58,38,11,8,4.2,M.concrete,false);makeHouse(58,40,9,7,3.6,M.brick,true);
+makeHouse(-38,-58,10,8,4,M.concrete,false);makeHouse(40,58,10,8,4,M.brick,false);
+makeHouse(-62,-5,8,7,3.6,M.brick,false);makeHouse(64,6,8,7,3.6,M.concrete,false);
+/* 中央仓库（高价值区，可进入） */
+(function(){var x=0,z=-38,w=26,d=16,h=7,t=0.3;
+ var back=new THREE.Mesh(boxGeo(w,h,t),M.corr);back.position.set(x,h/2,z-d/2);scene.add(back);addCollider(x,z-d/2,w,t,h,back);
+ var left=new THREE.Mesh(boxGeo(t,h,d),M.corr);left.position.set(x-w/2,h/2,z);scene.add(left);addCollider(x-w/2,z,t,d,h,left);
+ var right=new THREE.Mesh(boxGeo(t,h,d),M.corr);right.position.set(x+w/2,h/2,z);scene.add(right);addCollider(x+w/2,z,t,d,h,right);
+ var segW=(w-5)/2;
+ var fl=new THREE.Mesh(boxGeo(segW,h,t),M.corr);fl.position.set(x-(2.5+segW/2),h/2,z+d/2);scene.add(fl);addCollider(x-(2.5+segW/2),z+d/2,segW,t,h,fl);
+ var fr2=new THREE.Mesh(boxGeo(segW,h,t),M.corr);fr2.position.set(x+2.5+segW/2,h/2,z+d/2);scene.add(fr2);addCollider(x+2.5+segW/2,z+d/2,segW,t,h,fr2);
+ var lintel=new THREE.Mesh(boxGeo(5,h-3.6,t),M.corr);lintel.position.set(x,3.6+(h-3.6)/2,z+d/2);scene.add(lintel);
+ var roof=new THREE.Mesh(boxGeo(w+1,0.25,d+1),M.dark);roof.position.set(x,h+0.4,z);roof.castShadow=true;scene.add(roof);
+ var floor=new THREE.Mesh(new THREE.PlaneGeometry(w,d),M.concrete);floor.rotation.x=-Math.PI/2;floor.position.set(x,0.05,z);scene.add(floor);
+ makeSign(x,z+d/2+1.2,0,"中央仓库 · 高价值区","#7a2e1e");
+ makeCrate(x-8,z-4,1.4);makeCrate(x-8,z-4,1.1,1.4);makeCrate(x+7,z+3,1.4);makeCrate(x+3,z-5,1.2);
+ makeBarrel(x-4,z+4,M.red);makeBarrel(x+9,z-3,M.blue);makeBarrel(x-10,z+5,M.green);
+ var shelf=new THREE.Mesh(boxGeo(6,2.4,0.6),M.dark);shelf.position.set(x,h*0.35,z-d/2+0.7);scene.add(shelf);addCollider(x,z-d/2+0.7,6,0.6,2.4,shelf);
+})();
+/* 集装箱区 / 掩体 / 道具 */
+makeContainer(-42,-62,0,"#3a6ea8","FT-1024");makeContainer(-42,-58.8,0,"#a83c32","FT-2048");makeContainer(-35,-62,Math.PI/2,"#4a7a4a","FT-3072");
+makeContainer(44,62,0,"#c96a2e","FT-4096");makeContainer(44,58.8,0,"#3a6ea8","FT-5120");makeContainer(70,-20,Math.PI/2,"#7d8a94","FT-6144");
+makeContainer(-72,55,0,"#a83c32","FT-7168");
+makeCrate(-14,12,1.3);makeCrate(-14,12,1,1.3);makeCrate(15,-12,1.3);makeCrate(32,8,1.2);makeCrate(-33,-8,1.2);makeCrate(8,42,1.3);makeCrate(-8,-52,1.2);
+makeBarrel(12,14,M.blue);makeBarrel(13,13,M.red);makeBarrel(-16,-14,M.green);makeBarrel(36,-30,M.orange);makeBarrel(-38,30,M.blue);makeBarrel(20,48,M.red);
+makeCar(6,6,0.4,M.rust);makeCar(-30,2,1.2,M.blue);makeCar(28,-34,-0.3,M.red);makeCar(-52,18,0.9,M.rust);makeCar(52,52,2.2,M.green);
+makeSandbags(10,-8,0.3);makeSandbags(-12,28,1.1);makeSandbags(34,30,-0.5);makeSandbags(-44,-44,0.8);makeSandbags(18,-58,0);
+makeFence(-18,32,18,0);makeFence(20,34,16,Math.PI/2);makeFence(-48,-18,20,Math.PI/2);makeFence(50,-8,18,0);makeFence(-6,68,22,0);
+makeLamp(5,5);makeLamp(-5,-5);makeLamp(24,-4);makeLamp(-24,4);makeLamp(4,30);makeLamp(-4,-30);makeLamp(40,40);makeLamp(-40,-40);
+[[-30,-30,1.2],[30,30,1.3],[-70,-30,1.1],[70,30,1.2],[-15,55,1],[15,-68,1.2],[62,-58,1.1],[-62,62,1.2],[0,78,1.3],[78,0,1.1],[-78,0,1.2],[0,-80,1],
+ [-48,52,1],[48,-52,1.1],[36,68,1],[-36,-68,1.1]].forEach(function(t){makeTree(t[0],t[1],t[2]);});
+[[-10,18],[18,-18],[-28,44],[28,-44],[58,18],[-58,-18],[12,62],[-12,-62],[72,62],[-72,-62]].forEach(function(b){makeBush(b[0],b[1]);});
+for(var gi=0;gi<70;gi++){var gx=-92+Math.random()*184,gz=-92+Math.random()*184;
+ if(Math.abs(gx)<6||Math.abs(gz)<6)continue;makeGrassTuft(gx,gz);}
+function makeExtract(x,z,color){const g=new THREE.Group();
+ const zone=new THREE.Mesh(new THREE.CylinderGeometry(5,5,0.3,24),new THREE.MeshBasicMaterial({color:color,transparent:true,opacity:0.5}));
+ zone.position.y=0.15;g.add(zone);
+ const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.6,0.6,34,10),new THREE.MeshBasicMaterial({color:color,transparent:true,opacity:0.28}));
+ beam.position.y=17;g.add(beam);
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(5,0.12,8,32),new THREE.MeshBasicMaterial({color:color}));
+ ring.rotation.x=Math.PI/2;ring.position.y=0.25;g.add(ring);
+ g.position.set(x,0,z);scene.add(g);return{pos:new THREE.Vector3(x,0,z),zone:zone};}
+const EX1=makeExtract(84,-84,0x39d353),EX2=makeExtract(-84,-84,0xf2c94c);
+/* 精细枪械模型（双色，多部件） */
+const gun=new THREE.Group();
+(function(){var dark=matCol(0x23262b),tan=matCol(0x8a6f4d),steel=matCol(0x3c4148);
+ var receiver=new THREE.Mesh(boxGeo(0.09,0.13,0.42),dark);gun.add(receiver);
+ var handguard=new THREE.Mesh(boxGeo(0.08,0.1,0.26),tan);handguard.position.set(0,0.005,-0.32);gun.add(handguard);
+ var barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.016,0.24,10),steel);barrel.rotation.x=Math.PI/2;barrel.position.set(0,0.02,-0.56);gun.add(barrel);
+ var muzzle=new THREE.Mesh(new THREE.CylinderGeometry(0.026,0.026,0.07,10),dark);muzzle.rotation.x=Math.PI/2;muzzle.position.set(0,0.02,-0.7);gun.add(muzzle);
+ var mag=new THREE.Mesh(boxGeo(0.055,0.17,0.09),steel);mag.position.set(0,-0.13,-0.08);mag.rotation.x=0.18;gun.add(mag);
+ var grip=new THREE.Mesh(boxGeo(0.05,0.13,0.06),tan);grip.position.set(0,-0.11,0.1);grip.rotation.x=0.35;gun.add(grip);
+ var stock=new THREE.Mesh(boxGeo(0.06,0.11,0.2),tan);stock.position.set(0,-0.01,0.3);gun.add(stock);
+ var sightBase=new THREE.Mesh(boxGeo(0.04,0.05,0.1),dark);sightBase.position.set(0,0.09,-0.02);gun.add(sightBase);
+ var sightGlass=new THREE.Mesh(boxGeo(0.045,0.06,0.02),new THREE.MeshLambertMaterial({color:0xff5544,emissive:0x661111}));sightGlass.position.set(0,0.13,-0.02);gun.add(sightGlass);
+ var rail=new THREE.Mesh(boxGeo(0.05,0.02,0.4),steel);rail.position.set(0,0.075,-0.1);gun.add(rail);
+})();
+const GUN_BASE={x:0.26,y:-0.23,z:-0.52};
+gun.position.set(GUN_BASE.x,GUN_BASE.y,GUN_BASE.z);camera.add(gun);scene.add(camera);
+function applyQuality(){const pr=QUALITY==="smooth"?1:QUALITY==="hd"?Math.min(devicePixelRatio,2):Math.min(devicePixelRatio,1.5);
+ renderer.setPixelRatio(pr); renderer.shadowMap.enabled=QUALITY!=="smooth";
+ sun.castShadow=QUALITY!=="smooth"; el("fps").style.display=SHOWFPS?"block":"none";}
+applyQuality();
+
+/* ===== 游戏状态 ===== */
+let inRaid=false,paused=false,raidTime=600,extractTimer=0,ads=false;
+let P=null,enemies=[],loots=[];
+function weaponStats(id){const w=Object.assign({},WEAPONS[id]);const a=SAVE.attachments;
+ if(id===PRESETS[SAVE.loadout].weapon){if(a.reddot)w.spread*=0.7;if(a.scope4)w.zoom=Math.max(w.zoom,4);
+  if(a.grip)w.recoil*=0.65;if(a.stock){w.recoil*=0.8;w.spread*=0.85;}if(a.extmag)w.mag=Math.round(w.mag*1.5);}
+ return w;}
+function newPlayer(){const pre=PRESETS[SAVE.loadout];
+ const slots=[pre.weapon,"pistol","knife"];const ammo={};slots.forEach(s=>{ammo[s]={mag:weaponStats(s).mag,reserve:s==="knife"?0:120};});
+ const meds={bandage:pre.meds.bandage+(SAVE.meds.bandage||0),painkiller:pre.meds.painkiller+(SAVE.meds.painkiller||0),
+  surgery:pre.meds.surgery+(SAVE.meds.surgery||0),medkit:pre.meds.medkit+(SAVE.meds.medkit||0)};
+ return{pos:new THREE.Vector3(-82,1.7,82),yaw:Math.PI*0.75,pitch:0,hp:100,stam:100,vy:0,onGround:true,crouch:false,
+  slots:slots,slot:0,ammo:ammo,reloading:0,bag:[],bagCols:pre.bagCols,bagRows:pre.bagRows,kills:0,
+  armorLv:pre.armor,armorDur:ARMORS[pre.armor].dur,meds:meds,bleed:false,pain:0,fracture:false};}
+function curW(){return weaponStats(P.slots[P.slot]);}
+function curAmmo(){return P.ammo[P.slots[P.slot]];}
+function totalWeight(){let w=ARMORS[P.armorLv].w;P.slots.forEach(s=>w+=WEAPONS[s].w);P.bag.forEach(i=>w+=i.w||1);return w;}
+function bagCellsUsed(){return gridCells(P.bag);}
+function bagCellsCap(){return P.bagCols*P.bagRows;}
+function tryAddToBag(it){var f=findFit(P.bag,P.bagCols,P.bagRows,it.gw||1,it.gh||1);
+ if(!f)return false;it.gx=f.gx;it.gy=f.gy;P.bag.push(it);return true;}
+function makeEnemy(x,z){const g=new THREE.Group();
+ const body=new THREE.Mesh(boxGeo(0.7,1.1,0.4),matCol(0x8a3324));body.position.y=0.95;body.castShadow=true;g.add(body);
+ const vest=new THREE.Mesh(boxGeo(0.74,0.6,0.44),matCol(0x3a4038));vest.position.y=1.05;g.add(vest);
+ const head=new THREE.Mesh(boxGeo(0.38,0.38,0.38),matCol(0xd9a066));head.position.y=1.7;g.add(head);
+ const cap=new THREE.Mesh(boxGeo(0.42,0.12,0.42),matCol(0x4a5540));cap.position.y=1.92;g.add(cap);
+ const legL=new THREE.Mesh(boxGeo(0.24,0.5,0.3),matCol(0x333333));legL.position.set(-0.17,0.25,0);g.add(legL);
+ const legR=new THREE.Mesh(boxGeo(0.24,0.5,0.3),matCol(0x333333));legR.position.set(0.17,0.25,0);g.add(legR);
+ const eg=new THREE.Mesh(boxGeo(0.07,0.1,0.5),matCol(0x222222));eg.position.set(0.3,1.15,-0.3);g.add(eg);
+ g.position.set(x,0,z);scene.add(g);
+ const e={mesh:g,body:body,head:head,pos:new THREE.Vector3(x,0,z),hp:100,alive:true,wp:new THREE.Vector3(x,0,z),shootCd:0,alert:0};
+ body.userData.enemy=e;head.userData.enemy=e;head.userData.head=true;enemies.push(e);return e;}
+const LOOT_SPOTS=[[0,-38],[0,-44],[-22,-20],[22,-22],[55,-38],[58,40],[-42,-62],[44,62],[6,6],[-30,2],[28,-34],[70,-20],[-72,55],[0,0],[34,30],[-44,-44],[15,-12],[-14,12]];
+function makeLoot(x,z,fromBody,rich){const m=new THREE.Mesh(boxGeo(1,0.6,1),fromBody?matCol(0x7a2e2e):M.wood);m.position.set(x,0.3,z);m.castShadow=true;scene.add(m);
+ const lid=new THREE.Mesh(boxGeo(1.04,0.1,1.04),fromBody?matCol(0x5a2222):matCol(0xd8b23a));lid.position.set(x,0.62,z);scene.add(lid);
+ const items=[];const n=1+Math.floor(Math.random()*3);
+ for(let i=0;i<n;i++){let it;
+  if(rich&&Math.random()<0.5){const rares=ITEMS.filter(function(x){return x.rarity>=3;});it=rares[Math.floor(Math.random()*rares.length)];}
+  else it=ITEMS[Math.floor(Math.random()*ITEMS.length)];
+  items.push({name:it.name,value:Math.round(it.value*MAPCFG.lootMul),w:it.w,gw:it.gw,gh:it.gh,rarity:it.rarity,icon:it.icon});}
+ loots.push({mesh:m,lid:lid,pos:new THREE.Vector3(x,0,z),items:items,opened:false});}
+function clearRaidObjects(){enemies.forEach(e=>scene.remove(e.mesh));loots.forEach(l=>{scene.remove(l.mesh);scene.remove(l.lid);});enemies=[];loots=[];}
+function startRaid(){clearRaidObjects();P=newPlayer();raidTime=MAPCFG.time;extractTimer=0;inRaid=true;paused=false;ads=false;
+ const spots=[[0,-20],[30,-30],[-30,20],[50,40],[-50,-40],[10,60],[-10,-60],[60,-10]];
+ for(let i=0;i<MAPCFG.enemies;i++){const s=spots[i%spots.length];makeEnemy(s[0]+Math.random()*8-4,s[1]+Math.random()*8-4);}
+ LOOT_SPOTS.forEach(function(s,i){makeLoot(s[0],s[1],false,i<3);});
+ showScreen(null);el("hud").classList.add("on");applyLayout();
+ showMsg("农场镇 行动开始！\n中央仓库是高价值区 · 东北角绿光=免费撤离 · 西南角黄光=付费撤离(2000)",4);updateHUD();audio();}
+function showMsg(t,sec){const m=el("msg");m.textContent=t;setTimeout(()=>{if(m.textContent===t)m.textContent="";},(sec||3)*1000);}
+function bagValue(){return P?P.bag.reduce((s,i)=>s+i.value,0):0;}
+function updateHUD(){if(!P)return;const w=curW(),a=curAmmo();
+ el("hp").style.width=Math.max(0,P.hp)+"%";el("hpnum").textContent=Math.ceil(P.hp);
+ document.querySelector("#stam>i").style.width=P.stam+"%";
+ document.querySelector("#armorbar>i").style.width=(ARMORS[P.armorLv].dur?P.armorDur/ARMORS[P.armorLv].dur*100:0)+"%";
+ el("armornum").textContent=Math.ceil(P.armorDur);
+ el("ammoNum").textContent=w.melee?"—":(a.mag+" / "+a.reserve);
+ el("weaponName").textContent=w.name+" · "+ARMORS[P.armorLv].name+(P.reloading>0?" · 换弹中…":"");
+ const mm=Math.floor(Math.max(0,raidTime)/60),ss=Math.floor(Math.max(0,raidTime)%60);
+ el("timer").textContent=mm+":"+(ss<10?"0":"")+ss;
+ el("lootPanel").innerHTML="战利品 "+money(bagValue())+"<br>击杀 "+P.kills+" · 负重 "+totalWeight().toFixed(1)+"kg · 背包 "+bagCellsUsed()+"/"+bagCellsCap()+"格";
+ const dirs=["北 N","东北 NE","东 E","东南 SE","南 S","西南 SW","西 W","西北 NW"];
+ let ang=((-P.yaw)%(Math.PI*2)+Math.PI*2)%(Math.PI*2);el("compass").textContent=dirs[Math.round(ang/(Math.PI/4))%8];
+ el("chipBleed").classList.toggle("on",!!P.bleed);
+ el("chipPain").classList.toggle("on",P.pain>0);
+ el("chipFrac").classList.toggle("on",!!P.fracture);}
+function endRaid(success,reason,paid){if(!inRaid)return;inRaid=false;el("hud").classList.remove("on");el("scope").style.display="none";
+ if(document.pointerLockElement)document.exitPointerLock();
+ const val=bagValue();let txt="";SAVE.stats.kills+=P.kills;
+ if(success){if(paid)SAVE.currency-=2000;
+  var put=[];P.bag.forEach(function(it){var c=normItem(it);var f=findFit(SAVE.warehouse.concat(put),8,8,c.gw,c.gh);
+   if(f){c.gx=f.gx;c.gy=f.gy;put.push(c);}});
+  SAVE.warehouse=SAVE.warehouse.concat(put);
+  SAVE.stats.extracts++;SAVE.stats.bestHaul=Math.max(SAVE.stats.bestHaul,val);
+  el("resultTitle").textContent="✅ 撤离成功";
+  txt="带出战利品 "+put.length+" 件，价值 "+money(val)+"，已存入仓库格子。\n击杀 "+P.kills+" 人。"+(paid?"\n付费撤离 -2000 科恩币。":"")+"\n科恩币 "+money(SAVE.currency);}
+ else{el("resultTitle").textContent="💀 行动失败";
+  const lostW=P.slots[0];let lostTxt="本局战利品 "+P.bag.length+" 件（"+money(val)+"）全部丢失。";
+  if(lostW!=="knife"&&lostW!=="pistol"&&SAVE.ownedWeapons.includes(lostW)&&!["m4a1","mosin"].includes(lostW)){
+   SAVE.ownedWeapons=SAVE.ownedWeapons.filter(x=>x!==lostW);lostTxt+="\n带入的 "+WEAPONS[lostW].name+" 也丢失了。";}
+  txt=(reason||"阵亡")+"，"+lostTxt+"\n击杀 "+P.kills+" 人。";}
+ saveGame();el("resultText").textContent=txt;showScreen("result");refreshMenu();beep(success?880:160,0.4,"sine",0.25);}
+function pauseGame(){if(!inRaid)return;paused=true;showScreen("pause");if(document.pointerLockElement)document.exitPointerLock();}
+function resumeGame(){paused=false;showScreen(null);}
+let curBagTab="bag",bagSel=-1;
+function bagTab(t){curBagTab=t;bagSel=-1;
+ ["Bag","Rig","Pocket"].forEach(function(k){el("tab"+k).classList.toggle("on",t===k.toLowerCase());});renderBag();}
+function renderBag(){if(!P)return;let h="";
+ if(curBagTab==="bag"){placeAll(P.bag,P.bagCols,P.bagRows);
+  h="<div class='invWrap'><div>"+renderInvGrid(P.bag,P.bagCols,P.bagRows,44,"selectBagItem",bagSel)+"</div>"
+   +"<div id='detailCard' class='card'>"+bagDetailHtml()+"</div></div>";}
+ else if(curBagTab==="rig"){var a=curAmmo();
+  h="<div class='card'><b>胸挂（弹药）</b><br><span class='small'>当前武器弹匣 "+a.mag+" / 备弹 "+a.reserve+"<br>搜到弹药盒自动补备弹 +60</span></div>";}
+ else{h="<div class='card'><b>口袋（药品）</b><br><span class='small'>绷带 ×"+P.meds.bandage+" · 止痛药 ×"+P.meds.painkiller+" · 手术包 ×"+P.meds.surgery+" · 医疗包 ×"+P.meds.medkit+"<br>按医疗按钮自动用合适的药</span>"
+  +"<br><button class='btn sm gold' onclick='useMed();renderBag()'>使用医疗</button></div>";}
+ el("bagBody").innerHTML=h;
+ el("bagTotal").textContent="总价值 "+money(bagValue())+" · 背包 "+bagCellsUsed()+" / "+bagCellsCap()+" 格 · 负重 "+totalWeight().toFixed(1)+"kg";}
+function bagDetailHtml(){if(bagSel<0||!P.bag[bagSel])return "<b>物品详情</b><br><span class='small'>点格子里的物品查看，可丢弃腾格子。</span>";
+ var it=P.bag[bagSel];
+ return "<div style='font-size:32px'>"+(it.icon||"📦")+"</div><b class='rname"+(it.rarity||0)+"'>"+it.name+"</b> <span class='small'>"+RARITY_NAMES[it.rarity||0]+"</span>"
+ +"<br><span class='small'>价值 "+money(it.value)+" · 重量 "+(it.w||1)+"kg · 占格 "+(it.gw||1)+"×"+(it.gh||1)+"</span>"
+ +"<br><button class='btn sm' onclick='dropBagItem("+bagSel+")'>丢弃</button>";}
+function selectBagItem(i){bagSel=i;renderBag();}
+function dropBagItem(i){P.bag.splice(i,1);bagSel=-1;placeAll(P.bag,P.bagCols,P.bagRows);renderBag();updateHUD();}
+function openBag(){if(!P)return;bagTab("bag");el("bag").classList.add("on");paused=true;}
+function closeBag(){el("bag").classList.remove("on");paused=false;}
+function useMed(){if(!P||!inRaid)return;
+ if(P.bleed&&P.meds.bandage>0){P.meds.bandage--;P.bleed=false;showMsg("已用绷带止血",2);}
+ else if(P.fracture&&P.meds.surgery>0){P.meds.surgery--;P.fracture=false;showMsg("手术包治好骨折",2);}
+ else if(P.hp<100&&P.meds.medkit>0){P.meds.medkit--;P.hp=Math.min(100,P.hp+50);showMsg("医疗包 +50 血",2);}
+ else if(P.meds.painkiller>0){P.meds.painkiller--;P.pain=0;showMsg("已服止痛药",2);}
+ else{showMsg("没有合适的药品（绷带"+P.meds.bandage+" 止痛"+P.meds.painkiller+" 手术"+P.meds.surgery+" 医疗包"+P.meds.medkit+"）",2.5);}
+ beep(660,0.1,"sine",0.2);updateHUD();}
+
+/* ===== 输入（移动方向已修复） =====
+   约定：mz=-1 表示"想往前"(W键 / 摇杆上推 dy<0)，mz=+1 想往后；mx=-1 左，mx=+1 右。
+   相机前向(Three.js, yaw绕Y) = (-sinYaw, -cosYaw)，右向 = (cosYaw, -sinYaw)。
+   位移 = 右向*mx + 前向*(-mz) = (mx*cos + mz*sin,  -mx*sin + mz*cos)
+   v0.2.0 错误写法是 (mx*cos - mz*sin, -mx*sin - mz*cos)，mz符号全反 → 前进变后退。已改正。
+   设置里"移动方向反转"默认关，打开时才把 mz 取反（给习惯反向的玩家）。 */
+const keys={};let joyVec={x:0,y:0},firing=false,lookTouch=null,joyId=null,lookSway=0;
+addEventListener("keydown",e=>{keys[e.code]=true;
+ if(e.code==="KeyR")reload();if(e.code==="KeyE")interact();if(e.code==="KeyH")useMed();
+ if(e.code==="Digit1")switchSlot(0);if(e.code==="Digit2")switchSlot(1);if(e.code==="Digit3")switchSlot(2);
+ if(e.code==="Tab"){e.preventDefault();if(inRaid)paused?closeBag():openBag();}
+ if(e.code==="Escape"&&inRaid)pauseGame();});
+addEventListener("keyup",e=>keys[e.code]=false);
+renderer.domElement.addEventListener("click",()=>{if(inRaid&&!paused&&matchMedia("(pointer:fine)").matches)renderer.domElement.requestPointerLock();});
+document.addEventListener("mousemove",e=>{if(document.pointerLockElement&&P&&inRaid&&!paused){
+ const sm=SENS*(ads?0.45:1);P.yaw-=e.movementX*0.0022*sm;lookSway=Math.max(-0.03,Math.min(0.03,e.movementX*0.0004));
+ const inv=SAVE.settings.invertY?-1:1;P.pitch-=e.movementY*0.0022*sm*inv;P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch));}});
+document.addEventListener("mousedown",e=>{if(!inRaid||!document.pointerLockElement)return;
+ if(e.button===0)firing=true;if(e.button===2)ads=true;});
+document.addEventListener("mouseup",e=>{if(e.button===0)firing=false;if(e.button===2)ads=false;});
+document.addEventListener("contextmenu",e=>e.preventDefault());
+const joy=el("joy"),knob=el("joyknob");
+joy.addEventListener("touchstart",e=>{joyId=e.changedTouches[0].identifier;},{passive:false});
+addEventListener("touchmove",e=>{for(const t of e.changedTouches){
+ if(t.identifier===joyId){const r=joy.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+  let dx=(t.clientX-cx)/(r.width/2),dy=(t.clientY-cy)/(r.height/2);const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l;}
+  if(Math.hypot(dx,dy)<0.15){dx=0;dy=0;}
+  joyVec={x:dx,y:dy}; /* dy<0 = 上推 = 前进，mz=dy 直接使用（见上方约定），不再取反 */
+  knob.style.left=(50+dx*32)+"%";knob.style.top=(50+dy*32)+"%";}
+ else if(lookTouch&&t.identifier===lookTouch.id&&P){const sm=SENS*(ads?0.45:1);
+  P.yaw-=(t.clientX-lookTouch.x)*0.0042*sm;P.pitch-=(t.clientY-lookTouch.y)*0.0042*sm*(SAVE.settings.invertY?-1:1);
+  P.pitch=Math.max(-1.4,Math.min(1.4,P.pitch));lookTouch={id:t.identifier,x:t.clientX,y:t.clientY};}}
+ if(inRaid)e.preventDefault();},{passive:false});
+renderer.domElement.addEventListener("touchstart",e=>{const t=e.changedTouches[0];if(t.clientX>innerWidth*0.4)lookTouch={id:t.identifier,x:t.clientX,y:t.clientY};},{passive:false});
+addEventListener("touchend",e=>{for(const t of e.changedTouches){
+ if(t.identifier===joyId){joyId=null;joyVec={x:0,y:0};knob.style.left="50%";knob.style.top="50%";}
+ if(lookTouch&&t.identifier===lookTouch.id)lookTouch=null;}});
+function bindBtn(id,down,up){const b=el(id);
+ b.addEventListener("touchstart",e=>{e.preventDefault();down&&down();},{passive:false});
+ b.addEventListener("touchend",e=>{e.preventDefault();up&&up();},{passive:false});
+ b.addEventListener("mousedown",()=>down&&down());b.addEventListener("mouseup",()=>up&&up());}
+bindBtn("btnFire",()=>firing=true,()=>firing=false);
+bindBtn("btnAds",()=>{ads=!ads;});
+bindBtn("btnJump",()=>jump());bindBtn("btnAct",()=>interact());bindBtn("btnReload",()=>reload());
+bindBtn("btnSwap",()=>switchSlot((P.slot+1)%3));bindBtn("btnMed",()=>useMed());
+bindBtn("btnBag",()=>openBag());bindBtn("btnPause",()=>pauseGame());
+function switchSlot(i){if(!P||P.slot===i)return;P.slot=i;P.reloading=0;beep(500,0.08,"square",0.15);updateHUD();}
+function jump(){if(P&&P.onGround&&!P.fracture){P.vy=5.2;P.onGround=false;}}
+function reload(){if(!P)return;const w=curW(),a=curAmmo();if(w.melee||P.reloading>0||a.mag>=w.mag||a.reserve<=0)return;
+ P.reloading=w.reload;beep(300,0.15,"square",0.15);updateHUD();}
+function nearestLoot(){let best=null,bd=3.4;loots.forEach(l=>{if(l.opened)return;const d=P.pos.distanceTo(l.pos);if(d<bd){bd=d;best=l;}});return best;}
+function interact(){if(!P||!inRaid||paused)return;const l=nearestLoot();if(!l)return;
+ var got=[],left=[];
+ l.items.forEach(function(it){var c=normItem(it);c.value=it.value;
+  if(tryAddToBag(c)){got.push(c);if(c.name==="医疗包")P.meds.medkit++;if(c.name==="弹药盒")curAmmo().reserve+=60;
+   if(c.name==="绷带")P.meds.bandage++;if(c.name==="止痛药")P.meds.painkiller++;}
+  else left.push(c);});
+ if(!got.length){showMsg("背包格子不够了（"+bagCellsUsed()+"/"+bagCellsCap()+"格），先丢点杂物",2.5);return;}
+ l.items=left;if(!left.length){l.opened=true;l.mesh.material=matCol(0x555555);l.lid.material=matCol(0x666666);}
+ showMsg("搜刮到："+got.map(i=>i.name).join("、")+"\n价值 "+money(got.reduce((s,i)=>s+i.value,0))+(left.length?"（还有 "+left.length+" 件放不下）":""),3);
+ beep(660,0.12,"sine",0.2);updateHUD();}
+
+/* ===== 射击与AI ===== */
+const raycaster=new THREE.Raycaster();let fireCd=0;
+function shoot(){const w=curW(),a=curAmmo();const sil=!!SAVE.attachments.silencer&&P.slot===0;
+ if(w.melee){fireCd=w.rate;gunSound(true);
+  enemies.forEach(e=>{if(e.alive&&P.pos.distanceTo(e.pos)<w.range){hurtEnemy(e,w.dmg,false);}});
+  gun.position.z=GUN_BASE.z+0.15;setTimeout(()=>gun.position.z=GUN_BASE.z,80);return;}
+ if(a.mag<=0){beep(200,0.08,"square",0.15);reload();return;}
+ a.mag--;fireCd=w.rate;gunSound(sil);
+ P.pitch+=w.recoil*(ads?0.5:1);
+ gun.position.z=GUN_BASE.z+0.07;setTimeout(()=>gun.position.z=GUN_BASE.z,60);
+ const pellets=w.pellets||1;
+ for(let p=0;p<pellets;p++){
+  let sp=w.spread*(ads?0.35:1)*(P.pain>0?1.6:1);
+  raycaster.setFromCamera(new THREE.Vector2((Math.random()-0.5)*sp*2,(Math.random()-0.5)*sp*2),camera);
+  raycaster.far=w.range;
+  const targets=[];enemies.forEach(e=>{if(e.alive)targets.push(e.body,e.head);});colliders.forEach(c=>{if(c.mesh)targets.push(c.mesh);});
+  const hits=raycaster.intersectObjects(targets,false);
+  if(hits.length){const e=hits[0].object.userData.enemy;
+   if(e&&e.alive)hurtEnemy(e,hits[0].object.userData.head?w.dmg*2.2:w.dmg,hits[0].object.userData.head);}}
+ updateHUD();}
+function hurtEnemy(e,dmg,head){e.hp-=dmg;e.alert=5;
+ const hm=el("hitmark");hm.style.opacity=1;hm.style.color=head?"#ff5555":"#ffdd55";setTimeout(()=>hm.style.opacity=0,120);
+ beep(head?1500:1200,0.06,"sine",0.18);
+ if(e.hp<=0&&e.alive){e.alive=false;P.kills++;e.mesh.rotation.x=Math.PI/2;e.mesh.position.y=0.3;
+  makeLoot(e.pos.x,e.pos.z,true,false);showMsg("击杀敌人！靠近尸体按 E 搜刮",2.5);}}
+function collide(pos,r){colliders.forEach(c=>{if(pos.x>c.minX-r&&pos.x<c.maxX+r&&pos.z>c.minZ-r&&pos.z<c.maxZ+r){
+ const dl=pos.x-(c.minX-r),dr=(c.maxX+r)-pos.x,dn=pos.z-(c.minZ-r),df=(c.maxZ+r)-pos.z;const m=Math.min(dl,dr,dn,df);
+ if(m===dl)pos.x=c.minX-r;else if(m===dr)pos.x=c.maxX+r;else if(m===dn)pos.z=c.minZ-r;else pos.z=c.maxZ+r;}});}
+function losBlocked(a,b){const dir=new THREE.Vector3().subVectors(b,a);const dist=dir.length();dir.normalize();
+ raycaster.set(a,dir);raycaster.far=dist;return raycaster.intersectObjects(colliders.map(c=>c.mesh).filter(Boolean),false).length>0;}
+function damagePlayer(d){if(!P||!inRaid)return;
+ const red=ARMORS[P.armorLv].reduce*(P.armorDur>0?1:0);P.armorDur=Math.max(0,P.armorDur-d*0.6);
+ P.hp-=d*(1-red);
+ if(Math.random()<0.18)P.bleed=true;
+ if(Math.random()<0.12)P.fracture=true;
+ P.pain=8;
+ const v=el("vignette");v.style.opacity=1;setTimeout(()=>v.style.opacity=P.hp<35?0.6:0,180);
+ beep(140,0.15,"sawtooth",0.2);updateHUD();if(P.hp<=0)endRaid(false,"阵亡");}
+
+/* ===== 主循环 ===== */
+const clock=new THREE.Clock();let fpsT=0,fpsN=0,walkT=0;
+function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),0.05);
+ if(SHOWFPS){fpsT+=dt;fpsN++;if(fpsT>=0.5){el("fps").textContent=Math.round(fpsN/fpsT)+" FPS";fpsT=0;fpsN=0;}}
+ if(inRaid&&!paused&&P){
+  raidTime-=dt;if(raidTime<=0)endRaid(false,"行动超时，未能撤离（MIA）");
+  if(P.bleed){P.hp-=1.2*dt;if(P.hp<=0)endRaid(false,"流血阵亡");}
+  P.pain=Math.max(0,P.pain-dt);
+  let mx=0,mz=0;
+  if(keys.KeyW)mz-=1;if(keys.KeyS)mz+=1;if(keys.KeyA)mx-=1;if(keys.KeyD)mx+=1;
+  mx+=joyVec.x;mz+=joyVec.y;
+  if(SAVE.settings.invertMove)mz=-mz; /* 仅当玩家在设置里打开反转时才反向，默认关 */
+  const sprint=(keys.ShiftLeft||keys.ShiftRight||(joyVec.y<-0.92))&&P.stam>5&&mz<0&&!ads;
+  const wgt=totalWeight();const wFactor=Math.max(0.55,1-Math.max(0,wgt-15)*0.02);
+  let speed=(P.crouch?2.2:sprint?8.5:5)*wFactor*(P.fracture?0.6:1)*(ads?0.55:1)*(P.slots[P.slot]==="knife"?1.15:1);
+  if(sprint&&(mx||mz))P.stam=Math.max(0,P.stam-(18+wgt)*dt);else P.stam=Math.min(100,P.stam+14*dt);
+  P.crouch=!!keys.KeyC;
+  const sin=Math.sin(P.yaw),cos=Math.cos(P.yaw);
+  /* 修复后的位移：前进(W/上推, mz=-1)沿相机前向 (-sin,-cos) 移动 */
+  P.pos.x+=(mx*cos+mz*sin)*speed*dt;
+  P.pos.z+=(-mx*sin+mz*cos)*speed*dt;
+  collide(P.pos,0.6);
+  P.pos.x=Math.max(-97,Math.min(97,P.pos.x));P.pos.z=Math.max(-97,Math.min(97,P.pos.z));
+  if(keys.Space)jump();
+  P.vy-=14*dt;P.pos.y+=P.vy*dt;const eye=P.crouch?1.1:1.7;
+  if(P.pos.y<=eye){P.pos.y=eye;P.vy=0;P.onGround=true;}
+  camera.position.copy(P.pos);camera.rotation.order="YXZ";
+  camera.rotation.y=P.yaw;camera.rotation.x=P.pitch;camera.rotation.z=0; /* 强制零滚转，地平线不倾斜 */
+  const moving=(mx!==0||mz!==0);if(moving)walkT+=dt*(sprint?11:8);
+  gun.position.y=GUN_BASE.y+(moving?Math.sin(walkT)*0.012:0);
+  gun.position.x=GUN_BASE.x+lookSway;lookSway*=0.85;
+  const w=curW();const targetFov=ads?75/w.zoom:75;
+  camera.fov+=(targetFov-camera.fov)*Math.min(1,dt*12);camera.updateProjectionMatrix();
+  el("scope").style.display=(ads&&w.zoom>=4)?"block":"none";
+  gun.visible=!(ads&&w.zoom>=4);
+  if(P.reloading>0){P.reloading-=dt;if(P.reloading<=0){const a=curAmmo();const need=w.mag-a.mag,take=Math.min(need,a.reserve);a.mag+=take;a.reserve-=take;updateHUD();}}
+  fireCd-=dt;
+  if(firing&&fireCd<=0&&P.reloading<=0){shoot();if(!w.auto)firing=false;}
+  const near=nearestLoot();const pr=el("prompt");
+  if(near){pr.style.display="block";pr.textContent="按 E / 搜刮按钮：搜刮物资";}else pr.style.display="none";
+  const d1=Math.hypot(P.pos.x-EX1.pos.x,P.pos.z-EX1.pos.z),d2=Math.hypot(P.pos.x-EX2.pos.x,P.pos.z-EX2.pos.z);
+  const eb=el("extractbar");let inZone=false,paid=false;
+  if(d1<5)inZone=true; else if(d2<5){inZone=true;paid=true;}
+  if(inZone){if(paid&&SAVE.currency<2000){el("extractTxt").textContent="付费撤离需2000科恩币（不足）";eb.style.display="block";}
+   else{extractTimer+=dt;eb.style.display="block";el("extractTxt").textContent=paid?"付费撤离中（-2000）…":"正在撤离…";
+    el("extractfill").style.width=(extractTimer/10*100)+"%";if(extractTimer>=10)endRaid(true,"",paid);}}
+  else{extractTimer=Math.max(0,extractTimer-dt*2);eb.style.display=extractTimer>0?"block":"none";
+   el("extractfill").style.width=(extractTimer/10*100)+"%";}
+  const detectR=SAVE.attachments.silencer&&P.slot===0?23:38;
+  enemies.forEach(e=>{if(!e.alive)return;
+   const toP=new THREE.Vector3().subVectors(P.pos,e.pos);const dist=toP.length();toP.y=0;
+   const eyeE=new THREE.Vector3(e.pos.x,1.6,e.pos.z);
+   const canSee=dist<detectR&&!losBlocked(eyeE,camera.position);
+   if(canSee)e.alert=5;else e.alert=Math.max(0,e.alert-dt);
+   if(e.alert>0&&canSee){e.mesh.lookAt(P.pos.x,0,P.pos.z);
+    if(dist>12){e.pos.addScaledVector(toP.normalize(),2.6*dt);collide(e.pos,0.6);}
+    e.shootCd-=dt;if(e.shootCd<=0&&dist<32){e.shootCd=0.7+Math.random()*0.7;gunSound(false);
+     const hc=Math.max(0.08,0.45-dist*0.01-(P.crouch?0.1:0));
+     if(Math.random()<hc)damagePlayer(5+Math.random()*9);}}
+   else{if(e.pos.distanceTo(e.wp)<1.5)e.wp.set(-85+Math.random()*170,0,-85+Math.random()*170);
+    const dir=new THREE.Vector3().subVectors(e.wp,e.pos);dir.y=0;dir.normalize();
+    e.pos.addScaledVector(dir,1.6*dt);collide(e.pos,0.6);e.mesh.lookAt(e.wp.x,0,e.wp.z);}
+   e.mesh.position.set(e.pos.x,0,e.pos.z);});
+  EX1.zone.material.opacity=0.4+0.25*Math.sin(performance.now()*0.005);
+  EX2.zone.material.opacity=0.4+0.25*Math.sin(performance.now()*0.005+2);
+  updateHUD();
+ }else if(!inRaid){const t=performance.now()*0.00008;camera.position.set(Math.sin(t)*55,22,Math.cos(t)*55);camera.lookAt(0,2,0);camera.rotation.z=0;camera.fov=75;camera.updateProjectionMatrix();}
+ renderer.render(scene,camera);}
+animate();
+addEventListener("resize",()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script></body></html>

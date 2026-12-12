@@ -1,0 +1,736 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080d20">
+<title>NOVA OS 0.1.5 · 通知与媒体增强版</title>
+<style>
+:root{
+  --bg:#080d20;--glass:rgba(20,29,60,.72);--line:rgba(164,190,255,.22);
+  --txt:#f6f7ff;--muted:#a9b6d8;--accent:#8b83ff
+}
+*{box-sizing:border-box}
+html,body{
+  margin:0;background:#050816;color:var(--txt);
+  font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+  min-height:100dvh;overflow:hidden;
+  overscroll-behavior:none;
+  -webkit-tap-highlight-color:transparent;
+  animation:none !important;
+}
+button,input,textarea{font:inherit}
+button{
+  color:inherit;cursor:pointer;border:1px solid var(--line);
+  background:rgba(255,255,255,.07);border-radius:14px;padding:10px 13px;
+  -webkit-tap-highlight-color:transparent;
+  transition:background .15s, transform .1s;
+}
+button:active{transform:scale(.97);background:rgba(255,255,255,.12)}
+.wallpaper{
+  position:fixed;inset:0;z-index:-2;
+  background:linear-gradient(180deg,rgba(4,8,25,.15),rgba(4,8,25,.45)),
+    radial-gradient(ellipse at 20% 20%,#323f91 0,transparent 42%),
+    radial-gradient(ellipse at 80% 70%,#743b9b 0,transparent 35%),
+    linear-gradient(145deg,#0b1838,#172c5c 45%,#090d20);
+}
+.wallpaper:after{
+  content:"";position:absolute;inset:35% -10% -10%;
+  background:
+    linear-gradient(165deg,transparent 5%,rgba(108,130,218,.18) 5.5%,transparent 6%),
+    linear-gradient(175deg,transparent 25%,rgba(8,13,32,.7) 25.5%),
+    radial-gradient(ellipse at 50% 100%,#18254d,transparent 65%);
+  filter:blur(2px);
+}
+.status{
+  height:42px;padding:12px 20px;display:flex;justify-content:space-between;
+  align-items:center;font-size:13px;color:#e4eaff;position:relative;z-index:3;
+}
+.status button{border:0;background:none;padding:0;transition:opacity .2s}
+.status button:active{opacity:.6}
+#screen{
+  height:calc(100dvh - 42px);position:relative;padding:10px 18px 24px;
+  overflow:auto;scrollbar-width:none;
+}
+#screen::-webkit-scrollbar{display:none}
+.header{display:flex;justify-content:space-between;align-items:center;margin:6px 0 18px}
+.brand{font-weight:800;letter-spacing:4px;font-size:13px;color:#cbd4ff}
+.circle{
+  width:40px;height:40px;border-radius:50%;display:grid;place-items:center;
+  background:var(--glass);border:1px solid var(--line);transition:transform .15s;
+}
+.circle:active{transform:scale(.92)}
+.clock{font-size:clamp(42px,10vw,68px);font-weight:250;letter-spacing:-3px;margin-top:12px}
+.date{color:#c4cce8;margin:2px 0 20px;font-size:14px}
+.widget{
+  background:var(--glass);border:1px solid var(--line);border-radius:22px;
+  padding:17px;box-shadow:0 12px 40px #0002;
+}
+.weather{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.search{
+  width:100%;border-radius:18px;padding:13px 15px;text-align:left;
+  color:var(--muted);margin:0 0 22px;transition:background .2s;
+}
+.search:focus{outline:2px solid var(--accent);background:rgba(255,255,255,.12)}
+.apps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 12px;margin:22px 0}
+.app{
+  background:none;border:0;padding:0;display:flex;flex-direction:column;
+  align-items:center;gap:8px;min-width:0;transition:opacity .2s;
+}
+.app:active{opacity:.7}
+.app-icon{
+  width:min(16vw,60px);height:min(16vw,60px);border-radius:19px;
+  display:grid;place-items:center;font-size:27px;
+  background:linear-gradient(145deg,var(--c1),var(--c2));
+  box-shadow:0 8px 22px #0003;border:1px solid #ffffff35;
+}
+.app span:last-child{font-size:12px;color:#edf0ff;white-space:nowrap}
+.dock{
+  position:sticky;bottom:2px;margin:24px auto 0;max-width:420px;
+  background:rgba(17,24,49,.72);border:1px solid var(--line);
+  border-radius:25px;padding:13px 18px;display:flex;justify-content:space-around;
+}
+.panel{
+  position:fixed;z-index:10;inset:8px 8px auto;max-height:88dvh;
+  overflow:auto;border:1px solid var(--line);border-radius:28px;
+  background:rgba(9,15,37,.97);padding:20px;
+  box-shadow:0 30px 90px #0009;
+  scrollbar-width:thin;scrollbar-color:var(--accent) transparent;
+  visibility:hidden;opacity:0;transform:translateY(8px);
+  transition:opacity .18s ease, transform .18s ease, visibility .18s;
+}
+.panel::-webkit-scrollbar{width:4px}
+.panel::-webkit-scrollbar-thumb{background:var(--accent);border-radius:99px}
+.panel.open{visibility:visible;opacity:1;transform:translateY(0)}
+.panel-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.panel h2{margin:0;font-size:22px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tile{padding:16px;text-align:left;min-height:78px;transition:background .2s}
+.tile strong{display:block;margin-bottom:5px}
+.tile.active{background:rgba(139,131,255,.25);border-color:var(--accent)}
+.range{width:100%;accent-color:#8b83ff}
+.row{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:14px 0;border-bottom:1px solid #ffffff12;gap:10px;
+}
+.row small{display:block;color:var(--muted);margin-top:4px}
+.row input[type=checkbox]{width:22px;height:22px;accent-color:#8b83ff}
+.field{
+  width:100%;background:#0c1430;color:white;border:1px solid var(--line);
+  border-radius:12px;padding:12px;margin:6px 0 12px;transition:border-color .2s;
+}
+.field:focus{outline:none;border-color:var(--accent)}
+.note{min-height:180px;resize:vertical}
+.big-icon{font-size:54px;text-align:center;margin:18px}
+.muted{color:var(--muted);font-size:13px;line-height:1.6}
+.toast{
+  position:fixed;bottom:25px;left:50%;transform:translateX(-50%);
+  background:#f1f3ff;color:#10152c;padding:12px 18px;border-radius:99px;
+  z-index:30;display:none;box-shadow:0 8px 30px #0005;
+  font-size:14px;font-weight:500;animation:none !important;
+}
+.bottomline{width:105px;height:4px;background:#ffffff66;border-radius:99px;margin:22px auto 0}
+
+/* 打字互动区域 */
+.typing-area{
+  margin:20px 0 0;padding:16px;border-radius:22px;
+  background:var(--glass);border:1px solid var(--line);
+}
+.typing-label{
+  display:flex;align-items:center;gap:8px;margin-bottom:12px;
+  font-size:13px;color:var(--muted);letter-spacing:.5px;
+}
+.typing-label .dot{
+  width:8px;height:8px;border-radius:50%;
+  background:#5fd7a5;box-shadow:0 0 8px #5fd7a5aa;
+}
+.typing-input-row{display:flex;gap:8px;align-items:center}
+.typing-input{
+  flex:1;background:#0c1430;color:white;border:1px solid var(--line);
+  border-radius:14px;padding:12px 14px;font-size:14px;transition:border-color .2s;
+}
+.typing-input:focus{outline:none;border-color:var(--accent)}
+.typing-input::placeholder{color:#6b7aa6}
+.typing-send{
+  padding:12px 18px;border-radius:14px;background:rgba(139,131,255,.3);
+  border:1px solid var(--accent);color:#fff;font-weight:500;transition:background .2s;
+}
+.typing-send:active{background:rgba(139,131,255,.5)}
+.typing-feedback{
+  margin-top:10px;font-size:13px;color:#5fd7a5;min-height:20px;transition:opacity .3s;
+}
+.typing-feedback.typing{color:var(--muted);font-style:italic}
+
+
+/* NOVA OS 0.1.5: notification, media and lock UI */
+.status-actions{display:flex;align-items:center;gap:14px}
+.status-actions button{border:0;background:transparent;padding:2px 4px;font-size:18px}
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--line);border-radius:99px;background:#ffffff08;font-size:12px;color:var(--muted)}
+.media-player{width:100%;margin-top:12px;border-radius:14px;background:#050816}
+.media-player audio{width:100%}
+.media-player video{width:100%;max-height:45vh;background:#000}
+.notice-item{padding:13px;border:1px solid var(--line);border-radius:14px;background:#ffffff06;margin:9px 0}
+.notice-item small{display:block;color:var(--muted);margin-top:5px}
+.lock-screen{position:fixed;inset:0;z-index:100;background:radial-gradient(ellipse at 50% 10%,#343f8a,#080d20 62%);display:none;align-items:center;justify-content:center;padding:24px}
+.lock-screen.open{display:flex}
+.lock-card{width:100%;max-width:360px;text-align:center;background:#0b1230eF;border:1px solid var(--line);border-radius:28px;padding:25px;box-shadow:0 20px 70px #0009}
+.lock-pin{font-size:22px;text-align:center;letter-spacing:8px}
+.state-good{color:#5fd7a5}.state-warn{color:#ffc77d}.state-bad{color:#ff9292}
+
+@media(min-width:650px){
+  #screen{max-width:520px;margin:auto}
+  .panel{max-width:500px;left:50%;transform:translateX(-50%);top:18px}
+  .panel.open{transform:translateX(-50%) translateY(0)}
+  .clock{margin-top:20px}
+}
+</style>
+</head>
+<body>
+<div class="wallpaper"></div>
+
+<div class="status">
+  <span id="statusTime">09:41</span>
+  <div class="status-actions">
+    <button onclick="openPanel('notifications')" aria-label="打开通知中心" title="通知中心">♧</button>
+    <button onclick="openPanel('control')" aria-label="打开控制中心" title="控制中心">◉　▰　▴</button>
+  </div>
+</div>
+
+<main id="screen">
+  <div class="header">
+    <span class="brand">N O V A</span>
+    <button class="circle" onclick="openPanel('settings')" aria-label="设置">⚙</button>
+  </div>
+
+  <div class="clock" id="clock">09:41</div>
+  <div class="date" id="date">星期五 · 10月23日</div>
+
+  <div class="widget weather">
+    <div>
+      <div class="muted">美好的一天，从这里开始</div>
+      <div style="font-size:19px;margin-top:7px">欢迎回来</div>
+      <div class="muted">你的数字空间已准备就绪</div>
+    </div>
+    <div style="font-size:35px">🌤️</div>
+  </div>
+
+  <button class="search" onclick="openPanel('search')">⌕　搜索应用与功能</button>
+
+  <!-- 打字互动区域 -->
+  <div class="typing-area">
+    <div class="typing-label">
+      <span class="dot"></span>
+      <span>NOVA 助手 · 打字互动</span>
+    </div>
+    <div class="typing-input-row">
+      <input id="typingInput" class="typing-input" type="text"
+        placeholder="输入消息，和 NOVA 打个招呼…" autocomplete="off"
+        onkeydown="if(event.key==='Enter')sendTyping()">
+      <button class="typing-send" onclick="sendTyping()">发送</button>
+    </div>
+    <div id="typingFeedback" class="typing-feedback"></div>
+  </div>
+
+  <div class="apps" id="apps"></div>
+  <div class="dock" id="dock"></div>
+  <div class="bottomline"></div>
+</main>
+
+<section class="panel" id="panel">
+  <div class="panel-head">
+    <h2 id="panelTitle">控制中心</h2>
+    <button onclick="closePanel()">✕</button>
+  </div>
+  <div id="panelBody"></div>
+</section>
+
+<div class="toast" id="toast"></div>
+<div id="lockScreen" class="lock-screen" role="dialog" aria-modal="true" aria-label="NOVA 应用锁">
+  <div class="lock-card">
+    <div style="font-size:42px;margin-bottom:8px">✦</div>
+    <h2 style="margin:0 0 8px">NOVA 已锁定</h2>
+    <p class="muted">这是应用内演示锁屏，不等同于 Android 安全锁或加密。不要用它保护敏感资料。</p>
+    <input id="unlockPin" class="field lock-pin" inputmode="numeric" maxlength="8" placeholder="输入 PIN" autocomplete="off" onkeydown="if(event.key==='Enter')unlockNova()">
+    <button class="typing-send" style="width:100%;margin-top:8px" onclick="unlockNova()">解锁</button>
+    <button style="margin-top:8px" onclick="cancelDemoLock()">返回（演示）</button>
+    <div id="lockFeedback" class="muted" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<script>
+const appList=[
+ ['照片','▧','#42a5ff','#5267e9','gallery'],
+ ['相机','◉','#f4a261','#d95d73','camera'],
+ ['文件','▰','#ffb36b','#dc7a4d','files'],
+ ['设置','⚙','#7c8ab8','#47557f','settings'],
+ ['浏览器','◎','#43c9ff','#3d79d8','browser'],
+ ['音乐','♫','#ff7bb7','#bd4d99','music'],
+ ['视频','▶','#a68aff','#7155d9','video'],
+ ['YouTube','▶','#ff4d4d','#c00','youtube'],
+ ['主题','✿','#7bd7e7','#477fe0','themes'],
+ ['日历','▦','#5fd7a5','#258c76','calendar'],
+ ['时钟','◷','#b9c4ff','#6177b9','clock'],
+ ['计算器','＋','#bbc8da','#687c9d','calc'],
+ ['天气','☀','#ffcf7d','#e48e65','weather'],
+ ['备忘录','✎','#5fdfa0','#25a779','notes'],
+ ['关于系统','N','#9f91ff','#527eff','about'],
+ ['应用中心','✣','#ff83bd','#6f82ff','store'],
+ ['控制中心','☷','#73c6ff','#6768df','control'],
+ ['任务清单','✓','#5fd7a5','#258c76','tasks'],
+ ['计时器','⏱','#ffb36b','#dc7a4d','timer'],
+ ['隐私中心','◇','#7c8ab8','#47557f','privacy'],
+ ['开源项目','⌘','#9f91ff','#527eff','opensource'],
+ ['通知中心','♧','#70c8ff','#4269cb','notifications'],
+ ['应用锁','🔒','#9c9cff','#5c4ec7','applock']
+];
+
+function icon(a){
+  return `<span class="app-icon" style="--c1:${a[2]};--c2:${a[3]}">${a[1]}</span><span>${a[0]}</span>`;
+}
+
+document.getElementById('apps').innerHTML = appList.map(a =>
+  `<button class="app" onclick="launch('${a[4]}')">${icon(a)}</button>`
+).join('');
+
+document.getElementById('dock').innerHTML = ['browser','notes','gallery','settings'].map(id => {
+  let a = appList.find(x => x[4] === id);
+  return `<button class="app" onclick="launch('${id}')">${icon(a)}</button>`;
+}).join('');
+
+function tick(){
+  let d = new Date();
+  let t = d.toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+  document.getElementById('clock').textContent = t;
+  document.getElementById('statusTime').textContent = t;
+  document.getElementById('date').textContent =
+    d.toLocaleDateString('zh-CN',{weekday:'long',month:'long',day:'numeric'});
+}
+tick();
+setInterval(tick, 15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){const p=document.getElementById('panel');if(p&&p.classList.contains('open'))refreshDeviceStatus();}});
+
+const titles = {
+  control:'控制中心', settings:'设置', gallery:'照片', camera:'相机',
+  files:'文件管理', browser:'NOVA 浏览器', music:'音乐', video:'视频',
+  themes:'个性化', calendar:'日历', clock:'时钟', calc:'计算器',
+  weather:'天气', notes:'备忘录', about:'关于 NOVA OS', store:'应用中心',
+  search:'搜索', tasks:'任务清单', timer:'计时器', privacy:'隐私中心', opensource:'开源项目', notifications:'通知中心', applock:'应用锁', connectivity:'网络与蓝牙状态'
+};
+
+function openPanel(id){
+  let p = document.getElementById('panel');
+  document.getElementById('panelTitle').textContent = titles[id] || 'NOVA';
+  document.getElementById('panelBody').innerHTML = content(id);
+  p.classList.add('open');
+  if(id==='search'){ renderSearchResults(''); const si=document.getElementById('searchInput'); if(si) setTimeout(()=>si.focus(),80); }
+  if(id==='control' || id==='connectivity') refreshDeviceStatus();
+  if(id==='notifications') renderNotifications();
+  p.scrollTop = 0;
+}
+
+function closePanel(){
+  document.getElementById('panel').classList.remove('open');
+}
+
+function toast(s){
+  let t = document.getElementById('toast');
+  t.textContent = s;
+  t.style.display = 'block';
+  clearTimeout(t._hide);
+  t._hide = setTimeout(() => t.style.display = 'none', 1800);
+}
+
+function launch(id){
+  openPanel(id);
+}
+
+function focusTyping(){
+  const input = document.getElementById('typingInput');
+  input.focus();
+  input.scrollIntoView({behavior:'smooth', block:'center'});
+  toast('输入消息，与 NOVA 互动吧');
+}
+
+/* ===== 打字互动逻辑 ===== */
+const typingReplies = [
+  '收到！NOVA OS 正在聆听 ✨',
+  '好的，我记下了～',
+  '这个想法不错！',
+  'NOVA 助手随时为你服务。',
+  '嗯嗯，继续说说看？',
+  '已收到你的消息 👌',
+  '让 NOVA 帮你想想……',
+  '有趣！还有什么想聊的吗？',
+  '你的数字空间由你掌控。',
+  '我在呢，请讲～'
+];
+
+function sendTyping(){
+  const input = document.getElementById('typingInput');
+  const feedback = document.getElementById('typingFeedback');
+  const text = input.value.trim();
+  if(!text){
+    feedback.textContent = '请先输入一些内容～';
+    feedback.className = 'typing-feedback';
+    feedback.style.color = '#ff9a9a';
+    return;
+  }
+  feedback.textContent = `你：${text}`;
+  feedback.className = 'typing-feedback';
+  feedback.style.color = '#a9b6d8';
+  input.value = '';
+
+  const reply = typingReplies[Math.floor(Math.random() * typingReplies.length)];
+  let idx = 0;
+  feedback.textContent = 'NOVA：';
+  feedback.className = 'typing-feedback typing';
+  feedback.style.color = '#5fd7a5';
+
+  const typer = setInterval(() => {
+    if(idx < reply.length){
+      feedback.textContent += reply[idx];
+      idx++;
+    } else {
+      clearInterval(typer);
+      feedback.className = 'typing-feedback';
+    }
+  }, 35);
+}
+
+// Android 原生桥接：只有在配套 Android WebView APK 中才可调用真实系统入口。
+function nativeCall(method, ...args){
+  try {
+    if(window.NovaNative && typeof window.NovaNative[method] === 'function') {
+      window.NovaNative[method](...args);
+      return true;
+    }
+  } catch(e) { console.warn('Native bridge error:', e); }
+  return false;
+}
+function openWifiSettings(){ if(!nativeCall('openWifiSettings')) toast('请在手机系统设置中打开 Wi-Fi；当前网页没有系统控制权限。'); }
+function requestBluetooth(){ if(!nativeCall('requestBluetoothEnable')) toast('请在手机系统设置中开启蓝牙；浏览器无法直接控制蓝牙。'); }
+function openSoundSettings(){ if(!nativeCall('openSoundSettings')) toast('请在系统设置中打开声音与振动。'); }
+function openDisplaySettings(){ if(!nativeCall('openDisplaySettings')) toast('请在系统设置中打开显示与亮度。'); }
+function openAppSettings(){ if(!nativeCall('openAppSettings')) toast('请在系统设置中打开应用管理。'); }
+function openSystemSettings(){ if(!nativeCall('openSystemSettings')) toast('请在系统设置中查看系统选项。'); }
+function toggleDemo(el){ el.classList.toggle('active'); const s=el.querySelector('small'); if(s) s.textContent=el.classList.contains('active')?'演示：已开启':'演示：已关闭'; }
+function setUiBrightness(v){ document.getElementById('screen').style.filter=`brightness(${Number(v)/100})`; }
+function renderSearchResults(query){
+  const target=document.getElementById('searchResults'); if(!target) return;
+  target.innerHTML='';
+  const q=String(query||'').trim().toLowerCase();
+  appList.filter(a=>!q || a[0].toLowerCase().includes(q) || a[4].toLowerCase().includes(q)).forEach(a=>{
+    const b=document.createElement('button'); b.className='tile'; b.textContent=a[0]; b.onclick=()=>launch(a[4]); target.appendChild(b);
+  });
+  if(!target.children.length) target.innerHTML='<p class="muted">没有找到匹配的应用</p>';
+}
+
+/* ===== 各面板内容 ===== */
+function content(id){
+  if(id === 'control'){
+    return `<div class="widget" style="margin-bottom:12px"><h3 style="margin-top:0">设备连接状态</h3><div id="deviceStatus"><p class="muted">正在读取状态……</p></div><button onclick="refreshDeviceStatus()">刷新状态</button></div><div class="tiles">
+      <button class="tile" onclick="openWifiSettings()"><strong>Wi-Fi 设置</strong><small class="muted">打开系统网络设置</small></button>
+      <button class="tile" onclick="requestBluetooth()"><strong>蓝牙设置</strong><small class="muted">请求系统开启蓝牙</small></button>
+      <button class="tile" onclick="toggleDemo(this)"><strong>勿扰模式</strong><small class="muted">网页演示开关</small></button>
+      <button class="tile" onclick="toggleDemo(this)"><strong>自动旋转</strong><small class="muted">需系统权限，当前为演示</small></button>
+    </div>
+    <div class="widget" style="margin-top:14px">
+      <div class="row"><span>☼　界面亮度</span>
+        <input class="range" type="range" min="50" max="100" value="100" oninput="setUiBrightness(this.value)">
+      </div>
+      <div class="row"><span>♫　音量</span>
+        <button onclick="openSoundSettings()">打开系统声音设置 ↗</button>
+      </div>
+      <p class="muted">Wi-Fi/蓝牙操作由 Android 系统处理。若在普通浏览器打开，本页面会提示使用系统设置。</p>
+    </div>`;
+  }
+  if(id === 'settings'){
+    return `<input id="settingsFilter" class="field" placeholder="⌕ 搜索设置" oninput="filterSettings(this.value)">
+    <div id="settingsRows">${[['网络与互联网','Wi-Fi、移动网络和热点','openWifiSettings()'],
+       ['连接设备','蓝牙与附近设备','requestBluetooth()'],
+       ['显示与亮度','壁纸、亮度、深色模式','openDisplaySettings()'],
+       ['声音与振动','铃声和音量','openSoundSettings()'],
+       ['应用','应用权限与默认应用','openAppSettings()'],
+       ['系统','语言、手势与系统信息','openSystemSettings()'],
+       ['隐私中心','本地数据和权限说明','launch(\'privacy\')'],
+       ['开源项目','许可证与贡献方式','launch(\'opensource\')']]
+      .map(x => `<button class="row setting-row" data-search="${x[0]} ${x[1]}" style="width:100%;text-align:left;background:transparent;border-width:0 0 1px;border-radius:0" onclick="${x[2]}"><span>${x[0]}<small>${x[1]}</small></span><span>›</span></button>`)
+      .join('')}</div>
+    <p class="muted">系统设置由 Android 打开。网页无法绕过系统权限直接控制所有硬件。</p>`;
+  }
+  if(id === 'notifications'){
+    return `<div class="widget"><h3 style="margin-top:0">通知中心</h3><p class="muted">下方列表是 NOVA 应用内通知记录。系统通知需要 Android 原生通知权限。</p><div class="tiles"><button onclick="addDemoNotification()">添加演示通知</button><button onclick="sendSystemNotification()">发送系统通知</button></div><button style="margin-top:8px" onclick="clearNotifications()">清空通知记录</button></div><div id="notificationList" style="margin-top:12px"></div>`;
+  }
+  if(id === 'applock'){
+    return `<div class="big-icon">🔒</div><h3>应用锁（演示）</h3><p class="muted">此功能只遮挡 NOVA 界面，不会锁住 Android 系统、其他应用或文件，也不提供安全加密。真实应用锁应使用 Android BiometricPrompt/设备凭据。</p><label class="muted">设置本次运行的演示 PIN（4–8 位数字）</label><input id="demoPinInput" class="field" inputmode="numeric" maxlength="8" placeholder="至少 4 位数字"><button onclick="setDemoPin()">设置演示 PIN</button><button style="margin-left:8px" onclick="lockNova()">立即锁定 NOVA</button><div class="muted" id="lockState" style="margin-top:12px">${sessionStorage.getItem('nova-demo-pin')?'已设置本次运行 PIN':'尚未设置 PIN'}</div><p class="muted">PIN 仅保存在当前 WebView 会话中，关闭应用会清除；这不是安全认证。</p>`;
+  }
+  if(id === 'connectivity'){
+    return `<h3>Wi-Fi 与蓝牙状态</h3><p class="muted">在 Android APK 中读取有限的系统状态；普通网页只能展示演示状态。开关操作仍由 Android 系统处理。</p><div id="deviceStatus"><p class="muted">正在读取状态……</p></div><div class="tiles"><button onclick="openWifiSettings()">打开 Wi-Fi 设置</button><button onclick="requestBluetooth()">请求开启蓝牙</button></div><button style="margin-top:8px" onclick="refreshDeviceStatus()">刷新状态</button>`;
+  }
+  if(id === 'notes'){
+    const title=escapeHtml(localStorage.getItem('nova-note-title')||'');
+    const body=escapeHtml(localStorage.getItem('nova-note-text')||'');
+    return `<p class="muted">备忘录会保存在此应用的本地 WebView 存储中。</p>
+    <input id="noteTitle" class="field" placeholder="标题" value="${title}">
+    <textarea id="noteText" class="field note" placeholder="写下你的想法……">${body}</textarea>
+    <div class="tiles"><button onclick="saveNote()">保存备忘录</button><button onclick="loadNote()">读取上次内容</button><button onclick="clearNote()">清空内容</button><button onclick="exportNote()">导出文本</button></div>`;
+  }
+  if(id === 'about'){
+    return `<div class="big-icon">✦</div>
+    <h2 style="text-align:center;letter-spacing:3px">NOVA OS</h2>
+    <p style="text-align:center">版本 0.1.5 · 通知与媒体增强版</p>
+    <p class="muted">一个探索全新移动体验的开源概念项目。目标平台：Android。计划底层：Android Open Source Project（AOSP）。</p>
+    <div class="row"><span>系统状态</span><span>原型运行中</span></div>
+    <div class="row"><span>开源许可证</span><span>MIT</span></div>
+    <div class="row"><span>内核</span><span>当前使用浏览器环境</span></div>
+    <p class="muted" style="margin-top:14px">这是开源 Android 桌面概念原型，不是 AOSP ROM。系统能力由 Android 原生接口和用户授权决定。</p>`;
+  }
+  if(id === 'search'){
+    return `<input id="searchInput" class="field" placeholder="搜索应用名称" oninput="renderSearchResults(this.value)" autofocus>
+      <div id="searchResults" class="tiles"></div>`;
+  }
+  if(id === 'gallery'){
+    return `<p class="muted">打开手机图片选择器，选择设备中的照片。</p>
+    <button class="tile" onclick="openImagePicker()"><strong>▧ 选择照片</strong><small class="muted">从系统照片/文件选择器打开图片</small></button>
+    <div id="mediaResult" class="widget" style="margin-top:12px">尚未选择照片</div>`;
+  }
+  if(id === 'browser'){
+    return `<div class="muted">轻量浏览器 · 演示页面</div>
+    <input class="field" id="url" placeholder="输入网址，例如 example.com">
+    <button onclick="openBrowserUrl()">打开网页 ↗</button>
+    <div class="widget" style="margin-top:15px">
+      <h3>欢迎来到 NOVA</h3>
+      <p class="muted">未来从这里开始。输入网址可在新标签页打开。</p>
+    </div>`;
+  }
+  if(id === 'youtube'){
+    return `<div class="big-icon" style="color:#ff0000">▶</div>
+    <h2 style="text-align:center">YouTube</h2>
+    <p class="muted" style="text-align:center">YouTube 快捷入口 · 在系统浏览器中打开</p>
+    <input class="field" id="ytQuery" placeholder="搜索 YouTube 视频，例如 音乐">
+    <button onclick="openYouTubeSearch()">搜索 YouTube ↗</button>
+    <button onclick="openYouTubeHome()" style="margin-top:8px">打开 YouTube 首页 ↗</button>
+    <div class="widget" style="margin-top:15px">
+      <h3>说明</h3>
+      <p class="muted">这只是打开 YouTube 的快捷入口，不是内置的 YouTube 应用，也不能在 NOVA 里直接播放视频（YouTube 不允许被嵌入页面）。需要联网；在中国大陆访问 YouTube 需要 VPN。</p>
+    </div>`;
+  }
+  if(id === 'calc'){
+    return `<input class="field" id="calcDisplay" value="0" readonly
+      style="font-size:28px;text-align:right">
+    <div class="tiles">${['7','8','9','÷','4','5','6','×','1','2','3','−','C','0','.','=','+']
+      .map(k=>`<button style="font-size:20px" onclick="calcKey('${k}')">${k}</button>`)
+      .join('')}
+    </div>`;
+  }
+  if(id === 'camera'){
+    return `<div class="widget" style="text-align:center;padding:55px 10px;font-size:60px">📷
+      <p class="muted">相机界面演示</p></div>
+    <button onclick="openNativeCamera()">打开系统相机</button>`;
+  }
+  if(id === 'store'){
+    return `<div class="widget"><h3>应用中心</h3><p class="muted">这里列出 NOVA 内置工具；未来可扩展插件，但不会静默安装外部应用。</p></div>
+    <div class="tiles">${[['任务清单','tasks'],['计时器','timer'],['备忘录','notes'],['日历','calendar'],['计算器','calc'],['通知中心','notifications'],['应用锁','applock'],['连接状态','connectivity'],['隐私中心','privacy']].map(x=>`<button class="tile" onclick="launch('${x[1]}')"><strong>${x[0]}</strong><small class="muted">打开内置工具</small></button>`).join('')}</div>`;
+  }
+  if(id === 'clock'){
+    return `<div class="big-icon">◷</div>
+    <h2 style="text-align:center;font-size:42px">${document.getElementById('clock').textContent}</h2>
+    <p class="muted" style="text-align:center">本地时间</p>
+    <button onclick="openNativeClock()">打开系统时钟/闹钟</button>`;
+  }
+  if(id === 'weather'){
+    return `<div class="big-icon">🌤️</div>
+    <h2 style="text-align:center">天气状况</h2>
+    <p class="muted" style="text-align:center">本版本尚未内置天气 API，可打开在线天气页面查看实时天气。</p>
+    <button class="tile" onclick="openWeatherPage()">打开在线天气 ↗</button>`;
+  }
+  if(id === 'calendar'){
+    const today=new Date().toISOString().slice(0,10);
+    return `<h3>日程安排</h3><p class="muted">添加的日程保存在本机，不会自动同步到系统日历。</p>
+      <label class="muted" for="eventDate">日期</label><input id="eventDate" type="date" class="field" value="${today}">
+      <input id="eventTitle" class="field" placeholder="日程标题">
+      <button onclick="addEvent()">添加日程</button><div id="eventList" style="margin-top:12px">${renderEvents()}</div>`;
+  }
+  if(id === 'files'){
+    return `<div class="widget"><div class="big-icon">📁</div>
+      <h3 style="text-align:center">文件选择器</h3>
+      <p class="muted">为保护隐私，通过 Android 系统文件选择器选择文件，不会扫描整个手机存储。</p>
+      <button onclick="openNativeFiles()">选择文件</button>
+      <div id="mediaResult" class="muted" style="margin-top:12px">尚未选择文件</div>
+    </div>`;
+  }
+  if(id === 'music' || id === 'video'){
+    const isAudio=id==='music';
+    return `<div class="big-icon">${isAudio?'♫':'▶'}</div>
+    <h3 style="text-align:center">${isAudio?'NOVA 音乐播放器':'NOVA 视频播放器'}</h3>
+    <p class="muted">${isAudio?'支持浏览器可解码的本地音频格式。':'支持浏览器/WebView 可解码的视频格式。'}选择文件后可直接播放；编码格式兼容性取决于设备。</p>
+    <button onclick="${isAudio?'openAudioPicker()':'openVideoPicker()'}">${isAudio?'选择音频文件':'选择视频文件'}</button>
+    <div id="mediaResult" class="muted" style="margin-top:12px">尚未选择媒体</div>
+    <div class="media-player">${isAudio?'<audio id="novaMediaPlayer" controls preload="metadata" style="display:none"></audio>':'<video id="novaMediaPlayer" controls playsinline preload="metadata" style="display:none"></video>'}</div>
+    <div class="tiles" style="margin-top:10px"><button onclick="mediaPlayPause()">播放 / 暂停</button><button onclick="mediaStop()">停止</button></div>
+    <p class="muted">当前播放器在 NOVA 前台运行；不提供锁屏后台播放服务。</p>`;
+  }
+  if(id === 'themes'){
+    return `<h3>选择主题</h3><p class="muted">主题选择会保存在本机。</p>
+    <div class="tiles">${[['极夜蓝','#101b48'],['星云紫','#40245f'],['薄荷青','#164d50'],['暖阳橙','#704124']]
+      .map(x=>`<button class="tile" style="background:${x[1]}" onclick="applyTheme('${x[1]}','${x[0]}')">${x[0]}</button>`).join('')}
+    </div><button style="margin-top:12px" onclick="resetTheme()">恢复默认主题</button>`;
+  }
+  if(id === 'tasks'){
+    return `<h3>任务清单</h3><p class="muted">任务保存在本机，可勾选完成或删除。</p>
+      <div class="typing-input-row"><input id="taskInput" class="field" style="margin:0" placeholder="新增任务" onkeydown="if(event.key==='Enter')addTask()"><button onclick="addTask()">添加</button></div>
+      <div id="taskList" style="margin-top:12px">${renderTasks()}</div><button onclick="clearDoneTasks()">清除已完成任务</button>`;
+  }
+  if(id === 'timer'){
+    return `<div class="big-icon">⏱</div><h2 id="timerDisplay" style="text-align:center;font-size:42px">00:00</h2>
+      <p class="muted" style="text-align:center">秒表</p><div class="tiles"><button onclick="stopwatchStart()">开始 / 继续</button><button onclick="stopwatchStop()">暂停</button><button onclick="stopwatchReset()">重置</button><button onclick="openNativeClock()">系统闹钟</button></div>
+      <div class="widget" style="margin-top:14px"><h3>倒计时（分钟）</h3><input id="countdownMinutes" type="number" min="1" max="999" value="5" class="field"><div id="countdownDisplay" class="muted">倒计时尚未开始</div><div class="tiles"><button onclick="countdownStart()">开始倒计时</button><button onclick="countdownStop()">停止</button></div></div>`;
+  }
+  if(id === 'privacy'){
+    return `<div class="big-icon">◇</div><h3>隐私中心</h3><p class="muted">NOVA 当前把备忘录、任务和日程保存在应用本地存储中。卸载应用或清除应用数据可能会删除这些内容。不要在共享设备中保存密码或敏感信息。</p><div class="row"><span>网络</span><span>仅在打开网页/天气时访问外部网站</span></div><div class="row"><span>文件访问</span><span>通过 Android 系统选择器授权</span></div><button onclick="exportLocalData()">导出本地数据备份</button><button onclick="clearLocalData()" style="margin-top:8px">清除 NOVA 本地数据</button>`;
+  }
+  if(id === 'opensource'){
+    return `<div class="big-icon">⌘</div><h3 style="text-align:center">NOVA OS · 开源项目</h3><p class="muted">本项目是 Android WebView 桌面概念原型，不是独立操作系统或 AOSP ROM。项目使用 MIT License；请随源码保留 LICENSE 文件，并在发布时说明你修改过的部分。</p><div class="row"><span>版本</span><span>0.1.5 Notification & Media Update</span></div><div class="row"><span>许可证</span><span>MIT</span></div><div class="row"><span>贡献建议</span><span>提交问题、修复和测试记录</span></div><button onclick="exportLocalData()">导出本地数据备份</button>`;
+  }
+  return `<div class="widget"><h3>${titles[id]||'NOVA'}</h3>
+    <p class="muted">功能原型正在搭建中，后续版本将继续完善。</p></div>`;
+}
+
+function escapeHtml(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function filterSettings(q){const v=String(q||'').toLowerCase();document.querySelectorAll('.setting-row').forEach(el=>{el.style.display=el.dataset.search.toLowerCase().includes(v)?'flex':'none';});}
+function saveNote(){localStorage.setItem('nova-note-title',document.getElementById('noteTitle').value);localStorage.setItem('nova-note-text',document.getElementById('noteText').value);toast('备忘录已保存');}
+function loadNote(){document.getElementById('noteTitle').value=localStorage.getItem('nova-note-title')||'';document.getElementById('noteText').value=localStorage.getItem('nova-note-text')||'';toast('已读取备忘录');}
+function clearNote(){if(!confirm('确定清空当前备忘录吗？'))return;localStorage.removeItem('nova-note-title');localStorage.removeItem('nova-note-text');document.getElementById('noteTitle').value='';document.getElementById('noteText').value='';toast('已清空');}
+function exportTextFile(name,text){const blob=new Blob([text],{type:'text/plain;charset=utf-8'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function exportNote(){exportTextFile('NOVA-备忘录.txt',(document.getElementById('noteTitle').value||'备忘录')+'\n\n'+document.getElementById('noteText').value);}
+function getTasks(){try{return JSON.parse(localStorage.getItem('nova-tasks')||'[]')}catch(e){return []}}
+function saveTasks(a){localStorage.setItem('nova-tasks',JSON.stringify(a));}
+function renderTasks(){const a=getTasks();if(!a.length)return '<p class="muted">还没有任务，添加你的第一项任务吧。</p>';return a.map((t,i)=>`<div class="row"><label style="display:flex;align-items:center;gap:9px;flex:1"><input type="checkbox" ${t.done?'checked':''} onchange="toggleTask(${i},this.checked)"><span style="${t.done?'text-decoration:line-through;opacity:.6':''}">${escapeHtml(t.text)}</span></label><button onclick="deleteTask(${i})">删除</button></div>`).join('');}
+function refreshTasks(){const e=document.getElementById('taskList');if(e)e.innerHTML=renderTasks();}
+function addTask(){const i=document.getElementById('taskInput');if(!i||!i.value.trim()){toast('先输入任务内容');return;}const a=getTasks();a.push({text:i.value.trim(),done:false,created:Date.now()});saveTasks(a);i.value='';refreshTasks();}
+function toggleTask(i,v){const a=getTasks();if(!a[i])return;a[i].done=v;saveTasks(a);refreshTasks();}
+function deleteTask(i){const a=getTasks();a.splice(i,1);saveTasks(a);refreshTasks();}
+function clearDoneTasks(){saveTasks(getTasks().filter(t=>!t.done));refreshTasks();toast('已清除完成任务');}
+function getEvents(){try{return JSON.parse(localStorage.getItem('nova-events')||'[]')}catch(e){return []}}
+function renderEvents(){const a=getEvents().sort((x,y)=>x.date.localeCompare(y.date));if(!a.length)return '<p class="muted">暂无日程</p>';return a.map((e,i)=>`<div class="row"><span>${escapeHtml(e.date)}<small>${escapeHtml(e.title)}</small></span><button onclick="deleteEvent(${i})">删除</button></div>`).join('');}
+function addEvent(){const d=document.getElementById('eventDate'),t=document.getElementById('eventTitle');if(!d||!d.value||!t.value.trim()){toast('请填写日期和标题');return;}const a=getEvents();a.push({date:d.value,title:t.value.trim()});localStorage.setItem('nova-events',JSON.stringify(a));t.value='';document.getElementById('eventList').innerHTML=renderEvents();toast('日程已添加');}
+function deleteEvent(i){const a=getEvents().sort((x,y)=>x.date.localeCompare(y.date));a.splice(i,1);localStorage.setItem('nova-events',JSON.stringify(a));const e=document.getElementById('eventList');if(e)e.innerHTML=renderEvents();}
+function applyTheme(color,name){localStorage.setItem('nova-theme',JSON.stringify({color,name}));document.querySelector('.wallpaper').style.background=`radial-gradient(ellipse at 20% 20%,${color},transparent 60%),linear-gradient(145deg,#080d20,#172c5c)`;toast('已应用主题：'+name);}
+function resetTheme(){localStorage.removeItem('nova-theme');document.querySelector('.wallpaper').style.background='';toast('已恢复默认主题');}
+(function restoreTheme(){try{const t=JSON.parse(localStorage.getItem('nova-theme')||'null');if(t&&t.color)document.querySelector('.wallpaper').style.background=`radial-gradient(ellipse at 20% 20%,${t.color},transparent 60%),linear-gradient(145deg,#080d20,#172c5c)`;}catch(e){}})();
+let swElapsed=0,swStarted=0,swInterval=null,countdownInterval=null,countdownRemaining=0;
+function fmtTime(ms){const sec=Math.floor(ms/1000),m=String(Math.floor(sec/60)).padStart(2,'0'),s=String(sec%60).padStart(2,'0'),cs=String(Math.floor((ms%1000)/10)).padStart(2,'0');return `${m}:${s}.${cs}`;}
+function updateStopwatch(){const e=document.getElementById('timerDisplay');if(e)e.textContent=fmtTime(swElapsed+(swInterval?Date.now()-swStarted:0));}
+function stopwatchStart(){if(swInterval)return;swStarted=Date.now();swInterval=setInterval(updateStopwatch,50);}
+function stopwatchStop(){if(!swInterval)return;swElapsed+=Date.now()-swStarted;clearInterval(swInterval);swInterval=null;updateStopwatch();}
+function stopwatchReset(){stopwatchStop();swElapsed=0;updateStopwatch();}
+function countdownStart(){countdownStop();const n=Math.max(1,Math.min(999,Number(document.getElementById('countdownMinutes').value)||1));countdownRemaining=n*60;const tick=()=>{countdownRemaining--;const e=document.getElementById('countdownDisplay');if(e)e.textContent=countdownRemaining>0?`剩余 ${Math.floor(countdownRemaining/60)}分 ${countdownRemaining%60}秒`:'倒计时结束！';if(countdownRemaining<=0){clearInterval(countdownInterval);countdownInterval=null;toast('倒计时结束！');}};const e=document.getElementById('countdownDisplay');if(e)e.textContent=`剩余 ${n} 分钟`;countdownInterval=setInterval(tick,1000);}
+function countdownStop(){if(countdownInterval)clearInterval(countdownInterval);countdownInterval=null;const e=document.getElementById('countdownDisplay');if(e)e.textContent='倒计时已停止';}
+function exportLocalData(){const data={version:'0.1.5',exportedAt:new Date().toISOString(),note:{title:localStorage.getItem('nova-note-title')||'',text:localStorage.getItem('nova-note-text')||''},tasks:getTasks(),events:getEvents(),theme:localStorage.getItem('nova-theme')};exportTextFile('NOVA-local-backup.json',JSON.stringify(data,null,2));toast('已导出本地备份');}
+function clearLocalData(){if(!confirm('这会删除 NOVA 保存的备忘录、任务、日程和主题。确定继续吗？'))return;['nova-note-title','nova-note-text','nova-tasks','nova-events','nova-theme','nova-notifications'].forEach(k=>localStorage.removeItem(k));toast('本地数据已清除');closePanel();}
+
+function openBrowserUrl(preset){
+  const input=document.getElementById('url');
+  let value=String(preset || (input && input.value) || '').trim();
+  if(!value){ toast('请先输入网址'); if(input) input.focus(); return; }
+  if(!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) value='https://'+value;
+  let parsed;
+  try { parsed=new URL(value); } catch(e) { toast('网址格式不正确'); return; }
+  if(!['http:','https:'].includes(parsed.protocol)){ toast('目前只支持 HTTP/HTTPS 网页'); return; }
+  if(!nativeCall('openUrl', parsed.href)) {
+    try { window.location.href=parsed.href; }
+    catch(e) { toast('当前环境无法打开网页，请在系统浏览器中打开'); }
+  }
+}
+function openImagePicker(){ if(!nativeCall('openImagePicker')) toast('请在 Android APK 中使用照片选择器；网页预览不支持原生选择器。'); }
+function openNativeFiles(){ if(!nativeCall('openFilePicker')) toast('请在 Android APK 中使用系统文件选择器。'); }
+function openNativeCamera(){ if(!nativeCall('openCamera')) toast('当前网页环境不能直接启动相机，请安装 Android APK 后使用。'); }
+function openAudioPicker(){ if(!nativeCall('openAudioPicker')) toast('请在 Android APK 中选择音频文件。'); }
+function openVideoPicker(){ if(!nativeCall('openVideoPicker')) toast('请在 Android APK 中选择视频文件。'); }
+function openNativeClock(){ if(!nativeCall('openClock')) toast('请在手机系统中打开时钟应用。'); }
+function openWeatherPage(){ if(!nativeCall('openUrl','https://wttr.in/')) toast('请在浏览器中打开 https://wttr.in/ 查看天气。'); }
+function openYouTubeHome(){ if(!nativeCall('openUrl','https://www.youtube.com')) { try { window.location.href='https://www.youtube.com'; } catch(e) { toast('当前环境无法打开网页'); } } }
+function openYouTubeSearch(){ const input=document.getElementById('ytQuery'); const q=String((input&&input.value)||'').trim(); if(!q){ toast('请先输入要搜索的内容'); if(input) input.focus(); return; } const url='https://www.youtube.com/results?search_query='+encodeURIComponent(q); if(!nativeCall('openUrl',url)) { try { window.location.href=url; } catch(e) { toast('当前环境无法打开网页'); } } }
+function handleNativeSelection(label, uri){
+  const target=document.getElementById('mediaResult');
+  if(target) target.textContent=label+'已选择：'+uri;
+  const player=document.getElementById('novaMediaPlayer');
+  if(player && (label==='音频' || label==='视频')){
+    player.onerror=()=>toast('此设备或浏览器不支持该媒体格式');
+    player.onloadedmetadata=()=>toast('媒体已载入，可以播放');
+    player.src=uri; player.style.display='block'; player.load();
+    const p=player.play(); if(p&&p.catch)p.catch(()=>toast('媒体已载入，请点击播放按钮开始播放'));
+  } else if(!target) toast(label+'已选择');
+}
+function mediaPlayPause(){const p=document.getElementById('novaMediaPlayer');if(!p||!p.src){toast('请先选择媒体文件');return;}if(p.paused)p.play().catch(()=>toast('无法播放该文件'));else p.pause();}
+function mediaStop(){const p=document.getElementById('novaMediaPlayer');if(!p)return;p.pause();try{p.currentTime=0;}catch(e){}toast('已停止播放');}
+
+function getNotifications(){try{return JSON.parse(localStorage.getItem('nova-notifications')||'[]')}catch(e){return []}}
+function saveNotifications(items){localStorage.setItem('nova-notifications',JSON.stringify(items.slice(0,50)));}
+function addNotification(title,body,kind='info'){
+  const items=getNotifications();items.unshift({title:String(title),body:String(body),kind,time:new Date().toLocaleString('zh-CN')});saveNotifications(items);renderNotifications();
+}
+function addDemoNotification(){addNotification('NOVA 提醒','这是一条应用内演示通知。','demo');toast('已添加演示通知');}
+function renderNotifications(){const el=document.getElementById('notificationList');if(!el)return;const items=getNotifications();el.innerHTML=items.length?items.map((n,i)=>`<div class="notice-item"><strong>${escapeHtml(n.title)}</strong><div>${escapeHtml(n.body)}</div><small>${escapeHtml(n.time||'')} · ${escapeHtml(n.kind||'info')}</small><button style="margin-top:8px" onclick="removeNotification(${i})">删除</button></div>`).join(''):'<p class="muted">暂无通知。你可以添加演示通知，或发送一条 Android 系统通知。</p>';}
+function removeNotification(i){const items=getNotifications();items.splice(i,1);saveNotifications(items);renderNotifications();}
+function clearNotifications(){saveNotifications([]);renderNotifications();toast('通知记录已清空');}
+function sendSystemNotification(){
+  const title='NOVA OS';const body='系统通知测试：NOVA 通知桥接已被调用。';
+  addNotification(title,body,'system-request');
+  if(nativeCall('showNotification',title,body))toast('已请求发送 Android 系统通知');
+  else toast('当前是网页预览：仅保存应用内通知，系统通知需安装 APK');
+}
+function refreshDeviceStatus(){
+  const target=document.getElementById('deviceStatus');if(!target)return;
+  let info=null;
+  try{if(window.NovaNative&&typeof window.NovaNative.getDeviceStatus==='function')info=JSON.parse(window.NovaNative.getDeviceStatus());}catch(e){}
+  if(!info){target.innerHTML='<div class="row"><span>Wi-Fi / 网络</span><span class="state-warn">网页演示：无法读取系统状态</span></div><div class="row"><span>蓝牙</span><span class="state-warn">网页演示：无法读取系统状态</span></div>';return;}
+  const wifi=info.wifiConnected?'已连接 Wi-Fi':(info.networkConnected?'已连接其他网络':'未检测到网络连接');
+  const bt=info.bluetooth==='on'?'已开启':info.bluetooth==='off'?'已关闭':'需要蓝牙权限/不可用';
+  target.innerHTML=`<div class="row"><span>Wi-Fi / 网络<small>${escapeHtml(info.networkType||'未知网络')}</small></span><span class="${info.networkConnected?'state-good':'state-warn'}">${escapeHtml(wifi)}</span></div><div class="row"><span>蓝牙<small>${escapeHtml(info.bluetoothDetail||'Android 系统状态')}</small></span><span class="${info.bluetooth==='on'?'state-good':'state-warn'}">${escapeHtml(bt)}</span></div><p class="muted">${escapeHtml(info.mode||'')}</p>`;
+}
+function setDemoPin(){const e=document.getElementById('demoPinInput');if(!e)return;const pin=e.value.trim();if(!/^\d{4,8}$/.test(pin)){toast('PIN 必须为 4–8 位数字');return;}sessionStorage.setItem('nova-demo-pin',pin);const s=document.getElementById('lockState');if(s)s.textContent='本次运行的演示 PIN 已设置';e.value='';toast('演示 PIN 已设置（不具备安全保护能力）');}
+function lockNova(){if(!sessionStorage.getItem('nova-demo-pin')){toast('请先设置 4–8 位演示 PIN');return;}const overlay=document.getElementById('lockScreen');overlay.classList.add('open');const pin=document.getElementById('unlockPin');if(pin){pin.value='';setTimeout(()=>pin.focus(),80);}}
+function unlockNova(){const expected=sessionStorage.getItem('nova-demo-pin');const input=document.getElementById('unlockPin');const feedback=document.getElementById('lockFeedback');if(!expected){feedback.textContent='当前会话没有设置演示 PIN';return;}if(input&&input.value===expected){document.getElementById('lockScreen').classList.remove('open');feedback.textContent='';toast('NOVA 已解锁');}else{feedback.textContent='PIN 不正确，请重试';if(input){input.value='';input.focus();}}}
+function cancelDemoLock(){document.getElementById('lockScreen').classList.remove('open');toast('已退出演示锁屏；这不是系统安全锁');}
+
+
+let calcJustEvaluated = false;
+function calcKey(k){
+  let d = document.getElementById('calcDisplay');
+  if(!d) return;
+  if(k === 'C'){ d.value = '0'; calcJustEvaluated = false; return; }
+  if(k === '='){
+    try{
+      let s = d.value.replace(/×/g,'*').replace(/÷/g,'/').replace(/−/g,'-');
+      if(!/^[0-9+*/(). -]+$/.test(s)) throw new Error('invalid');
+      const result = Function('"use strict";return ('+s+')')();
+      if(typeof result !== 'number' || !Number.isFinite(result)) throw new Error('non-finite');
+      d.value = String(Number(result.toPrecision(12)));
+    }catch(e){ d.value = '错误'; }
+    calcJustEvaluated = true;
+    return;
+  }
+  // After '=' or after an error, a digit or '.' starts a fresh entry.
+  // An operator after a result continues from it; after an error it is ignored.
+  if(d.value === '错误' || calcJustEvaluated){
+    calcJustEvaluated = false;
+    if(k === '.'){ d.value = '0.'; return; }
+    if(['+','−','×','÷'].includes(k)){
+      if(d.value === '错误') return;
+      d.value = d.value + k; return;
+    }
+    d.value = k; return;
+  }
+  if(k === '.'){
+    const parts = d.value.split(/[+*/−×÷-]/);
+    if(parts[parts.length - 1].includes('.')) return;
+    if(/[+*/−×÷-]$/.test(d.value)){ d.value += '0.'; return; }
+    if(d.value === '0'){ d.value = '0.'; return; }
+    d.value += '.'; return;
+  }
+  d.value = d.value === '0' && !['+','−','×','÷'].includes(k) ? k : d.value + k;
+}
+</script>
+</body>
+</html>

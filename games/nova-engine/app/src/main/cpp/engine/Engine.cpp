@@ -1,0 +1,565 @@
+#include "Engine.h"
+#include <android/log.h>
+#include <cmath>
+#include <algorithm>
+#include <cstdio>
+#define NOVA_LOGI(...) __android_log_print(ANDROID_LOG_INFO,"NOVA_ENGINE",__VA_ARGS__)
+namespace nova {
+// ---- weapon table (ported from extraction_game GameRenderer) ----
+struct WDef{ const char* id; float dmg,rate; int mag; float reload; bool auto_; };
+static const WDef WDEFS[]={
+ {"akm",34,0.10f,30,2.2f,true},{"m4a1",28,0.09f,30,2.0f,true},{"mp5",20,0.06f,32,1.8f,true},
+ {"s12k",90,0.8f,6,2.6f,false},{"mosin",120,1.4f,5,2.8f,false},{"pistol",22,0.25f,12,1.4f,false},{"knife",55,0.45f,0,0,false},
+};
+static const WDef* wdef(const std::string& id){ for(auto&w:WDEFS) if(id==w.id) return &w; return &WDEFS[5]; }
+// ---- tiny JSON helpers (extract by key; save JSON is produced by Java SaveManager) ----
+static bool jhas(const std::string& j,const char* k){ return j.find(std::string("\"")+k+"\"")!=std::string::npos; }
+static long jlong(const std::string& j,const char* k,long def){
+    std::string pat=std::string("\"")+k+"\""; size_t p=j.find(pat); if(p==std::string::npos) return def;
+    p=j.find(':',p+pat.size()); if(p==std::string::npos) return def; p++;
+    while(p<j.size()&&(j[p]==' '||j[p]=='\t')) p++;
+    return std::strtol(j.c_str()+p,nullptr,10);
+}
+static double jdouble(const std::string& j,const char* k,double def){
+    std::string pat=std::string("\"")+k+"\""; size_t p=j.find(pat); if(p==std::string::npos) return def;
+    p=j.find(':',p+pat.size()); if(p==std::string::npos) return def; p++;
+    while(p<j.size()&&(j[p]==' '||j[p]=='\t')) p++;
+    return std::strtod(j.c_str()+p,nullptr);
+}
+static bool jbool(const std::string& j,const char* k,bool def){
+    std::string pat=std::string("\"")+k+"\""; size_t p=j.find(pat); if(p==std::string::npos) return def;
+    p=j.find(':',p+pat.size()); if(p==std::string::npos) return def; p++;
+    while(p<j.size()&&(j[p]==' '||j[p]=='\t')) p++;
+    return j.compare(p,4,"true")==0;
+}
+static std::string jstr(const std::string& j,const char* k,const std::string& def){
+    std::string pat=std::string("\"")+k+"\""; size_t p=j.find(pat); if(p==std::string::npos) return def;
+    p=j.find(':',p+pat.size()); if(p==std::string::npos) return def;
+    p=j.find('"',p); if(p==std::string::npos) return def; p++;
+    size_t e=j.find('"',p); if(e==std::string::npos) return def;
+    return j.substr(p,e-p);
+}
+static std::string jesc(const std::string& s){
+    std::string o; for(char c:s){ if(c=='"') o+="\\\""; else if(c=='\\') o+="\\\\"; else o+=c; } return o;
+}
+
+bool Engine::initGL(int w,int h){
+    winW_=w; winH_=h;
+    if(!initialized_){
+        world_.build(); skeleton_.buildHumanoid();
+        player_.pos={0,0,16};
+        missions_={{"m1",34,32,3000,0},{"m2",16,-16,2500,0},{"m3",0,0,4000,1},{"m4",-48,-32,5000,0},{"m5",2,-32,3500,0},{"m6",-16,16,4500,2},{"m7",48,20,6000,0}};
+        // default loadout by preset applied in applySaveJson; ensure mags
+        for(int i=0;i<3;i++){ const WDef* d=wdef(slots_[i]); mag_[i]=d->mag; reserve_[i]=d->mag*4; }
+    }
+    initialized_=renderer_.initGL(w,h);
+    NOVA_LOGI("merged engine initGL %s %dx%d", initialized_?"ready":"failed", w,h);
+    return initialized_;
+}
+void Engine::resize(int w,int h){ winW_=w; winH_=h; if(initialized_) renderer_.resize(w,h); }
+void Engine::shutdown(){ renderer_.shutdown(); initialized_=false; }
+void Engine::setJoy(float x,float y){
+    float len=std::sqrt(x*x+y*y);
+    if(len<joyDeadzone_){ joyX_=0; joyY_=0; return; }
+    float s=joySens_;
+    joyX_=clampf(x*s,-1,1); joyY_=clampf(y*s,-1,1);
+}
+// Gyroscope aiming. Device coords (Android TYPE_GYROSCOPE): x=right(short edge, portrait),
+// y=up(long edge, portrait), z=out of screen. Game is landscape (device rotated ~90deg):
+// world-vertical (yaw) ~= device x axis; pitch (tilt up/down) ~= device y axis.
+// Signs: rotating phone to look right must decrease camYaw (NOVA: yaw increase = look left),
+// tilting top away (look up) must increase fpPitch. gyroInvert flips both for devices whose
+// landscape rotation is the opposite direction. UNTESTED on real device - user must verify.
+void Engine::gyro(float wx,float wy,float wz,float dt){
+    if(dt<=0||dt>0.2f) return;
+    // low-pass smoothing + deadzone (rad/s)
+    const float a=0.35f;
+    gyroSmX_+=(wx-gyroSmX_)*a; gyroSmY_+=(wy-gyroSmY_)*a; gyroSmZ_+=(wz-gyroSmZ_)*a;
+    auto dz=[](float v){ return std::abs(v)<0.02f?0.0f:v; };
+    float gx=dz(gyroSmX_), gy=dz(gyroSmY_), gz=dz(gyroSmZ_);
+    // driving: tilt-steer (rotate around screen-normal z), spring-decay to center
+    gyroSteerVal_=clampf(gyroSteerVal_*0.92f + gz*dt*1.6f*(gyroInvert_?-1:1), -1.0f, 1.0f);
+    if(gyroMode_==0) return;
+    if(gyroMode_==2 && !ads_) return;
+    if(world_.driving()) return; // aiming gyro does not rotate chase cam; steering handled in step()
+    float s=(ads_?gyroSensAds_:gyroSens_)*(gyroInvert_?-1:1);
+    float yawRate=gx, pitchRate=gy;
+    camYaw_ -= yawRate*dt*s;
+    if(firstPerson_){
+        fpPitch_ += pitchRate*dt*s*(invertY_?-1:1);
+        fpPitch_=clampf(fpPitch_,-1.4f,1.4f);
+    } else {
+        camPitch_ = clampf(camPitch_ - pitchRate*dt*s*(invertY_?-1:1), 0.05f, 1.2f);
+    }
+}
+void Engine::look(float dx,float dy){
+    float sm=ads_?sensAds_:sens_;
+    // NOVA convention: forward=(sin yaw,cos yaw); yaw increase = turn LEFT (dF/dyaw=-Right).
+    // Drag right (dx>0) must look right => yaw -= dx. Drag up (dy<0) must look up (FP) => fpPitch -= dy.
+    camYaw_ -= dx*0.0042f*sm;
+    if(firstPerson_ && !world_.driving()){
+        fpPitch_ -= dy*0.0042f*sm*(invertY_?-1:1);
+        fpPitch_=clampf(fpPitch_,-1.4f,1.4f);
+    } else {
+        camPitch_ = clampf(camPitch_ + dy*0.004f*sm*(invertY_?-1:1), 0.05f, 1.2f);
+    }
+}
+void Engine::setBtn(const char* id,bool down){
+    std::string s=id;
+    if(s=="fire") firing_=down;
+    else if(s=="ads"){ if(down) ads_=!ads_; }
+    else if(s=="jump"){ btnJump_=down; if(down) jumpQueued_=true; }
+    else if(s=="act"){ btnAct_=down; if(down) actPressed_=true; }
+    else if(s=="gas") gas_=down;
+    else if(s=="brake") brakeBtn_=down;
+    else if(s=="left") steerL_=down;
+    else if(s=="right") steerR_=down;
+    else if(s=="hand") handbrake_=down;
+    else if(s=="horn"&&down){ soundEvent_="horn";
+        for(auto& p: world_.peds){ float dx=p.pos.x-player_.pos.x, dz=p.pos.z-player_.pos.z;
+            if(dx*dx+dz*dz<400) p.fleeTimer=2.5f; } }
+}
+void Engine::action(const char* id){
+    std::string s=id;
+    if(s=="door"||s=="act") actPressed_=true;
+    else if(s=="car") actPressed_=true; // door-or-car handled in step (door first)
+    else if(s=="loot"){
+        int li=world_.nearestLoot(player_.pos,3.4f);
+        if(li>=0 && !world_.driving()){
+            auto& l=world_.loots[li]; l.taken=true;
+            bag_.push_back({l.name,l.value,l.w,l.gw,l.gh,l.rarity,l.icon});
+            if(activeMission_=="m3") collectCount_++;
+            NOVA_LOGI("loot %s", l.name.c_str());
+        }
+    }
+    else if(s=="reload") doReload();
+    else if(s=="swap"){ slot_=(slot_+1)%3; reloadT_=0; }
+    else if(s=="slot0") slot_=0; else if(s=="slot1") slot_=1; else if(s=="slot2") slot_=2;
+    else if(s=="med") useMed();
+    else if(s=="view"){ firstPerson_=!firstPerson_; }
+    else if(s=="heal"){ hp_=100; bleed_=false; fracture_=false; pain_=0; }
+    else if(s=="repair"){ Vehicle* c=world_.curCar(); if(c) c->hp=100;
+        for(auto& v: world_.vehicles) if(v.hp<100) v.hp=100; }
+    else if(s=="shop"){ int si=world_.nearestShop(player_.pos,5.0f);
+        pendingShop_ = si>=0 ? world_.shops[si].type : ""; }
+    else if(s=="mission"){ if(!activeMission_.empty()){} }
+}
+void Engine::setSettings(float sens,bool invertY,bool invertMove,const char* quality,bool glassBlur,bool firstPerson){
+    sens_=sens; invertY_=invertY; invertMove_=invertMove; quality_=quality?quality:"balanced";
+    glassBlur_=glassBlur && quality_!="smooth"; firstPerson_=firstPerson;
+    qualityTier_ = quality_=="smooth"?0:(quality_=="hd"?2:1);
+    renderer_.setQuality(qualityTier_);
+}
+void Engine::setSettingsEx(float sens,float sensAds,float gyroSens,float gyroSensAds,float joySens,float joyDeadzone,
+                           int gyroMode,bool gyroSteer,bool gyroInvert,bool invertY,bool invertMove,
+                           const char* quality,bool glassBlur,bool firstPerson){
+    sensAds_=sensAds; gyroSens_=gyroSens; gyroSensAds_=gyroSensAds;
+    joySens_=joySens; joyDeadzone_=clampf(joyDeadzone,0.0f,0.45f);
+    gyroMode_=gyroMode; gyroSteer_=gyroSteer; gyroInvert_=gyroInvert;
+    setSettings(sens,invertY,invertMove,quality,glassBlur,firstPerson);
+}
+void Engine::applySaveJson(const std::string& j){
+    if(j.empty()) return;
+    currency_=jlong(j,"currency",currency_);
+    if(jhas(j,"koen")) currency_=jlong(j,"koen",currency_);
+    kills_=(int)jlong(j,"kills",kills_);
+    wanted_=(int)jlong(j,"wanted",wanted_);
+    if(jhas(j,"playerX")&&jbool(j,"hasPos",false)){
+        player_.pos.x=(float)jdouble(j,"playerX",player_.pos.x);
+        player_.pos.z=(float)jdouble(j,"playerZ",player_.pos.z);
+    }
+    // meds object {"bandage":n,...}
+    size_t mp=j.find("\"meds\"");
+    if(mp!=std::string::npos){ std::string sub=j.substr(mp,400);
+        meds_[0]=(int)jlong(sub,"bandage",meds_[0]); meds_[1]=(int)jlong(sub,"painkiller",meds_[1]);
+        meds_[2]=(int)jlong(sub,"surgery",meds_[2]); meds_[3]=(int)jlong(sub,"medkit",meds_[3]); }
+    // attachments
+    const char* at[6]={"reddot","scope4","silencer","grip","stock","extmag"};
+    size_t ap=j.find("\"attachments\"");
+    if(ap!=std::string::npos){ std::string sub=j.substr(ap,500); for(int i=0;i<6;i++) attach_[i]=jbool(sub,at[i],attach_[i]); }
+    // completed missions (simple substring scan)
+    for(auto& m: missions_) if(j.find("\""+m.id+"\"")!=std::string::npos){
+        if(std::find(completed_.begin(),completed_.end(),m.id)==completed_.end()) completed_.push_back(m.id);
+    }
+    activeMission_=jstr(j,"activeMission",activeMission_);
+    // loadout preset -> slots
+    std::string lo=jstr(j,"loadout","assault");
+    if(lo=="sniper"){ slots_[0]="mosin"; slots_[1]="pistol"; slots_[2]="knife"; armor_=30; }
+    else if(lo=="scav"){ slots_[0]="knife"; slots_[1]="pistol"; slots_[2]="pistol"; armor_=20; }
+    else { slots_[0]="m4a1"; slots_[1]="pistol"; slots_[2]="knife"; armor_=50; }
+    // owned weapons: if akm owned and loadout assault, prefer akm? keep m4a1 default (extraction_game behavior)
+    for(int i=0;i<3;i++){ const WDef* d=wdef(slots_[i]); mag_[i]=d->mag; reserve_[i]=d->mag*4; }
+    slot_=0;
+    // outfit / car color / upgrade / owned vehicles spawn at garage
+    if(jhas(j,"outfitColor")){ int oc=(int)jlong(j,"outfitColor",0);
+        static const float OC[6][3]={{0.12f,0.62f,0.78f},{0.85f,0.25f,0.2f},{0.2f,0.7f,0.3f},{0.95f,0.8f,0.2f},{0.6f,0.3f,0.85f},{0.15f,0.15f,0.18f}};
+        oc=((oc%6)+6)%6; outfit_[0]=OC[oc][0]; outfit_[1]=OC[oc][1]; outfit_[2]=OC[oc][2];
+        skeleton_.setOutfit(outfit_[0],outfit_[1],outfit_[2]); }
+    carColorIdx_=(int)jlong(j,"carColor",-1);
+    carUpgrade_=(int)jlong(j,"carUpgrade",0);
+    { size_t ov=j.find("\"ownedVehicles\"");
+      if(ov!=std::string::npos){ std::string sub=j.substr(ov,600);
+        auto spawnOwned=[&](const char* type,const char* name,float r,float g,float b,float ms,float ox){
+            for(auto& v: world_.vehicles) if(v.type==type && v.pos.x>26 && v.pos.x<40) return; // already spawned
+            Vehicle v; v.pos={30+ox,0,6}; v.yaw=0; v.type=type; v.name=name;
+            v.color[0]=r;v.color[1]=g;v.color[2]=b;v.color[3]=1; v.maxSpeed=ms+carUpgrade_*2.0f;
+            if(carColorIdx_>=0){ static const float CC[6][3]={{0.8f,0.2f,0.15f},{0.2f,0.4f,0.9f},{0.15f,0.15f,0.18f},{0.9f,0.9f,0.92f},{0.95f,0.8f,0.2f},{0.2f,0.65f,0.3f}};
+                int ci=((carColorIdx_%6)+6)%6; v.color[0]=CC[ci][0];v.color[1]=CC[ci][1];v.color[2]=CC[ci][2]; }
+            world_.vehicles.push_back(v); };
+        if(sub.find("\"sedan\"")!=std::string::npos) spawnOwned("sedan","我的轿车",0.8f,0.2f,0.15f,22,0);
+        if(sub.find("\"pickup\"")!=std::string::npos) spawnOwned("pickup","我的皮卡",0.25f,0.45f,0.7f,20,3);
+        if(sub.find("\"suv\"")!=std::string::npos) spawnOwned("suv","我的SUV",0.3f,0.3f,0.35f,21,-3);
+        if(sub.find("\"moto\"")!=std::string::npos) spawnOwned("moto","我的摩托车",0.85f,0.35f,0.1f,28,1.5f);
+        if(sub.find("\"taxi\"")!=std::string::npos) spawnOwned("taxi","我的出租车",0.95f,0.8f,0.2f,22,-1.5f);
+      } }
+    // settings nested
+    size_t sp=j.find("\"settings\"");
+    if(sp!=std::string::npos){ std::string sub=j.substr(sp,800);
+        sens_=(float)jdouble(sub,"sens",sens_); invertY_=jbool(sub,"invertY",invertY_);
+        invertMove_=jbool(sub,"invertMove",invertMove_); quality_=jstr(sub,"quality",quality_);
+        glassBlur_=quality_!="smooth";
+        if(jhas(sub,"firstPerson")) firstPerson_=jbool(sub,"firstPerson",firstPerson_);
+        if(jhas(sub,"glassBlur")) glassBlur_=jbool(sub,"glassBlur",glassBlur_)&&quality_!="smooth";
+        sensAds_=(float)jdouble(sub,"sensAds",sensAds_); gyroSens_=(float)jdouble(sub,"gyroSens",gyroSens_);
+        gyroSensAds_=(float)jdouble(sub,"gyroSensAds",gyroSensAds_); joySens_=(float)jdouble(sub,"joySens",joySens_);
+        joyDeadzone_=clampf((float)jdouble(sub,"joyDeadzone",joyDeadzone_),0.0f,0.45f);
+        gyroMode_=(int)jlong(sub,"gyroMode",gyroMode_); gyroSteer_=jbool(sub,"gyroSteer",gyroSteer_);
+        gyroInvert_=jbool(sub,"gyroInvert",gyroInvert_);
+        qualityTier_ = quality_=="smooth"?0:(quality_=="hd"?2:1); renderer_.setQuality(qualityTier_);
+    }
+    if(jhas(j,"firstPerson")) firstPerson_=jbool(j,"firstPerson",firstPerson_);
+    NOVA_LOGI("save applied currency=%ld kills=%d", currency_, kills_);
+}
+const MissionDef* Engine::curMission(){
+    for(auto& m: missions_) if(m.id==activeMission_) return &m;
+    return nullptr;
+}
+void Engine::startMission(const std::string& id){
+    activeMission_=id; collectCount_=0; missionTimer_= (id=="m4")?120.0f:((id=="m7")?90.0f:0);
+    escortPed_=-1;
+    if(id=="m6"){ // escort: nearest civilian follows player
+        float bd=1e9f;
+        for(size_t i=0;i<world_.peds.size();i++){ auto& p=world_.peds[i]; if(p.hostile||!p.alive) continue;
+            float dx=p.pos.x-player_.pos.x, dz=p.pos.z-player_.pos.z; float d=dx*dx+dz*dz;
+            if(d<bd){bd=d; escortPed_=(int)i;} }
+    }
+}
+void Engine::doReload(){
+    const WDef* d=wdef(slots_[slot_]);
+    if(d->mag<=0||reloadT_>0||mag_[slot_]>=d->mag||reserve_[slot_]<=0) return;
+    reloadT_=d->reload;
+}
+void Engine::useMed(){
+    if(bleed_&&meds_[0]>0){ meds_[0]--; bleed_=false; }
+    else if(fracture_&&meds_[2]>0){ meds_[2]--; fracture_=false; }
+    else if(hp_<100&&meds_[3]>0){ meds_[3]--; hp_=std::min(100.0f,hp_+50); }
+    else if(meds_[1]>0){ meds_[1]--; pain_=0; }
+}
+void Engine::damagePlayer(float dmg){
+    if(armor_>0){ float absorbed=std::min(armor_,dmg*0.6f); armor_-=absorbed; dmg-=absorbed; }
+    hp_-=dmg; dmgFlash_=1.0f;
+    if(rnd()<0.25f) bleed_=true;
+    if(rnd()<0.15f) fracture_=true;
+    if(hp_<=0) respawnClinic();
+}
+void Engine::respawnClinic(){
+    hp_=100; bleed_=false; fracture_=false; pain_=0;
+    currency_=std::max(0L,currency_-500);
+    world_.drivingIdx=-1;
+    player_.pos={-32,0,8}; player_.vel={};
+    NOVA_LOGI("respawn at clinic, fee 500");
+}
+void Engine::hitPed(Ped& p,float dmg,bool /*head*/){
+    p.hp-=dmg; hitmark_=1.0f;
+    if(p.hp<=0&&p.alive){
+        p.alive=false; p.down=true; p.downTimer=8; kills_++;
+        if(!p.hostile) wanted_=std::min(5,wanted_+1);
+    }
+}
+void Engine::shoot(){
+    const WDef* d=wdef(slots_[slot_]);
+    if(slots_[slot_]=="knife"){
+        fireCd_=d->rate; soundEvent_="swing";
+        for(auto& p: world_.peds) if(p.alive&&!p.down){
+            float dx=p.pos.x-player_.pos.x, dz=p.pos.z-player_.pos.z;
+            if(dx*dx+dz*dz<4.8f) hitPed(p,d->dmg,false);
+        }
+        return;
+    }
+    if(mag_[slot_]<=0){ doReload(); firing_=false; return; }
+    mag_[slot_]--; fireCd_=d->rate; gunKick_=0.03f; soundEvent_="shot";
+    for(auto& p: world_.peds){ float dx=p.pos.x-player_.pos.x, dz=p.pos.z-player_.pos.z;
+        if(!p.hostile&&dx*dx+dz*dz<1600) p.fleeTimer=3.0f; }
+    if(!d->auto_) firing_=false;
+    // hitscan in NOVA convention: forward=(sin yaw*cosP, sinP, cos yaw*cosP)
+    float cp=std::cos(fpPitch_), sp=std::sin(fpPitch_);
+    float fx=std::sin(camYaw_)*cp, fy=sp, fz=std::cos(camYaw_)*cp;
+    if(!firstPerson_){ // TP: aim along camera forward projected
+        fx=std::sin(camYaw_); fz=std::cos(camYaw_); fy=0;
+    }
+    float spread = attach_[0]?0.997f:0.985f; // reddot improves cone
+    Ped* best=nullptr; float bestD=1e9f; bool head=false;
+    Vec3 eye{player_.pos.x,player_.pos.y+1.62f,player_.pos.z};
+    for(auto& p: world_.peds){
+        if(!p.alive||p.down) continue;
+        float dx=p.pos.x-eye.x, dy=1.2f-eye.y, dz=p.pos.z-eye.z;
+        float dist=std::sqrt(dx*dx+dy*dy+dz*dz);
+        if(dist>90||dist<0.01f) continue;
+        float dot=(dx*fx+dy*fy+dz*fz)/dist;
+        if(dot>spread&&dist<bestD){ bestD=dist; best=&p; head=dot>0.995f; }
+    }
+    if(best) hitPed(*best, head?d->dmg*2.2f:d->dmg, head);
+}
+void Engine::updatePeds(float dt){
+    for(auto& p: world_.peds){
+        if(p.down){ p.downTimer-=dt; if(p.downTimer<=0){ p.down=false; p.alive=true; p.hp=std::max(30.0f,p.hp); } continue; }
+        if(!p.alive) continue;
+        float dx=player_.pos.x-p.pos.x, dz=player_.pos.z-p.pos.z;
+        float dist=std::sqrt(dx*dx+dz*dz);
+        if(p.hostile&&dist<34&&!world_.driving()){
+            p.yaw=std::atan2(dx,dz);
+            if(dist>12){ p.pos.x+=dx/dist*2.4f*dt; p.pos.z+=dz/dist*2.4f*dt; p.walkPhase+=dt*7; }
+            p.shootCd-=dt;
+            float detect = attach_[2]?0.6f:1.0f; // silencer reduces detection
+            if(p.shootCd<=0&&dist<30*detect){ p.shootCd=0.8f+rnd()*0.7f;
+                if(rnd()<std::max(0.08f,0.4f-dist*0.01f)) damagePlayer(5+rnd()*8); }
+        } else if(p.fleeTimer>0 && dist<40) {
+            p.fleeTimer-=dt;
+            float fx=(p.pos.x-player_.pos.x), fz=(p.pos.z-player_.pos.z);
+            float fl=std::sqrt(fx*fx+fz*fz); if(fl<0.1f){fx=1;fz=0;fl=1;}
+            p.pos.x+=fx/fl*4.2f*dt; p.pos.z+=fz/fl*4.2f*dt; p.yaw=std::atan2(fx,fz); p.walkPhase+=dt*11;
+        } else {
+            p.retarget-=dt;
+            if(p.retarget<=0){ p.retarget=3+rnd()*4; p.tx=clampf(p.pos.x+(rnd()-0.5f)*30,-60,60); p.tz=clampf(p.pos.z+(rnd()-0.5f)*30,-60,60); }
+            float wx=p.tx-p.pos.x, wz=p.tz-p.pos.z; float wl=std::sqrt(wx*wx+wz*wz);
+            if(wl>0.5f){ p.pos.x+=wx/wl*1.4f*dt; p.pos.z+=wz/wl*1.4f*dt; p.yaw=std::atan2(wx,wz); p.walkPhase+=dt*7; }
+        }
+        p.pos.x=clampf(p.pos.x,-66,66); p.pos.z=clampf(p.pos.z,-66,66);
+    }
+}
+void Engine::updatePolice(float dt){
+    if(wanted_<=0) return;
+    Vehicle& pc=world_.policeCar;
+    float dx=player_.pos.x-pc.pos.x, dz=player_.pos.z-pc.pos.z;
+    float dist=std::sqrt(dx*dx+dz*dz);
+    // hiding: far from police for a while decays stars
+    if(dist>45){ wantedDecayT_+=dt; if(wantedDecayT_>40){ wantedDecayT_=0; wanted_=std::max(0,wanted_-1); } }
+    else wantedDecayT_=0;
+    pc.yaw=std::atan2(dx,dz);
+    float spd = dist>6 ? (13.0f + wanted_*2.5f) : 0;
+    pc.pos.x+=std::sin(pc.yaw)*spd*dt; pc.pos.z+=std::cos(pc.yaw)*spd*dt;
+    pc.speed=spd;
+    if(dist<3.0f){
+        policeCd_-=dt;
+        if(policeCd_<=0){ policeCd_=5; long fine=800L*wanted_; currency_=std::max(0L,currency_-fine); wanted_=0;
+            world_.drivingIdx=-1; player_.pos={2,0,-24}; player_.vel={}; soundEvent_="busted";
+            NOVA_LOGI("busted, fine %ld",fine); }
+    } else policeCd_=1.0f;
+}
+void Engine::updateMission(float dt){
+    const MissionDef* m=curMission(); if(!m) return;
+    if(m->kind==1){ // collect
+        if(collectCount_>=3){
+            currency_+=m->reward; completed_.push_back(m->id); activeMission_=""; collectCount_=0;
+            NOVA_LOGI("mission %s complete", m->id.c_str());
+        }
+        return;
+    }
+    if(m->id=="m4"||m->id=="m7"){ missionTimer_-=dt; if(missionTimer_<=0){ activeMission_=""; return; } }
+    if(m->kind==2 && escortPed_>=0 && escortPed_<(int)world_.peds.size()){
+        auto& ep=world_.peds[escortPed_];
+        float ex=player_.pos.x-ep.pos.x, ez=player_.pos.z-ep.pos.z;
+        float el=std::sqrt(ex*ex+ez*ez);
+        if(el>2.5f&&ep.alive&&!ep.down){ ep.pos.x+=ex/el*3.4f*dt; ep.pos.z+=ez/el*3.4f*dt; ep.yaw=std::atan2(ex,ez); ep.walkPhase+=dt*9; }
+    }
+    float dx=m->x-player_.pos.x, dz=m->z-player_.pos.z;
+    if(dx*dx+dz*dz<16.0f){
+        currency_+=m->reward; completed_.push_back(m->id); activeMission_="";
+        NOVA_LOGI("mission %s complete", m->id.c_str());
+    }
+}
+void Engine::step(float dt){
+    world_.update(dt);
+    dayTime_ += dt/60.0f; if(dayTime_>=24) dayTime_-=24; // 1 game hour per real minute
+    weatherT_-=dt; if(weatherT_<=0){ weatherT_=120+rnd()*120; rain_ = rnd()<0.3f; }
+    bool night = dayTime_<6.5f || dayTime_>18.5f;
+    for(auto& v: world_.vehicles) v.headlights = night;
+    world_.policeCar.headlights = night;
+    dmgFlash_=std::max(0.0f,dmgFlash_-dt*1.5f);
+    hitmark_=std::max(0.0f,hitmark_-dt*4.0f);
+    gunKick_*=0.8f;
+    if(bleed_){ hp_-=1.2f*dt; if(hp_<=0) respawnClinic(); }
+    pain_=std::max(0.0f,pain_-dt);
+    if (world_.driving()) {
+        Vehicle* car=world_.curCar();
+        throttle_ = (gas_||btnJump_) ? 1.0f : 0.0f;
+        brake_ = brakeBtn_ ? 1.0f : 0.0f;
+        // Steering: yaw increase = turn LEFT in NOVA convention, so push-right (joyX>0 / steerR) => steer=-1.
+        steer_ = (steerL_?1.0f:0.0f) + (steerR_?-1.0f:0.0f);
+        if(steer_==0) steer_ = -joyX_;
+        if(gyroSteer_ && gyroMode_!=0 && std::abs(gyroSteerVal_)>0.08f) steer_ = -gyroSteerVal_;
+        car->drive(throttle_, steer_, brake_, handbrake_, dt);
+        // vehicle collision vs statics (simple AABB push-out via body step on car center)
+        {
+            Body cb; cb.pos={car->pos.x,0,car->pos.z}; cb.half={1.0f,0.6f,1.6f}; cb.vel={0,0,0};
+            // reuse colliders excluding cars
+            auto cols=world_.colliders(false);
+            for(auto& s: cols) if(cb.box().overlaps(s)){
+                // push out along smallest penetration axis (XZ)
+                float px1=cb.box().max.x-s.min.x, px2=s.max.x-cb.box().min.x;
+                float pz1=cb.box().max.z-s.min.z, pz2=s.max.z-cb.box().min.z;
+                float m=std::min(std::min(px1,px2),std::min(pz1,pz2));
+                if(m==px1) car->pos.x-=px1; else if(m==px2) car->pos.x+=px2;
+                else if(m==pz1) car->pos.z-=pz1; else car->pos.z+=pz2;
+                if(std::abs(car->speed)>4){ car->hp=std::max(0.0f,car->hp-std::abs(car->speed)*1.2f); soundEvent_="crash"; }
+                car->speed*=0.4f;
+            }
+        }
+        // hit peds (non-graphic: down, wanted+1)
+        for(auto& p: world_.peds){
+            if(p.alive&&!p.down&&std::abs(car->speed)>3){
+                float dx=car->pos.x-p.pos.x, dz=car->pos.z-p.pos.z;
+                if(dx*dx+dz*dz<4.8f){ p.down=true; p.downTimer=6; p.hp=std::max(10.0f,p.hp-30); if(!p.hostile) wanted_=std::min(5,wanted_+1); car->speed*=0.5f; }
+            }
+        }
+        if (actPressed_ && std::abs(car->speed) < 0.5f) {
+            world_.drivingIdx = -1;
+            player_.pos = {car->pos.x + 2.2f, 0, car->pos.z};
+            player_.vel = {};
+        }
+        if(world_.driving()){ player_.pos = car->pos; camYaw_ = car->yaw; }
+        animState_ = 0; promptCode_=5;
+    } else {
+        // ---- FIXED movement (see test): F=(sin yaw,cos yaw), R=(-cos yaw,sin yaw) ----
+        // joyY<0 (push up) => fwd>0. Old code used R=(+cos,-sin) = LEFT, inverting strafe.
+        float fwd = -joyY_, right = joyX_;
+        if(invertMove_) fwd=-fwd;
+        float len = std::sqrt(fwd*fwd+right*right);
+        bool sprint = len>0.92f && stam_>5 && fwd>0 && !ads_;
+        float speed = (sprint?8.5f:5.0f)*(fracture_?0.6f:1.0f)*(ads_?0.55f:1.0f)*(slots_[slot_]=="knife"?1.15f:1.0f);
+        if(sprint&&len>0.12f) stam_=std::max(0.0f,stam_-18*dt); else stam_=std::min(100.0f,stam_+14*dt);
+        if (len > 0.12f) {
+            float s = std::sin(camYaw_), c = std::cos(camYaw_);
+            Vec3 wish{ fwd*s + right*(-c), 0, fwd*c + right*(s) };
+            float wl = std::max(0.001f, wish.length());
+            float mag = speed * std::min(1.0f,len);
+            player_.vel.x = wish.x/wl * mag;
+            player_.vel.z = wish.z/wl * mag;
+            playerYaw_ = firstPerson_ ? camYaw_ : std::atan2(wish.x, wish.z);
+            animState_ = sprint ? 2 : 1;
+        } else { player_.vel.x = 0; player_.vel.z = 0; animState_ = 0; if(firstPerson_) playerYaw_=camYaw_; }
+        if (jumpQueued_ && player_.grounded) { player_.vel.y = 8.5f; player_.grounded = false; }
+        jumpQueued_=false;
+        if (!player_.grounded) animState_ = 3;
+        auto cols = world_.colliders(true);
+        stepBody(player_, dt, cols);
+        player_.pos.x=clampf(player_.pos.x,-68,68); player_.pos.z=clampf(player_.pos.z,-68,68);
+        // shooting / reload
+        fireCd_-=dt;
+        if(reloadT_>0){ reloadT_-=dt; if(reloadT_<=0){ const WDef* d=wdef(slots_[slot_]); int cap=d->mag; if(attach_[5]) cap=cap*3/2; int need=cap-mag_[slot_]; int take=std::min(need,reserve_[slot_]); mag_[slot_]+=take; reserve_[slot_]-=take; } }
+        if(firing_&&fireCd_<=0&&reloadT_<=0) shoot();
+        // prompt + interact
+        promptCode_=0;
+        Door* d = world_.nearestDoor(player_.pos, 3.2f);
+        int vi = world_.nearestVehicle(player_.pos, 3.5f);
+        int li = world_.nearestLoot(player_.pos, 3.4f);
+        int si=world_.nearestShop(player_.pos,4.5f);
+        if(si>=0) promptCode_=6;
+        else if(d) promptCode_=d->open?2:1; else if(vi>=0) promptCode_=3; else if(li>=0) promptCode_=4;
+        if (actPressed_) {
+            if (si>=0) { pendingShop_=world_.shops[si].type; }
+            else if (d) { d->open = !d->open; d->target = d->open ? 1.85f : 0.0f; }
+            else if (vi>=0) { world_.drivingIdx = vi; world_.vehicles[vi].speed = 0; world_.vehicles[vi].traffic=false; }
+            else if (li>=0) action("loot");
+        }
+    }
+    actPressed_ = false;
+    updatePeds(dt);
+    updatePolice(dt);
+    updateMission(dt);
+    animTime_ += dt;
+    float speed01 = world_.driving() ? 0 : clampf(std::sqrt(player_.vel.x*player_.vel.x+player_.vel.z*player_.vel.z)/5.2f,0,1);
+    skeleton_.update(animTime_, animState_, speed01, dt);
+}
+void Engine::frame(float dt){
+    if(!initialized_) return;
+    dt=std::min(dt,0.05f);
+    if(dt>0.0001f) fpsSmooth_ = fpsSmooth_*0.95f + (1.0f/dt)*0.05f;
+    time_+=dt;
+    step(dt);
+    RenderState st; st.time=time_; st.playerPos=player_.pos; st.playerYaw=playerYaw_;
+    st.camYaw=camYaw_; st.camPitch=camPitch_; st.fpPitch=fpPitch_;
+    st.firstPerson=firstPerson_; st.ads=ads_; st.gunKick=gunKick_;
+    st.driving=world_.driving();
+    st.joyX=joyX_; st.joyY=joyY_; st.joyActive=(joyX_!=0||joyY_!=0);
+    st.btnJump=btnJump_; st.btnAct=btnAct_; st.fps=fpsSmooth_; st.glassBlur=glassBlur_;
+    st.dmgFlash=dmgFlash_; st.hitmark=hitmark_;
+    st.dayTime=dayTime_; st.rain=rain_ && quality_!="smooth"; st.qualityTier=qualityTier_;
+    st.weaponIdx=0; { const char* ids[7]={"akm","m4a1","mp5","s12k","mosin","pistol","knife"};
+        for(int i=0;i<7;i++) if(slots_[slot_]==ids[i]) st.weaponIdx=i; }
+    st.outfit[0]=outfit_[0]; st.outfit[1]=outfit_[1]; st.outfit[2]=outfit_[2];
+    { const Vehicle* cc=world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr; st.carHp=cc?cc->hp:100; }
+    const MissionDef* m=curMission();
+    st.markerOn = m!=nullptr && m->kind==0;
+    if(m){ st.markerX=m->x; st.markerZ=m->z; }
+    renderer_.render(st, world_, skeleton_);
+}
+std::string Engine::stateJson(){
+    char buf[4096];
+    const Vehicle* car = world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr;
+    float spd = car?std::abs(car->speed)*3.6f:0;
+    int bagVal=0; for(auto& b:bag_) bagVal+=b.value;
+    std::string o="{";
+    auto addf=[&](const char* k,double v){ char t[128]; std::snprintf(t,sizeof(t),"\"%s\":%.2f,",k,v); o+=t; };
+    auto addi=[&](const char* k,long v){ char t[128]; std::snprintf(t,sizeof(t),"\"%s\":%ld,",k,v); o+=t; };
+    addf("hp",hp_); addf("armor",armor_); addf("stam",stam_);
+    addi("bleed",bleed_?1:0); addi("fracture",fracture_?1:0); addf("pain",pain_);
+    addi("wanted",wanted_); addi("currency",currency_); addi("kills",kills_);
+    addi("mag",mag_[slot_]); addi("reserve",reserve_[slot_]); addf("reload",reloadT_);
+    addi("ads",ads_?1:0); addi("driving",world_.driving()?1:0); addf("speed",spd);
+    addf("px",player_.pos.x); addf("pz",player_.pos.z); addf("yaw",camYaw_); addf("fps",fpsSmooth_);
+    addi("prompt",promptCode_); addi("bagValue",bagVal); addi("bagCount",(long)bag_.size());
+    { long bc=0; for(auto& b:bag_) bc+=b.gw*b.gh; addi("bagCells",bc); }
+    addi("firstPerson",firstPerson_?1:0); addi("slot",slot_); addi("gyroMode",gyroMode_); addf("gyroSteer",gyroSteerVal_);
+    addf("dayTime",dayTime_); addi("rain",rain_?1:0);
+    { const Vehicle* cc=world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr; addf("carHp",cc?cc->hp:100); }
+    o+="\"shop\":\""+pendingShop_+"\","; pendingShop_="";
+    o+="\"sound\":\""+soundEvent_+"\","; soundEvent_="";
+    o+="\"weapon\":\""+slots_[slot_]+"\",";
+    o+="\"activeMission\":\""+activeMission_+"\",";
+    const MissionDef* m=curMission();
+    addi("markerOn",(m&&m->kind==0)?1:0);
+    if(m){ addf("markerX",m->x); addf("markerZ",m->z); }
+    addf("missionTimer",missionTimer_); addi("collectCount",collectCount_);
+    // meds
+    char t[256]; std::snprintf(t,sizeof(t),"\"meds\":[%d,%d,%d,%d],",meds_[0],meds_[1],meds_[2],meds_[3]); o+=t;
+    // vehicles [x,z,yaw,police]
+    o+="\"vehicles\":[";
+    for(size_t i=0;i<world_.vehicles.size();i++){ auto& v=world_.vehicles[i]; std::snprintf(t,sizeof(t),"[%.1f,%.1f,%.2f,%d]%s",v.pos.x,v.pos.z,v.yaw,v.police?1:0,i+1<world_.vehicles.size()?",":""); o+=t; }
+    o+="],";
+    std::snprintf(t,sizeof(t),"\"police\":[%.1f,%.1f],",world_.policeCar.pos.x,world_.policeCar.pos.z); o+=t;
+    o+="\"peds\":[";
+    for(size_t i=0;i<world_.peds.size();i++){ auto& p=world_.peds[i]; if(!p.alive&&!p.down) continue; std::snprintf(t,sizeof(t),"[%.1f,%.1f,%d],",p.pos.x,p.pos.z,p.hostile?1:0); o+=t; }
+    if(o.back()==',') o.pop_back();
+    o+="],";
+    o+="\"completed\":[";
+    for(size_t i=0;i<completed_.size();i++){ o+="\""+completed_[i]+"\""; if(i+1<completed_.size()) o+=","; }
+    o+="]}";
+    (void)buf;
+    return o;
+}
+std::string Engine::exportGameplayJson(){
+    std::string o="{";
+    char t[256];
+    std::snprintf(t,sizeof(t),"\"currency\":%ld,\"kills\":%d,\"wanted\":%d,\"playerX\":%.1f,\"playerZ\":%.1f,\"hasPos\":true,",currency_,kills_,wanted_,player_.pos.x,player_.pos.z); o+=t;
+    std::snprintf(t,sizeof(t),"\"meds\":{\"bandage\":%d,\"painkiller\":%d,\"surgery\":%d,\"medkit\":%d},",meds_[0],meds_[1],meds_[2],meds_[3]); o+=t;
+    o+="\"activeMission\":\""+activeMission_+"\",\"completedMissions\":[";
+    for(size_t i=0;i<completed_.size();i++){ o+="\""+completed_[i]+"\""; if(i+1<completed_.size()) o+=","; }
+    o+="],\"bagItems\":[";
+    for(size_t i=0;i<bag_.size();i++){ auto& b=bag_[i];
+        std::snprintf(t,sizeof(t),"{\"name\":\"%s\",\"value\":%d,\"w\":%.1f,\"gw\":%d,\"gh\":%d,\"rarity\":%d,\"icon\":\"%s\"}%s",
+            jesc(b.name).c_str(),b.value,b.w,b.gw,b.gh,b.rarity,jesc(b.icon).c_str(),i+1<bag_.size()?",":""); o+=t; }
+    o+="]}";
+    return o;
+}
+}

@@ -1,0 +1,35 @@
+#pragma once
+#include "Math.h"
+#include <vector>
+#include <string>
+namespace nova {
+// Hierarchical bone skeleton with procedural poses and blending.
+// Bones form a tree; each bone has a local offset + rotation, world
+// matrices are computed top-down. Character parts are boxes attached
+// to bones (hierarchical transform skinning substitute, documented honestly:
+// no external model-file skinning in 0.3).
+struct Bone {
+    std::string name;
+    int parent{-1};
+    Vec3 offset;      // local translation from parent joint
+    float rx{0}, ry{0}, rz{0}; // local euler rotation (radians)
+    Vec3 partScale{0.2f,0.2f,0.2f}; // box size drawn for this bone
+    Vec3 partOffset;  // box center offset in bone space
+    float color[4]{1,1,1,1};
+    Mat4 world = Mat4::identity();
+};
+class Skeleton {
+public:
+    void buildHumanoid();
+    void setOutfit(float r, float g, float b);
+    // state: 0 idle, 1 walk, 2 run, 3 jump ; speed01 for blend
+    void update(float time, int state, float speed01, float dt);
+    const std::vector<Bone>& bones() const { return bones_; }
+private:
+    std::vector<Bone> bones_;
+    float blend_{0};      // 0 idle .. 1 locomotion
+    float airBlend_{0};   // 0 ground .. 1 airborne
+    int idx(const char* n) const;
+    void setRot(const char* n, float rx, float ry, float rz);
+};
+}

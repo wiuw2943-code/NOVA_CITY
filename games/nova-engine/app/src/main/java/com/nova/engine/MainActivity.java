@@ -1,0 +1,1120 @@
+package com.nova.engine;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.opengl.GLSurfaceView;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.GridLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.HashMap;
+import java.util.Map;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+
+/** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
+ *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
+public class MainActivity extends Activity {
+    public static final String VERSION="0.6.0"; public static final int VERSION_CODE=6;
+    private SaveManager save;
+    private GLSurfaceView glView;
+    private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
+    private LinearLayout subBody;
+    private TextView subTitle, hudHp, hudInfo, hudWeapon, hudPrompt, hudMission, hudStars, hudSpeed, hudFps, homeStats, loadTip;
+    private TextView hudStatus, hudClock;
+    private android.media.SoundPool soundPool; private int sndShot=0,sndHorn=0,sndCrash=0,sndSwing=0,sndBusted=0;
+    private ProgressBar loadBar;
+    private MinimapView minimap;
+    private JoystickView joystick;
+    private final Map<String,Button> touchBtns=new HashMap<>();
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private boolean inGame=false, paused=false;
+    private String editSel=null;
+    private JSONObject layoutObj=null;
+    private volatile JSONObject lastState=null;
+    private long lastFrameNs=0;
+    // 0.6 gyroscope
+    private SensorManager sensorMgr; private Sensor gyroSensor; private boolean hasGyro=false;
+    private volatile float gyroX=0, gyroY=0, gyroZ=0; private boolean settingsFromGame=false;
+    private final SensorEventListener gyroListener=new SensorEventListener(){
+        public void onSensorChanged(SensorEvent e){
+            // low-pass smoothing (alpha 0.35) to reduce jitter; C++ applies deadzone+sensitivity
+            gyroX+=(e.values[0]-gyroX)*0.35f; gyroY+=(e.values[1]-gyroY)*0.35f; gyroZ+=(e.values[2]-gyroZ)*0.35f;
+        }
+        public void onAccuracyChanged(Sensor s,int a){}
+    };
+
+    static final String[][] WEAPONS={
+        {"akm","AKM 突击步枪","12000"},{"m4a1","M4A1 突击步枪","14000"},{"mp5","MP5 冲锋枪","9000"},
+        {"s12k","S12K 霰弹枪","10000"},{"mosin","莫辛栓动狙击枪","16000"},{"pistol","手枪","3000"},{"knife","军刀","1000"}};
+    static String weaponName(String id){ for(String[] w:WEAPONS) if(w[0].equals(id)) return w[1]; return id; }
+    static long weaponPrice(String id){ for(String[] w:WEAPONS) if(w[0].equals(id)) return Long.parseLong(w[2]); return 3000; }
+    static final String[][] MISSIONS={
+        {"m1","送货到仓库","把货物送到东南仓库（黄点）","联络人·迪克文森","3000"},
+        {"m2","接乘客到商店","开车或步行到商店（黄点）","联络人·老周","2500"},
+        {"m3","收集物资","搜刮任意 3 个物资（进屋搜刮）","医生·艾薇塔","4000"},
+        {"m4","限时送达","120 秒内到达西北民居（黄点）","联络人·迪克文森","5000"},
+        {"m5","送文件到警局","把文件送到警局（黄点）","联络人·老周","3500"},
+        {"m6","护送乘客","护送跟随你的乘客到便利店（黄点）","联络人·老周","4500"},
+        {"m7","限时送药","90 秒内把药品送到药店（黄点）","医生·艾薇塔","6000"}};
+
+    private GradientDrawable glass(int alpha,int stroke){
+        GradientDrawable d=new GradientDrawable();
+        d.setColor(Color.argb(Math.min(255,alpha+70),16,24,34)); d.setCornerRadius(36);
+        d.setStroke(2,Color.argb(stroke,255,255,255)); return d;
+    }
+    private Button mkBtn(String text,int textSize){
+        Button b=new Button(this); b.setText(text); b.setTextColor(Color.WHITE); b.setTextSize(textSize);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        b.setShadowLayer(4,0,2,Color.BLACK);
+        b.setMinWidth(0); b.setMinHeight(0); b.setMinimumWidth(0); b.setMinimumHeight(0);
+        b.setIncludeFontPadding(false); b.setPadding(6,2,6,2);
+        b.setBackground(glass(55,110)); b.setAllCaps(false); return b;
+    }
+    private TextView mkText(String t,int size,int color){
+        TextView v=new TextView(this); v.setText(t); v.setTextSize(size); v.setTextColor(color); return v;
+    }
+    private void toast(String s){ Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); }
+    private void hideBars(){
+        if(Build.VERSION.SDK_INT>=30){
+            WindowInsetsController c=getWindow().getInsetsController();
+            if(c!=null){ c.hide(WindowInsets.Type.statusBars()|WindowInsets.Type.navigationBars());
+                c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE); }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY|View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+    @Override public void onWindowFocusChanged(boolean f){ super.onWindowFocusChanged(f); if(f) hideBars(); }
+
+    private void pushSettingsToNative(){
+        NativeBridge.nativeSetSettingsEx(save.sens, save.sensAds, save.gyroSens, save.gyroSensAds,
+            save.joySens, save.joyDeadzone, hasGyro?save.gyroMode:0, save.gyroSteer, save.gyroInvert,
+            save.invertY, save.invertMove, save.quality, save.glassBlur, save.firstPerson);
+        if(joystick!=null){ joystick.sens=save.joySens; joystick.deadzone=save.joyDeadzone; }
+    }
+    private void pushSaveToNative(){
+        try{ NativeBridge.nativeApplySave(save.exportText()); }catch(Exception ignored){}
+        pushSettingsToNative();
+    }
+    /** Merge native gameplay export (currency/kills/bag/missions) into Java save. */
+    private void pullNativeToSave(){
+        try{
+            String js=NativeBridge.nativeExportJson();
+            JSONObject o=new JSONObject(js);
+            save.currency=o.optLong("currency",save.currency);
+            save.statKills=o.optInt("kills",save.statKills);
+            save.wanted=o.optInt("wanted",save.wanted);
+            if(o.has("playerX")){ save.playerX=o.optDouble("playerX",save.playerX); save.playerZ=o.optDouble("playerZ",save.playerZ); save.hasPos=true; }
+            JSONObject md=o.optJSONObject("meds");
+            if(md!=null){ save.meds.put("bandage",md.optInt("bandage",0)); save.meds.put("painkiller",md.optInt("painkiller",0));
+                save.meds.put("surgery",md.optInt("surgery",0)); save.meds.put("medkit",md.optInt("medkit",0)); }
+            save.activeMission=o.optString("activeMission",save.activeMission);
+            JSONArray cm=o.optJSONArray("completedMissions");
+            if(cm!=null){ save.completedMissions.clear(); for(int i=0;i<cm.length();i++) save.completedMissions.add(cm.getString(i)); }
+            JSONArray bag=o.optJSONArray("bagItems");
+            if(bag!=null) for(int i=0;i<bag.length();i++){
+                SaveManager.Item it=SaveManager.Item.fromJson(bag.getJSONObject(i));
+                if(save.warehouseCells()+it.gw*it.gh<=64) save.warehouse.add(it);
+            }
+            save.save();
+        }catch(Exception ignored){}
+    }
+
+    @Override protected void onCreate(Bundle savedInstanceState){
+        super.onCreate(savedInstanceState);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if(Build.VERSION.SDK_INT>=28){
+            WindowManager.LayoutParams lp=getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+        save=new SaveManager(this);
+        sensorMgr=(SensorManager)getSystemService(SENSOR_SERVICE);
+        if(sensorMgr!=null){ gyroSensor=sensorMgr.getDefaultSensor(Sensor.TYPE_GYROSCOPE); hasGyro=gyroSensor!=null; }
+        initSounds();
+        root=new FrameLayout(this);
+        glView=new GLSurfaceView(this);
+        glView.setEGLContextClientVersion(3);
+        glView.setRenderer(new GLSurfaceView.Renderer(){
+            public void onSurfaceCreated(GL10 gl,EGLConfig cfg){
+                int w=glView.getWidth(), h=glView.getHeight();
+                NativeBridge.nativeInit(w>0?w:2340,h>0?h:1080);
+                pushSaveToNative();
+                lastFrameNs=System.nanoTime();
+            }
+            public void onSurfaceChanged(GL10 gl,int w,int h){ NativeBridge.nativeResize(w,h); }
+            public void onDrawFrame(GL10 gl){
+                long now=System.nanoTime();
+                float dt=lastFrameNs==0?0.016f:(now-lastFrameNs)/1e9f;
+                lastFrameNs=now;
+                if(inGame&&!paused){
+                    NativeBridge.nativeSetJoy(joystick!=null?joystick.dx:0, joystick!=null?joystick.dy:0);
+                    if(hasGyro&&save.gyroMode!=0) NativeBridge.nativeGyro(gyroX,gyroY,gyroZ,dt);
+                    NativeBridge.nativeFrame(dt);
+                } else {
+                    // still render home background scene slowly? keep last frame: render with tiny dt paused by not stepping:
+                    NativeBridge.nativeFrame(0.0f);
+                }
+            }
+        });
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        root.addView(glView,new FrameLayout.LayoutParams(-1,-1));
+        glView.setOnTouchListener(new View.OnTouchListener(){
+            float lx=-1,ly=-1;
+            public boolean onTouch(View v,MotionEvent e){
+                if(!inGame||paused) return false;
+                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){ lx=e.getX(); ly=e.getY(); return true; }
+                if(e.getActionMasked()==MotionEvent.ACTION_MOVE&&lx>=0){
+                    NativeBridge.nativeLook(e.getX()-lx, e.getY()-ly); lx=e.getX(); ly=e.getY(); return true; }
+                if(e.getActionMasked()==MotionEvent.ACTION_UP){ lx=-1; return true; }
+                return false;
+            }
+        });
+        buildHud(); buildHome(); buildSub(); buildLoading(); buildBag(); buildPause(); buildLayoutEditor();
+        setContentView(root);
+        hideBars();
+        showHome();
+        ui.post(hudLoop);
+        checkUpdate(false);
+    }
+    @Override protected void onPause(){ super.onPause(); glView.onPause();
+        if(sensorMgr!=null) sensorMgr.unregisterListener(gyroListener);
+        if(inGame) pullNativeToSave(); if(save!=null) save.save(); }
+    @Override protected void onResume(){ super.onResume(); glView.onResume(); hideBars();
+        if(sensorMgr!=null&&gyroSensor!=null) sensorMgr.registerListener(gyroListener,gyroSensor,SensorManager.SENSOR_DELAY_GAME); }
+    @Override public void onBackPressed(){ if(inGame) pauseGame(); else super.onBackPressed(); }
+    @Override public boolean onKeyDown(int code,KeyEvent e){
+        switch(code){
+            case KeyEvent.KEYCODE_W: NativeBridge.nativeSetJoy(joystick.dx,-1); return true;
+            case KeyEvent.KEYCODE_S: NativeBridge.nativeSetJoy(joystick.dx,1); return true;
+            case KeyEvent.KEYCODE_A: NativeBridge.nativeSetJoy(-1,joystick.dy); return true;
+            case KeyEvent.KEYCODE_D: NativeBridge.nativeSetJoy(1,joystick.dy); return true;
+            case KeyEvent.KEYCODE_SPACE: NativeBridge.nativeSetBtn("jump",true); return true;
+            case KeyEvent.KEYCODE_E: NativeBridge.nativeAction("door"); return true;
+            case KeyEvent.KEYCODE_F: NativeBridge.nativeAction("car"); return true;
+            case KeyEvent.KEYCODE_R: NativeBridge.nativeAction("reload"); return true;
+            case KeyEvent.KEYCODE_H: NativeBridge.nativeAction("med"); return true;
+            case KeyEvent.KEYCODE_V: NativeBridge.nativeAction("view"); save.firstPerson=!save.firstPerson; save.save(); return true;
+            case KeyEvent.KEYCODE_1: NativeBridge.nativeAction("slot0"); return true;
+            case KeyEvent.KEYCODE_2: NativeBridge.nativeAction("slot1"); return true;
+            case KeyEvent.KEYCODE_3: NativeBridge.nativeAction("slot2"); return true;
+            case KeyEvent.KEYCODE_TAB: showBag(); return true;
+            case KeyEvent.KEYCODE_ESCAPE: pauseGame(); return true;
+        }
+        return super.onKeyDown(code,e);
+    }
+    @Override public boolean onKeyUp(int code,KeyEvent e){
+        switch(code){
+            case KeyEvent.KEYCODE_W: case KeyEvent.KEYCODE_S: NativeBridge.nativeSetJoy(joystick.dx,0); return true;
+            case KeyEvent.KEYCODE_A: case KeyEvent.KEYCODE_D: NativeBridge.nativeSetJoy(0,joystick.dy); return true;
+            case KeyEvent.KEYCODE_SPACE: NativeBridge.nativeSetBtn("jump",false); return true;
+        }
+        return super.onKeyUp(code,e);
+    }
+
+    // ---------- HUD ----------
+    private FrameLayout.LayoutParams lp(int w,int h,int grav,int l,int t,int r,int b){
+        FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(w,h); p.gravity=grav; p.setMargins(l,t,r,b); return p;
+    }
+    private void buildHud(){
+        hud=new FrameLayout(this); hud.setVisibility(View.GONE);
+        minimap=new MinimapView(this);
+        hud.addView(minimap,lp(220,220,Gravity.TOP|Gravity.LEFT,14,14,0,0));
+        hudHp=mkText("",13,Color.WHITE); hudHp.setBackground(glass(60,100)); hudHp.setPadding(14,8,14,8);
+        hud.addView(hudHp,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,190));
+        hudInfo=mkText("",13,Color.WHITE); hudInfo.setBackground(glass(60,100)); hudInfo.setPadding(14,8,14,8);
+        hud.addView(hudInfo,lp(-2,-2,Gravity.TOP|Gravity.RIGHT,0,14,14,0));
+        hudWeapon=mkText("",14,Color.rgb(255,233,168)); hudWeapon.setBackground(glass(60,100)); hudWeapon.setPadding(16,8,16,8); hudWeapon.setGravity(Gravity.CENTER);
+        hud.addView(hudWeapon,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,14));
+        hudPrompt=mkText("",14,Color.WHITE); hudPrompt.setBackground(glass(70,120)); hudPrompt.setPadding(16,8,16,8);
+        hud.addView(hudPrompt,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,120));
+        hudMission=mkText("",13,Color.rgb(255,233,168)); hudMission.setBackground(glass(60,100)); hudMission.setPadding(14,8,14,8);
+        hud.addView(hudMission,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,14,0,0));
+        hudStars=mkText("",18,Color.rgb(255,210,60)); hudStars.setPadding(8,4,8,4);
+        hud.addView(hudStars,lp(-2,-2,Gravity.TOP|Gravity.RIGHT,0,70,18,0));
+        hudSpeed=mkText("",16,Color.WHITE); hudSpeed.setBackground(glass(60,100)); hudSpeed.setPadding(14,8,14,8);
+        hud.addView(hudSpeed,lp(-2,-2,Gravity.BOTTOM|Gravity.RIGHT,0,0,18,170));
+        hudStatus=mkText("",12,Color.rgb(255,180,160)); hudStatus.setBackground(glass(60,100)); hudStatus.setPadding(12,6,12,6);
+        hud.addView(hudStatus,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,150));
+        hudClock=mkText("",13,Color.WHITE); hudClock.setBackground(glass(60,100)); hudClock.setPadding(12,6,12,6);
+        hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,58,0,0));
+        hudFps=mkText("",12,Color.rgb(160,255,160));
+        hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,16,0,0));
+        joystick=new JoystickView(this);
+        hud.addView(joystick,lp(150,150,Gravity.LEFT|Gravity.BOTTOM,24,0,0,24));
+        addTouchBtn("btnFire","开火",100,Color.argb(90,200,60,60));
+        addTouchBtn("btnAds","开镜",66,0);
+        addTouchBtn("btnJump","跳",66,0);
+        addTouchBtn("btnDoor","开门",66,Color.argb(90,60,170,110));
+        addTouchBtn("btnCar","上车",66,Color.argb(90,70,110,200));
+        addTouchBtn("btnLoot","搜刮",60,0);
+        addTouchBtn("btnReload","换弹",60,0);
+        addTouchBtn("btnSwap","切枪",60,0);
+        addTouchBtn("btnMed","医疗",60,0);
+        addTouchBtn("btnView","视角",60,0);
+        addTouchBtn("btnBag","背包",58,0);
+        addTouchBtn("btnPause","暂停",54,0);
+        addTouchBtn("btnSettings","设置",58,Color.argb(100,90,90,160));
+        addTouchBtn("btnPhone","手机",58,0);
+        addTouchBtn("btnHorn","喇叭",64,0);
+        addTouchBtn("btnGas","油门",92,Color.argb(90,60,170,110));
+        addTouchBtn("btnBrake","刹车",76,Color.argb(90,200,60,60));
+        addTouchBtn("btnLeft","◀",76,0);
+        addTouchBtn("btnRight","▶",76,0);
+        addTouchBtn("btnHand","手刹",64,0);
+        applyLayout();
+        root.addView(hud,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void addTouchBtn(final String id,String label,int size,int bgColor){
+        Button b=mkBtn(label,15);
+        if(bgColor!=0){ GradientDrawable d=new GradientDrawable(); d.setColor(bgColor); d.setCornerRadius(999); d.setStroke(2,Color.argb(140,255,255,255)); b.setBackground(d); }
+        else { GradientDrawable d=glass(55,110); d.setCornerRadius(999); b.setBackground(d); }
+        b.setTag(id);
+        b.setOnTouchListener(new View.OnTouchListener(){
+            public boolean onTouch(View v,MotionEvent e){
+                boolean down=e.getActionMasked()==MotionEvent.ACTION_DOWN;
+                boolean up=e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL;
+                if(!down&&!up) return true;
+                if(id.equals("btnFire")) NativeBridge.nativeSetBtn("fire",down);
+                else if(id.equals("btnGas")) NativeBridge.nativeSetBtn("gas",down);
+                else if(id.equals("btnBrake")) NativeBridge.nativeSetBtn("brake",down);
+                else if(id.equals("btnLeft")) NativeBridge.nativeSetBtn("left",down);
+                else if(id.equals("btnRight")) NativeBridge.nativeSetBtn("right",down);
+                else if(id.equals("btnHand")) NativeBridge.nativeSetBtn("hand",down);
+                else if(id.equals("btnHorn")&&down) NativeBridge.nativeSetBtn("horn",true);
+                else if(id.equals("btnJump")) NativeBridge.nativeSetBtn("jump",down);
+                else if(down){
+                    if(id.equals("btnAds")) NativeBridge.nativeSetBtn("ads",true);
+                    else if(id.equals("btnDoor")) NativeBridge.nativeAction("door");
+                    else if(id.equals("btnCar")) NativeBridge.nativeAction("car");
+                    else if(id.equals("btnLoot")) NativeBridge.nativeAction("loot");
+                    else if(id.equals("btnReload")) NativeBridge.nativeAction("reload");
+                    else if(id.equals("btnSwap")) NativeBridge.nativeAction("swap");
+                    else if(id.equals("btnMed")) NativeBridge.nativeAction("med");
+                    else if(id.equals("btnView")){ NativeBridge.nativeAction("view"); save.firstPerson=!save.firstPerson; save.save(); toast(save.firstPerson?"第一人称":"第三人称"); }
+                    else if(id.equals("btnBag")) showBag();
+                    else if(id.equals("btnPause")) pauseGame();
+                    else if(id.equals("btnSettings")){ settingsFromGame=true; paused=true; showSettings(); }
+                    else if(id.equals("btnPhone")) showPhone();
+                }
+                return true;
+            }
+        });
+        touchBtns.put(id,b);
+        hud.addView(b,lp(size,size,Gravity.TOP|Gravity.LEFT,0,0,0,0));
+    }
+    private JSONObject defaultLayout(){
+        try{
+            JSONObject o=new JSONObject();
+            putL(o,"joy",11,80,1,1); putL(o,"btnFire",89,72,1,1); putL(o,"btnAds",77,63,1,1); putL(o,"btnJump",78,86,1,1);
+            putL(o,"btnDoor",70,50,1,1); putL(o,"btnCar",70,36,1,1); putL(o,"btnLoot",88,48,1,1); putL(o,"btnReload",80,45,1,1);
+            putL(o,"btnSwap",89,32,1,1); putL(o,"btnMed",80,31,1,1); putL(o,"btnView",70,20,1,1); putL(o,"btnBag",62,13,1,1); putL(o,"btnPause",54,9,1,1); putL(o,"btnPhone",62,26,1,1); putL(o,"btnSettings",46,9,1,1);
+            putL(o,"btnGas",90,74,1,1); putL(o,"btnBrake",78,76,1,1); putL(o,"btnLeft",12,74,1,1); putL(o,"btnRight",24,74,1,1); putL(o,"btnHand",90,54,1,1); putL(o,"btnHorn",78,54,1,1);
+            return o;
+        }catch(Exception e){ return new JSONObject(); }
+    }
+    private void putL(JSONObject o,String k,double x,double y,double s,double op)throws Exception{
+        JSONObject v=new JSONObject(); v.put("x",x); v.put("y",y); v.put("scale",s); v.put("opacity",op); o.put(k,v);
+    }
+    private JSONObject getLayout(){
+        if(layoutObj!=null) return layoutObj;
+        try{ if(save.buttonLayoutJson!=null&&save.buttonLayoutJson.length()>2) layoutObj=new JSONObject(save.buttonLayoutJson); }catch(Exception ignored){}
+        if(layoutObj==null) layoutObj=defaultLayout();
+        return layoutObj;
+    }
+    private void applyLayout(){
+        JSONObject L=getLayout();
+        int W=getResources().getDisplayMetrics().widthPixels, H=getResources().getDisplayMetrics().heightPixels;
+        if(W<=0){ W=2340; H=1080; }
+        try{
+            JSONObject j=L.optJSONObject("joy");
+            if(j!=null){ FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)joystick.getLayoutParams();
+                p.gravity=Gravity.TOP|Gravity.LEFT; p.leftMargin=(int)(j.optDouble("x",12)/100*W)-75; p.topMargin=(int)(j.optDouble("y",78)/100*H)-75;
+                p.width=(int)(150*j.optDouble("scale",1)); p.height=p.width; joystick.setAlpha((float)j.optDouble("opacity",1)); joystick.setLayoutParams(p); }
+        }catch(Exception ignored){}
+        for(Map.Entry<String,Button> e:touchBtns.entrySet()){
+            JSONObject v=L.optJSONObject(e.getKey()); if(v==null) continue;
+            Button b=e.getValue();
+            int base=b.getLayoutParams()!=null?b.getLayoutParams().width:66; if(base<=0) base=66;
+            if(b.getContentDescription()==null) b.setContentDescription(String.valueOf(base));
+            int bs=Integer.parseInt(b.getContentDescription().toString());
+            int sz=(int)(bs*v.optDouble("scale",1));
+            FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(sz,sz);
+            p.gravity=Gravity.TOP|Gravity.LEFT;
+            p.leftMargin=(int)(v.optDouble("x",50)/100*W)-sz/2; p.topMargin=(int)(v.optDouble("y",50)/100*H)-sz/2;
+            b.setLayoutParams(p); b.setAlpha((float)v.optDouble("opacity",1));
+        }
+        updateControlVisibility();
+    }
+    private void updateControlVisibility(){
+        boolean driving=lastState!=null&&lastState.optInt("driving",0)==1;
+        String[] foot={"btnFire","btnAds","btnJump","btnDoor","btnLoot","btnReload","btnSwap","btnMed","btnView"};
+        String[] car={"btnGas","btnBrake","btnLeft","btnRight","btnHand","btnHorn"};
+        for(String k:foot){ Button b=touchBtns.get(k); if(b!=null) b.setVisibility(driving?View.GONE:View.VISIBLE); }
+        for(String k:car){ Button b=touchBtns.get(k); if(b!=null) b.setVisibility(driving?View.VISIBLE:View.GONE); }
+        Button carBtn=touchBtns.get("btnCar"); if(carBtn!=null) carBtn.setText(driving?"下车":"上车");
+        if(joystick!=null) joystick.setVisibility(driving?View.GONE:View.VISIBLE);
+        if(hudSpeed!=null) hudSpeed.setVisibility(driving?View.VISIBLE:View.GONE);
+    }
+    private final Runnable hudLoop=new Runnable(){
+        public void run(){
+            if(inGame){
+                try{
+                    String js=NativeBridge.nativeStateJson();
+                    if(js!=null&&js.length()>2){
+                        lastState=new JSONObject(js);
+                        minimap.state=lastState;
+                        JSONObject s=lastState;
+                        hudHp.setText("生命 "+Math.max(0,s.optInt("hp"))+" · 护甲 "+s.optInt("armor")+" · 体力 "+s.optInt("stam"));
+                        String chips=(s.optInt("bleed")==1?"🩸出血 ":"")+(s.optInt("fracture")==1?"🦴骨折 ":"")+(s.optDouble("pain")>0?"💊疼痛":"");
+                        hudStatus.setText(chips.trim()); hudStatus.setVisibility(chips.trim().length()>0?View.VISIBLE:View.GONE);
+                        hudInfo.setText("科恩币 ¥"+s.optLong("currency")+"\n背包 "+s.optInt("bagCells",s.optInt("bagCount"))+"/24格 · ¥"+s.optInt("bagValue"));
+                        double dt2=s.optDouble("dayTime",10); int hh=(int)dt2, mm=(int)((dt2-hh)*60);
+                        hudClock.setText(String.format("%02d:%02d",hh,mm)+(s.optInt("rain")==1?" 🌧":" ☀"));
+                        String wid=s.optString("weapon","pistol");
+                        hudWeapon.setText(weaponName(wid)+"\n"+("knife".equals(wid)?"—":s.optInt("mag")+" / "+s.optInt("reserve"))+(s.optDouble("reload")>0?" 换弹中…":""));
+                        hudWeapon.setVisibility(s.optInt("driving")==1?View.GONE:View.VISIBLE);
+                        String[] prompts={"","开门","关门","上车","搜刮物资","驾驶中","进入商店"};
+                        int pc=s.optInt("prompt",0);
+                        String pr=(pc>=0&&pc<prompts.length)?prompts[pc]:"";
+                        if(s.optInt("driving")==1) pr="驾驶中";
+                        hudPrompt.setText(pr); hudPrompt.setVisibility(pr.length()>0?View.VISIBLE:View.GONE);
+                        String mt="";
+                        String am=s.optString("activeMission","");
+                        for(String[] m:MISSIONS) if(m[0].equals(am)) mt="任务："+m[1]+"（奖励 ¥"+m[4]+"）";
+                        if("m3".equals(am)) mt+=" · 已搜刮 "+s.optInt("collectCount")+"/3";
+                        if("m4".equals(am)||"m7".equals(am)) mt+=" · 剩余 "+Math.round(s.optDouble("missionTimer"))+" 秒";
+                        if("m6".equals(am)) mt+=" · 乘客跟随中，带到黄点";
+                        hudMission.setText(mt); hudMission.setVisibility(mt.length()>0?View.VISIBLE:View.GONE);
+                        StringBuilder stars=new StringBuilder(); for(int i=0;i<5;i++) stars.append(i<s.optInt("wanted")?"★":"☆");
+                        hudStars.setText(s.optInt("wanted")>0?stars.toString():"");
+                        if(s.optInt("driving")==1) hudSpeed.setText(Math.round(s.optDouble("speed"))+" km/h · 车况 "+Math.round(s.optDouble("carHp",100))+"%");
+                        String shop=s.optString("shop",""); if(shop.length()>0) showShop(shop);
+                        String snd=s.optString("sound",""); if(snd.length()>0) playSound(snd);
+                        hudFps.setText(save.showFps?Math.round(s.optDouble("fps"))+" FPS":"");
+                        updateControlVisibility();
+                        minimap.invalidate();
+                    }
+                }catch(Exception ignored){}
+            }
+            ui.postDelayed(this,50);
+        }
+    };
+
+    // ---------- GTA homepage ----------
+    private void buildHome(){
+        // 0.6 GTA-style cover: procedural sunset skyline artwork (CoverView) + big title + left menu,
+        // recreating the EXTRACTION Java v0.4.0 GTA homepage the user liked.
+        homeScreen=new FrameLayout(this);
+        CoverView cover=new CoverView(this);
+        homeScreen.addView(cover,new FrameLayout.LayoutParams(-1,-1));
+        TextView title=mkText("NOVA CITY",52,Color.rgb(255,233,168));
+        title.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT_BOLD,android.graphics.Typeface.BOLD_ITALIC));
+        title.setShadowLayer(16,0,4,Color.BLACK);
+        homeScreen.addView(title,lp(-2,-2,Gravity.TOP|Gravity.LEFT,36,22,0,0));
+        TextView sub=mkText("自由之城 · NOVA ENGINE 0.6 · OPEN WORLD",16,Color.WHITE);
+        sub.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); sub.setShadowLayer(10,0,2,Color.BLACK);
+        homeScreen.addView(sub,lp(-2,-2,Gravity.TOP|Gravity.LEFT,42,100,0,0));
+        homeStats=mkText("",14,Color.WHITE); homeStats.setBackground(glass(80,130)); homeStats.setPadding(18,12,18,12);
+        homeScreen.addView(homeStats,lp(430,-2,Gravity.TOP|Gravity.RIGHT,0,24,24,0));
+        LinearLayout menu=new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL);
+        String[][] items={{"▶ 开始游戏","start"},{"仓库","warehouse"},{"联络人","contacts"},{"任务","tasks"},{"市场","market"},{"改枪 / 配装","modding"},{"设置","settings"},{"检查更新","update"}};
+        for(final String[] it:items){
+            Button b=mkBtn(it[0],19); b.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); b.setPadding(24,0,0,0);
+            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(320,60); pp.setMargins(0,5,0,5); menu.addView(b,pp);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ onHomeMenu(it[1]); } });
+        }
+        homeScreen.addView(menu,lp(340,-2,Gravity.LEFT|Gravity.CENTER_VERTICAL,34,40,0,0));
+        TextView ver=mkText("v"+VERSION+" · NOVA C++ 引擎 · JER-AN20 全面屏 · 陀螺仪瞄准 · 第一/第三人称",12,Color.WHITE);
+        ver.setShadowLayer(8,0,2,Color.BLACK);
+        homeScreen.addView(ver,lp(-2,-2,Gravity.BOTTOM|Gravity.LEFT,36,0,0,16));
+        root.addView(homeScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void refreshHome(){
+        homeStats.setText("科恩币 ¥"+save.currency+"\n仓库 "+save.warehouseCells()+"/64 格 · 价值 ¥"+save.warehouseValue()
+            +"\n任务完成 "+save.completedMissions.size()+" · 车辆 "+save.ownedVehicles.size()+" 辆\n击杀 "+save.statKills+" · 最佳单局 ¥"+save.statBestHaul);
+    }
+    private void onHomeMenu(String k){
+        if(k.equals("start")) enterWorld();
+        else if(k.equals("warehouse")) showWarehouse();
+        else if(k.equals("contacts")) showContacts();
+        else if(k.equals("tasks")) showTasks();
+        else if(k.equals("market")) showMarket();
+        else if(k.equals("modding")) showModding();
+        else if(k.equals("settings")) showSettings();
+        else if(k.equals("update")) checkUpdate(true);
+    }
+    private void showHome(){
+        inGame=false; paused=true;
+        hud.setVisibility(View.GONE); homeScreen.setVisibility(View.VISIBLE);
+        subScreen.setVisibility(View.GONE); loadingScreen.setVisibility(View.GONE);
+        bagScreen.setVisibility(View.GONE); pauseScreen.setVisibility(View.GONE); layoutScreen.setVisibility(View.GONE);
+        refreshHome();
+    }
+    private void enterWorld(){
+        homeScreen.setVisibility(View.GONE); subScreen.setVisibility(View.GONE);
+        loadingScreen.setVisibility(View.VISIBLE);
+        final String[] tips={"提示：每扇门都能打开，按开门键进屋搜刮。","提示：按上车键开车，油门/刹车/方向键驾驶。","提示：撞到行人会增加通缉星，去联络人处交罚款清除。","提示：任务标记是黄色光柱，小地图上也有黄点。","提示：视角键切换第一/第三人称。","提示：死了会在诊所复活，仓库不会丢。","提示：设置里可开陀螺仪瞄准，倾斜手机微调准星。","提示：陀螺仪驾驶开启后，倾斜手机可转向。"};
+        loadTip.setText(tips[(int)(Math.random()*tips.length)]);
+        final int[] prog={0};
+        final Runnable step=new Runnable(){ public void run(){
+            prog[0]+=20; loadBar.setProgress(prog[0]);
+            if(prog[0]<100) ui.postDelayed(this,160);
+            else {
+                loadingScreen.setVisibility(View.GONE);
+                pushSaveToNative();
+                paused=false; inGame=true;
+                hud.setVisibility(View.VISIBLE); applyLayout();
+                toast("欢迎来到自由之城：自由漫游，接任务赚钱，买车买枪");
+            }
+        }};
+        loadBar.setProgress(0); ui.postDelayed(step,160);
+    }
+    private void buildLoading(){
+        loadingScreen=new FrameLayout(this);
+        loadingScreen.setBackgroundColor(Color.rgb(14,16,24));
+        TextView t=mkText("自由之城",34,Color.rgb(255,233,168)); loadingScreen.addView(t,lp(-2,-2,Gravity.CENTER,0,-60,0,0));
+        loadBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); loadBar.setMax(100);
+        loadingScreen.addView(loadBar,lp(600,24,Gravity.CENTER,0,0,0,0));
+        loadTip=mkText("",14,Color.WHITE); loadingScreen.addView(loadTip,lp(-2,-2,Gravity.CENTER,0,50,0,0));
+        loadingScreen.setVisibility(View.GONE);
+        root.addView(loadingScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void pauseGame(){
+        if(!inGame) return; paused=true; pauseScreen.setVisibility(View.VISIBLE); pullNativeToSave();
+    }
+    private void buildPause(){
+        pauseScreen=new FrameLayout(this); pauseScreen.setBackgroundColor(Color.argb(160,0,0,0));
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setGravity(Gravity.CENTER);
+        TextView t=mkText("已暂停",28,Color.WHITE); col.addView(t);
+        Button cont=mkBtn("继续游戏",17); cont.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ pauseScreen.setVisibility(View.GONE); paused=false; } });
+        Button setBtn=mkBtn("设置",17); setBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ pauseScreen.setVisibility(View.GONE); settingsFromGame=true; showSettings(); } });
+        Button home=mkBtn("保存并回主页",17); home.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ pullNativeToSave(); pauseScreen.setVisibility(View.GONE); showHome(); } });
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(320,60); p.setMargins(0,8,0,8);
+        col.addView(cont,p); col.addView(setBtn,p); col.addView(home,p);
+        pauseScreen.addView(col,lp(-2,-2,Gravity.CENTER,0,0,0,0));
+        pauseScreen.setVisibility(View.GONE);
+        root.addView(pauseScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+
+    // ---------- sub screens ----------
+    private void buildSub(){
+        subScreen=new FrameLayout(this);
+        GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{Color.rgb(22,28,38),Color.rgb(12,14,20)});
+        subScreen.setBackground(bg);
+        subTitle=mkText("",24,Color.rgb(255,233,168));
+        subScreen.addView(subTitle,lp(-2,-2,Gravity.TOP|Gravity.LEFT,28,18,0,0));
+        Button back=mkBtn("返回",15);
+        back.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            if(settingsFromGame&&inGame){ settingsFromGame=false; subScreen.setVisibility(View.GONE); paused=false; }
+            else if(inGame&&paused){ subScreen.setVisibility(View.GONE); paused=false; }
+            else showHome(); } });
+        subScreen.addView(back,lp(170,54,Gravity.TOP|Gravity.RIGHT,0,14,20,0));
+        ScrollView sv=new ScrollView(this);
+        subBody=new LinearLayout(this); subBody.setOrientation(LinearLayout.VERTICAL); subBody.setPadding(24,10,24,24);
+        sv.addView(subBody);
+        subScreen.addView(sv,lp(-1,-1,Gravity.TOP,0,80,0,0));
+        subScreen.setVisibility(View.GONE);
+        root.addView(subScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void openSub(String title){ homeScreen.setVisibility(View.GONE); subScreen.setVisibility(View.VISIBLE); subTitle.setText(title); subBody.removeAllViews(); }
+    private TextView rowText(String t){ TextView v=mkText(t,15,Color.WHITE); v.setPadding(6,8,6,8); return v; }
+    private Button rowBtn(String t){ Button b=mkBtn(t,14); LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,50); p.setMargins(6,4,6,4); b.setLayoutParams(p); return b; }
+
+    private GridLayout buildGrid(java.util.List<SaveManager.Item> items,int cols,int rows,final boolean warehouse){
+        GridLayout gl=new GridLayout(this); gl.setColumnCount(cols); gl.setRowCount(rows);
+        for(int r=0;r<rows;r++) for(int c=0;c<cols;c++){
+            View cell=new View(this); GradientDrawable d=new GradientDrawable(); d.setColor(Color.argb(40,255,255,255)); d.setCornerRadius(10);
+            d.setStroke(1,Color.argb(60,255,255,255)); cell.setBackground(d);
+            GridLayout.LayoutParams p=new GridLayout.LayoutParams(GridLayout.spec(r),GridLayout.spec(c));
+            p.width=86; p.height=86; p.setMargins(3,3,3,3); gl.addView(cell,p);
+        }
+        boolean[][] occ=new boolean[rows][cols];
+        final int[] colors={Color.rgb(232,232,232),Color.rgb(95,211,95),Color.rgb(77,163,255),Color.rgb(176,107,255),Color.rgb(255,207,63)};
+        for(int idx=0;idx<items.size();idx++){
+            final SaveManager.Item it=items.get(idx); final int fi=idx;
+            int gw=Math.min(it.gw,cols), gh=Math.min(it.gh,rows); int fx=-1,fy=-1;
+            outer: for(int y=0;y<=rows-gh;y++) for(int x=0;x<=cols-gw;x++){
+                boolean ok=true; for(int yy=0;yy<gh;yy++) for(int xx=0;xx<gw;xx++) if(occ[y+yy][x+xx]) ok=false;
+                if(ok){ fx=x; fy=y; break outer; }
+            }
+            if(fx<0) continue;
+            for(int yy=0;yy<gh;yy++) for(int xx=0;xx<gw;xx++) occ[fy+yy][fx+xx]=true;
+            TextView tv=new TextView(this);
+            tv.setText(it.icon+"\n"+it.name+"\n¥"+it.value); tv.setTextSize(10); tv.setTextColor(Color.WHITE); tv.setGravity(Gravity.CENTER);
+            GradientDrawable d=new GradientDrawable(); d.setColor(Color.argb(70,255,255,255)); d.setCornerRadius(12);
+            d.setStroke(3,colors[Math.max(0,Math.min(4,it.rarity))]); tv.setBackground(d);
+            GridLayout.LayoutParams p=new GridLayout.LayoutParams(GridLayout.spec(fy,gh),GridLayout.spec(fx,gw));
+            p.width=86*gw+6*(gw-1); p.height=86*gh+6*(gh-1); p.setMargins(3,3,3,3);
+            tv.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showItemDialog(it,fi,warehouse); } });
+            gl.addView(tv,p);
+        }
+        return gl;
+    }
+    private void showItemDialog(final SaveManager.Item it,final int idx,final boolean warehouse){
+        String[] rar={"普通","优秀","稀有","史诗","传说"};
+        AlertDialog.Builder b=new AlertDialog.Builder(this);
+        b.setTitle(it.icon+" "+it.name+"（"+rar[Math.max(0,Math.min(4,it.rarity))]+"）");
+        b.setMessage("价值 ¥"+it.value+" · 出售得 ¥"+Math.round(it.value*save.fluct)+"\n重量 "+it.w+"kg · 占格 "+it.gw+"×"+it.gh);
+        if(warehouse){
+            b.setPositiveButton("出售",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
+                save.warehouse.remove(idx); save.currency+=Math.round(it.value*save.fluct); save.save(); showWarehouse(); } });
+            b.setNeutralButton("丢弃",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
+                save.warehouse.remove(idx); save.save(); showWarehouse(); } });
+        }
+        b.setNegativeButton("关闭",null); b.show();
+    }
+    private void showWarehouse(){
+        openSub("仓库");
+        subBody.addView(rowText("科恩币 ¥"+save.currency+" · 总价值 ¥"+Math.round(save.warehouseValue()*save.fluct)+" · 容量 "+save.warehouseCells()+"/64 格 · 行情 ×"+String.format("%.2f",save.fluct)));
+        LinearLayout btns=new LinearLayout(this);
+        Button s1=rowBtn("按价值排序"); s1.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            java.util.Collections.sort(save.warehouse,new java.util.Comparator<SaveManager.Item>(){ public int compare(SaveManager.Item a,SaveManager.Item b){ return b.value-a.value; } });
+            save.save(); showWarehouse(); } });
+        Button s2=rowBtn("卖白色杂物"); s2.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            long s=0; java.util.Iterator<SaveManager.Item> it=save.warehouse.iterator();
+            while(it.hasNext()){ SaveManager.Item i=it.next(); if(i.rarity==0){ s+=Math.round(i.value*save.fluct); it.remove(); } }
+            save.currency+=s; save.save(); showWarehouse(); } });
+        Button s3=rowBtn("全部出售"); s3.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            long s=0; for(SaveManager.Item i:save.warehouse) s+=Math.round(i.value*save.fluct);
+            save.currency+=s; save.warehouse.clear(); save.save(); showWarehouse(); } });
+        btns.addView(s1); btns.addView(s2); btns.addView(s3); subBody.addView(btns);
+        subBody.addView(buildGrid(save.warehouse,8,8,true));
+        subBody.addView(rowText("点物品查看详情/出售。白色普通 · 绿色优秀 · 蓝色稀有 · 紫色史诗 · 金色传说"));
+    }
+    private void buyWeapon(String wid,double disc){
+        long p=Math.round(weaponPrice(wid)*disc);
+        if(save.currency<p){ toast("科恩币不足"); return; }
+        save.currency-=p; if(!save.ownedWeapons.contains(wid)) save.ownedWeapons.add(wid); save.save(); toast("已购买 "+weaponName(wid));
+    }
+    private void buyMed(String k,double disc){
+        int base=k.equals("bandage")?400:k.equals("painkiller")?600:k.equals("surgery")?1800:1200;
+        long p=Math.round(base*disc);
+        if(save.currency<p){ toast("科恩币不足"); return; }
+        save.currency-=p; save.meds.put(k,save.meds.getOrDefault(k,0)+1); save.save();
+    }
+    private void showContacts(){
+        openSub("联络人");
+        subBody.addView(rowText("军火商 · 迪克文森（武器 9 折）"));
+        for(final String wid:new String[]{"akm","mp5","s12k"}){
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(weaponName(wid)+" ¥"+Math.round(weaponPrice(wid)*0.9)));
+            Button b=rowBtn(save.ownedWeapons.contains(wid)?"已拥有":"购买");
+            b.setEnabled(!save.ownedWeapons.contains(wid));
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyWeapon(wid,0.9); showContacts(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("医生 · 艾薇塔（药品 8 折）"));
+        String[][] meds={{"bandage","绷带 止血","400"},{"painkiller","止痛药","600"},{"surgery","手术包 治骨折","1800"},{"medkit","医疗包 回50","1200"}};
+        for(final String[] m:meds){
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(m[1]+" ¥"+Math.round(Integer.parseInt(m[2])*0.8)+" · 已存 "+save.meds.getOrDefault(m[0],0)));
+            Button b=rowBtn("购买"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyMed(m[0],0.8); showContacts(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("修车铺 · 老周（买车 / 清通缉）"));
+        String[][] cars={{"sedan","轿车","15000"},{"pickup","皮卡","22000"},{"taxi","出租车","18000"},{"suv","SUV","26000"}};
+        for(final String[] c:cars){
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(c[1]+" ¥"+c[2]+(save.ownedVehicles.contains(c[0])?" · 已拥有":"")));
+            Button b=rowBtn(save.ownedVehicles.contains(c[0])?"已拥有":"购买");
+            b.setEnabled(!save.ownedVehicles.contains(c[0]));
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                long price=Long.parseLong(c[2]); if(save.currency<price){ toast("科恩币不足"); return; }
+                save.currency-=price; save.ownedVehicles.add(c[0]); save.save(); toast("已买入"+c[1]); showContacts(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        int wantedNow=lastState!=null?lastState.optInt("wanted",save.wanted):save.wanted;
+        LinearLayout row=new LinearLayout(this);
+        row.addView(rowText("交罚款清通缉星（当前 ★"+wantedNow+"）¥"+(800*Math.max(1,wantedNow))));
+        Button b=rowBtn("清除通缉"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            int w=lastState!=null?lastState.optInt("wanted",save.wanted):save.wanted;
+            int fine=800*Math.max(1,w); if(save.currency<fine){ toast("科恩币不足"); return; }
+            save.currency-=fine; save.wanted=0; save.save();
+            try{ NativeBridge.nativeApplySave("{\"wanted\":0}"); }catch(Exception ignored){}
+            toast("通缉已清除（进游戏后生效）"); showContacts(); } });
+        row.addView(b); subBody.addView(row);
+    }
+    private void showTasks(){
+        openSub("任务");
+        subBody.addView(rowText("主线任务（黄色光柱标记，小地图黄点）"));
+        String active=lastState!=null?lastState.optString("activeMission",save.activeMission):save.activeMission;
+        for(final String[] m:MISSIONS){
+            boolean done=save.completedMissions.contains(m[0]);
+            boolean act=m[0].equals(active);
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(m[1]+"\n"+m[2]+" · "+m[3]+" · 奖励 ¥"+m[4]+(done?" · ✅已完成":act?" · ▶进行中":"")));
+            Button b=rowBtn(done?"已完成":act?"进行中":"接取");
+            b.setEnabled(!done&&!act);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                save.activeMission=m[0]; save.save();
+                try{ NativeBridge.nativeStartMission(m[0]); }catch(Exception ignored){}
+                showTasks(); toast("任务已接取，开始游戏后前往黄色标记"); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("成就任务"));
+        String[][] ach={{"t1","成功撤离1次（旧版成就）","1","5000","extracts"},{"t2","累计击杀3名敌人","3","8000","kills"},{"t3","单局带出价值≥20000","20000","15000","bestHaul"}};
+        for(final String[] a:ach){
+            int cur=a[4].equals("extracts")?save.statExtracts:a[4].equals("kills")?save.statKills:save.statBestHaul;
+            int goal=Integer.parseInt(a[2]); boolean claimed=Boolean.TRUE.equals(save.claimed.get(a[0]));
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(a[1]+" · 进度 "+Math.min(cur,goal)+"/"+goal+" · 奖励 ¥"+a[3]));
+            Button b=rowBtn(claimed?"已领取":"领取"); b.setEnabled(!claimed&&cur>=goal);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                save.currency+=Integer.parseInt(a[3]); save.claimed.put(a[0],true); save.save(); showTasks(); } });
+            row.addView(b); subBody.addView(row);
+        }
+    }
+    private void showMarket(){
+        openSub("市场");
+        subBody.addView(rowText("科恩币 ¥"+save.currency));
+        subBody.addView(rowText("武器"));
+        for(final String[] w:WEAPONS){
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(w[1]+" ¥"+w[2]));
+            Button b=rowBtn(save.ownedWeapons.contains(w[0])?"已拥有":"购买");
+            b.setEnabled(!save.ownedWeapons.contains(w[0]));
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyWeapon(w[0],1.0); showMarket(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("药品"));
+        String[][] meds={{"bandage","绷带","400"},{"painkiller","止痛药","600"},{"surgery","手术包","1800"},{"medkit","医疗包","1200"}};
+        for(final String[] m:meds){
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(m[1]+" ¥"+m[2]+" · 已存 "+save.meds.getOrDefault(m[0],0)));
+            Button b=rowBtn("购买"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyMed(m[0],1.0); showMarket(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("出售战利品请到仓库。买车请到联络人·修车铺。"));
+    }
+    private void showModding(){
+        openSub("改枪 / 配装");
+        subBody.addView(rowText("配装预设（进世界时生效）"));
+        String[][] presets={{"assault","突击：M4A1 + 2级甲"},{"sniper","狙击：莫辛 + 1级甲"},{"scav","搜刮：军刀 + 大背包"}};
+        for(final String[] p:presets){
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(p[1]+(save.loadout.equals(p[0])?" · 使用中":"")));
+            Button b=rowBtn(save.loadout.equals(p[0])?"使用中":"选择");
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ save.loadout=p[0]; save.save(); showModding(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("配件（买入自动安装，属性生效）"));
+        String[][] at={{"reddot","红点瞄具 散布-30%","3000"},{"scope4","4倍镜","6000"},{"silencer","消音器 发现距离-40%","4500"},{"grip","垂直握把 后坐力-35%","2500"},{"stock","枪托 后坐力-20%","2500"},{"extmag","扩容弹匣 +50%","3500"}};
+        for(final String[] a:at){
+            boolean owned=Boolean.TRUE.equals(save.attachments.get(a[0]));
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(a[1]+" ¥"+a[2]));
+            Button b=rowBtn(owned?"已安装":"购买安装"); b.setEnabled(!owned);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                long price=Long.parseLong(a[2]); if(save.currency<price){ toast("科恩币不足"); return; }
+                save.currency-=price; save.attachments.put(a[0],true); save.save(); showModding(); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("已拥有武器："+save.ownedWeapons.toString()));
+    }
+    private SeekBar sensSlider(float min,float max,float val,final TextView label,final String name,final java.util.function.Consumer<Float> apply){
+        // min..max mapped to 0..280 steps of 0.01
+        final SeekBar sb=new SeekBar(this); sb.setMax((int)((max-min)*100));
+        sb.setProgress((int)((val-min)*100));
+        label.setText(name+"："+String.format("%.2f",val));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int pr,boolean u){
+                float v=min+pr/100f; label.setText(name+"："+String.format("%.2f",v));
+                apply.accept(v); save.save(); pushSettingsToNative(); }
+            public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
+        });
+        return sb;
+    }
+    private void showSettings(){
+        openSub("设置");
+        // --- 灵敏度 (0.6 sliders, live-applied + persisted) ---
+        subBody.addView(rowText("灵敏度（拖动即时生效并保存）"));
+        TextView l1=rowText(""); subBody.addView(l1);
+        subBody.addView(sensSlider(0.2f,3.0f,save.sens,l1,"视角灵敏度",v->save.sens=v));
+        TextView l2=rowText(""); subBody.addView(l2);
+        subBody.addView(sensSlider(0.2f,3.0f,save.sensAds,l2,"开镜灵敏度",v->save.sensAds=v));
+        TextView l3=rowText(""); subBody.addView(l3);
+        subBody.addView(sensSlider(0.2f,3.0f,save.gyroSens,l3,"陀螺仪灵敏度",v->save.gyroSens=v));
+        TextView l4=rowText(""); subBody.addView(l4);
+        subBody.addView(sensSlider(0.2f,3.0f,save.gyroSensAds,l4,"陀螺仪开镜灵敏度",v->save.gyroSensAds=v));
+        TextView l5=rowText(""); subBody.addView(l5);
+        subBody.addView(sensSlider(0.3f,2.5f,save.joySens,l5,"摇杆灵敏度",v->save.joySens=v));
+        TextView l6=rowText(""); subBody.addView(l6);
+        subBody.addView(sensSlider(0.0f,0.4f,save.joyDeadzone,l6,"摇杆死区",v->save.joyDeadzone=v));
+        // --- 陀螺仪 ---
+        subBody.addView(rowText("陀螺仪"+(hasGyro?"":"（设备无陀螺仪，已禁用）")));
+        LinearLayout grow=new LinearLayout(this);
+        String[][] gmodes={{"0","关闭"},{"1","始终开启"},{"2","开镜时开启"}};
+        for(final String[] gm:gmodes){
+            Button b=rowBtn(gm[1]+(save.gyroMode==Integer.parseInt(gm[0])?" ✓":""));
+            b.setEnabled(hasGyro);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                save.gyroMode=Integer.parseInt(gm[0]); save.save(); pushSettingsToNative(); showSettings(); } });
+            grow.addView(b);
+        }
+        subBody.addView(grow);
+        final CheckBox gyroSteerCb=new CheckBox(this); gyroSteerCb.setText("陀螺仪驾驶（倾斜手机转向）"); gyroSteerCb.setTextColor(Color.WHITE); gyroSteerCb.setChecked(save.gyroSteer); gyroSteerCb.setEnabled(hasGyro); subBody.addView(gyroSteerCb);
+        final CheckBox gyroInvCb=new CheckBox(this); gyroInvCb.setText("陀螺仪方向反转（方向不对时开）"); gyroInvCb.setTextColor(Color.WHITE); gyroInvCb.setChecked(save.gyroInvert); gyroInvCb.setEnabled(hasGyro); subBody.addView(gyroInvCb);
+        subBody.addView(rowText("音量"));
+        final SeekBar vol=new SeekBar(this); vol.setMax(10); vol.setProgress((int)(save.vol*10));
+        vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int pr,boolean u){ save.vol=pr/10f; save.save(); }
+            public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){} });
+        subBody.addView(vol);
+        subBody.addView(rowText("画质（麒麟985 建议均衡；高清=4xMSAA+阴影+全纹理）"));
+        LinearLayout qrow=new LinearLayout(this);
+        for(final String[] q:new String[][]{{"smooth","流畅"},{"balanced","均衡"},{"hd","高清"}}){
+            Button b=rowBtn(q[1]+(save.quality.equals(q[0])?" ✓":""));
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ save.quality=q[0]; save.save(); pushSettingsToNative(); showSettings(); } });
+            qrow.addView(b);
+        }
+        subBody.addView(qrow);
+        final CheckBox fpsCb=new CheckBox(this); fpsCb.setText("显示 FPS"); fpsCb.setTextColor(Color.WHITE); fpsCb.setChecked(save.showFps); subBody.addView(fpsCb);
+        final CheckBox invYCb=new CheckBox(this); invYCb.setText("反转视角Y轴"); invYCb.setTextColor(Color.WHITE); invYCb.setChecked(save.invertY); subBody.addView(invYCb);
+        final CheckBox invMCb=new CheckBox(this); invMCb.setText("移动方向反转（默认关，已修复前进/横移）"); invMCb.setTextColor(Color.WHITE); invMCb.setChecked(save.invertMove); subBody.addView(invMCb);
+        final CheckBox fpCb=new CheckBox(this); fpCb.setText("第一人称（关=第三人称骨骼角色）"); fpCb.setTextColor(Color.WHITE); fpCb.setChecked(save.firstPerson); subBody.addView(fpCb);
+        final CheckBox glassCb=new CheckBox(this); glassCb.setText("液态玻璃真模糊+折射（关=假玻璃省电）"); glassCb.setTextColor(Color.WHITE); glassCb.setChecked(save.glassBlur); subBody.addView(glassCb);
+        subBody.addView(rowText("更新服务器地址（version.json）"));
+        final EditText urlEt=new EditText(this); urlEt.setText(save.updateUrl); urlEt.setTextColor(Color.WHITE); subBody.addView(urlEt);
+        Button saveBtn=rowBtn("保存设置");
+        saveBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.showFps=fpsCb.isChecked(); save.invertY=invYCb.isChecked(); save.invertMove=invMCb.isChecked();
+            save.firstPerson=fpCb.isChecked(); save.glassBlur=glassCb.isChecked();
+            save.gyroSteer=gyroSteerCb.isChecked(); save.gyroInvert=gyroInvCb.isChecked();
+            String u=urlEt.getText().toString().trim(); if(u.length()>0) save.updateUrl=u;
+            save.save(); pushSettingsToNative(); toast("设置已保存"); } });
+        subBody.addView(saveBtn);
+        Button editBtn=rowBtn("🎛 编辑按键布局");
+        editBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ openLayoutEditor(); } });
+        subBody.addView(editBtn);
+        Button resetBtn=rowBtn("恢复默认布局");
+        resetBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ layoutObj=defaultLayout(); save.buttonLayoutJson=layoutObj.toString(); save.save(); applyLayout(); toast("布局已恢复默认"); } });
+        subBody.addView(resetBtn);
+        Button updBtn=rowBtn("检查更新");
+        updBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ checkUpdate(true); } });
+        subBody.addView(updBtn);
+        subBody.addView(rowText("存档备份 / 导入旧存档\n可导入《撤离行动》旧版导出的存档文本，科恩币/仓库/武器都会迁移。"));
+        final EditText saveEt=new EditText(this); saveEt.setHint("粘贴旧版导出的存档文本"); saveEt.setTextColor(Color.WHITE); saveEt.setMinLines(4);
+        subBody.addView(saveEt);
+        LinearLayout srow=new LinearLayout(this);
+        Button exp=rowBtn("导出存档"); exp.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ saveEt.setText(save.exportText()); toast("已导出，复制保存好"); } });
+        Button imp=rowBtn("导入存档"); imp.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            boolean ok=save.importText(saveEt.getText().toString());
+            if(ok){ layoutObj=null; applyLayout(); pushSaveToNative(); toast("导入成功，账号数据已迁移"); showSettings(); } else toast("导入失败：格式不对"); } });
+        srow.addView(exp); srow.addView(imp); subBody.addView(srow);
+        subBody.addView(rowText("版本 v"+VERSION+" NOVA C++ 引擎 · 适配华为 Nova 7 Pro (JER-AN20) · 陀螺仪："+(hasGyro?"可用":"无")));
+    }
+
+    // ---------- sounds (generated wav + SoundPool) ----------
+    private void initSounds(){
+        try{
+            soundPool=new android.media.SoundPool.Builder().setMaxStreams(6).build();
+            sndShot=soundPool.load(writeWav("shot.wav",genNoise(0.13,0.9,1800)),1);
+            sndHorn=soundPool.load(writeWav("horn.wav",genTone(0.35,420,0.6)),1);
+            sndCrash=soundPool.load(writeWav("crash.wav",genNoise(0.3,0.8,300)),1);
+            sndSwing=soundPool.load(writeWav("swing.wav",genNoise(0.09,0.35,900)),1);
+            sndBusted=soundPool.load(writeWav("busted.wav",genTone(0.4,660,0.5)),1);
+        }catch(Exception ignored){}
+    }
+    private byte[] genNoise(double sec,double vol,double decayHz){
+        int rate=22050, n=(int)(rate*sec); byte[] d=new byte[n*2]; double lp=0; double a=Math.min(1,decayHz/rate*6.28);
+        java.util.Random r=new java.util.Random(42);
+        for(int i=0;i<n;i++){ double w=r.nextDouble()*2-1; lp+=a*(w-lp); double env=1.0-(double)i/n;
+            short v=(short)(lp*vol*env*30000); d[i*2]=(byte)(v&0xff); d[i*2+1]=(byte)((v>>8)&0xff); }
+        return d;
+    }
+    private byte[] genTone(double sec,double freq,double vol){
+        int rate=22050, n=(int)(rate*sec); byte[] d=new byte[n*2];
+        for(int i=0;i<n;i++){ double v=Math.sin(2*Math.PI*freq*i/rate)*vol*(1.0-(double)i/n*0.4);
+            short s=(short)(v*30000); d[i*2]=(byte)(s&0xff); d[i*2+1]=(byte)((s>>8)&0xff); }
+        return d;
+    }
+    private String writeWav(String name,byte[] pcm)throws Exception{
+        java.io.File f=new java.io.File(getCacheDir(),name);
+        java.io.FileOutputStream o=new java.io.FileOutputStream(f);
+        int rate=22050; byte[] h=new byte[44];
+        System.arraycopy("RIFF".getBytes("ASCII"),0,h,0,4); put32(h,4,36+pcm.length);
+        System.arraycopy("WAVEfmt ".getBytes("ASCII"),0,h,8,8); put32(h,16,16); put16(h,20,1); put16(h,22,1);
+        put32(h,24,rate); put32(h,28,rate*2); put16(h,32,2); put16(h,34,16);
+        System.arraycopy("data".getBytes("ASCII"),0,h,36,4); put32(h,40,pcm.length);
+        o.write(h); o.write(pcm); o.close(); return f.getAbsolutePath();
+    }
+    private void put32(byte[] b,int o,int v){ b[o]=(byte)v; b[o+1]=(byte)(v>>8); b[o+2]=(byte)(v>>16); b[o+3]=(byte)(v>>24); }
+    private void put16(byte[] b,int o,int v){ b[o]=(byte)v; b[o+1]=(byte)(v>>8); }
+    private void playSound(String s){
+        if(soundPool==null) return;
+        int id=s.equals("shot")?sndShot:s.equals("horn")?sndHorn:s.equals("crash")?sndCrash:s.equals("swing")?sndSwing:s.equals("busted")?sndBusted:0;
+        if(id!=0) soundPool.play(id,save.vol,save.vol,1,0,1.0f);
+    }
+
+    // ---------- shops / garage / phone (GTA) ----------
+    private void showShop(String type){
+        if(!inGame) return;
+        paused=true;
+        final String t=type;
+        openSub(t.equals("gun")?"枪店":t.equals("pharm")?"药店":t.equals("store")?"便利店":t.equals("clothes")?"服装店":t.equals("car")?"车行":t.equals("clinic")?"诊所":t.equals("safe")?"安全屋":"车库 · 改车");
+        subBody.addView(rowText("科恩币 ¥"+save.currency));
+        if(t.equals("gun")){
+            for(final String[] w:WEAPONS){
+                LinearLayout row=new LinearLayout(this);
+                row.addView(rowText(w[1]+" ¥"+w[2]));
+                Button b=rowBtn(save.ownedWeapons.contains(w[0])?"已拥有":"购买");
+                b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyWeapon(w[0],1.0); showShop(t); } });
+                row.addView(b); subBody.addView(row);
+            }
+            subBody.addView(rowText("配件请到主页「改枪 / 配装」。"));
+        } else if(t.equals("pharm")||t.equals("store")){
+            String[][] meds={{"bandage","绷带","400"},{"painkiller","止痛药","600"},{"surgery","手术包","1800"},{"medkit","医疗包","1200"}};
+            for(final String[] m:meds){
+                LinearLayout row=new LinearLayout(this);
+                row.addView(rowText(m[1]+" ¥"+m[2]+" · 已存 "+save.meds.getOrDefault(m[0],0)));
+                Button b=rowBtn("购买"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyMed(m[0],1.0); showShop(t); } });
+                row.addView(b); subBody.addView(row);
+            }
+        } else if(t.equals("clothes")){
+            String[] names={"天蓝","红色","绿色","黄色","紫色","黑色"};
+            for(int i=0;i<names.length;i++){
+                final int idx=i;
+                LinearLayout row=new LinearLayout(this);
+                row.addView(rowText("服装："+names[i]+" ¥800"+(save.outfitColor==idx?" · 穿着中":"")));
+                Button b=rowBtn(save.outfitColor==idx?"穿着中":"购买穿上");
+                b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                    if(save.currency<800){ toast("科恩币不足"); return; }
+                    save.currency-=800; save.outfitColor=idx; save.save(); pushSaveToNative(); showShop(t); } });
+                row.addView(b); subBody.addView(row);
+            }
+        } else if(t.equals("car")){
+            String[][] cars={{"sedan","轿车","15000"},{"pickup","皮卡","18000"},{"suv","SUV","22000"},{"taxi","出租车","16000"},{"moto","摩托车","8000"}};
+            for(final String[] c:cars){
+                LinearLayout row=new LinearLayout(this);
+                row.addView(rowText(c[1]+" ¥"+c[2]+(save.ownedVehicles.contains(c[0])?" · 已拥有（车库取车）":"")));
+                Button b=rowBtn(save.ownedVehicles.contains(c[0])?"已拥有":"购买");
+                b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                    long price=Long.parseLong(c[2]); if(save.currency<price){ toast("科恩币不足"); return; }
+                    save.currency-=price; if(!save.ownedVehicles.contains(c[0])) save.ownedVehicles.add(c[0]);
+                    save.save(); pushSaveToNative(); toast("已买入"+c[1]+"，车库门口取车"); showShop(t); } });
+                row.addView(b); subBody.addView(row);
+            }
+        } else if(t.equals("clinic")){
+            Button b=rowBtn("治疗 ¥300（回满生命）");
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                if(save.currency<300){ toast("科恩币不足"); return; }
+                save.currency-=300; save.save(); NativeBridge.nativeAction("heal"); toast("已治疗"); showShop(t); } });
+            subBody.addView(b);
+        } else if(t.equals("safe")){
+            Button b=rowBtn("休息并保存");
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                pullNativeToSave(); save.save(); NativeBridge.nativeAction("heal"); toast("已保存，状态恢复"); } });
+            subBody.addView(b);
+            subBody.addView(rowText("安全屋：保存进度、恢复状态。仓库物品不会丢失。"));
+        } else if(t.equals("garage")){
+            double hp=lastState!=null?lastState.optDouble("carHp",100):100;
+            subBody.addView(rowText("当前车辆车况 "+Math.round(hp)+"% · 已拥有车辆 "+save.ownedVehicles.size()+" 辆"));
+            Button rep=rowBtn("维修 ¥"+Math.max(0,Math.round((100-hp)*20)));
+            rep.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                double h2=lastState!=null?lastState.optDouble("carHp",100):100;
+                long cost=Math.max(0,Math.round((100-h2)*20));
+                if(save.currency<cost){ toast("科恩币不足"); return; }
+                save.currency-=cost; save.save(); NativeBridge.nativeAction("repair"); toast("已维修"); showShop(t); } });
+            subBody.addView(rep);
+            String[] cols={"红色","蓝色","黑色","白色","黄色","绿色"};
+            for(int i=0;i<cols.length;i++){
+                final int idx=i;
+                LinearLayout row=new LinearLayout(this);
+                row.addView(rowText("喷漆："+cols[i]+" ¥1000"+(save.carColor==idx?" · 当前":"")));
+                Button b=rowBtn("喷漆"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                    if(save.currency<1000){ toast("科恩币不足"); return; }
+                    save.currency-=1000; save.carColor=idx; save.save(); pushSaveToNative(); showShop(t); } });
+                row.addView(b); subBody.addView(row);
+            }
+            Button up=rowBtn("升级引擎 Lv"+save.carUpgrade+"（¥5000/级，极速+）");
+            up.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                if(save.currency<5000){ toast("科恩币不足"); return; }
+                save.currency-=5000; save.carUpgrade++; save.save(); pushSaveToNative(); toast("引擎已升级 Lv"+save.carUpgrade); showShop(t); } });
+            subBody.addView(up);
+        }
+        Button close=rowBtn("离开商店（继续游戏）");
+        close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            subScreen.setVisibility(View.GONE); paused=false; } });
+        subBody.addView(close);
+    }
+    private void showPhone(){
+        if(!inGame) return;
+        paused=true;
+        openSub("📱 手机");
+        subBody.addView(rowText("联系人（点任务接取）"));
+        for(final String[] m:MISSIONS){
+            boolean done=save.completedMissions.contains(m[0]);
+            LinearLayout row=new LinearLayout(this);
+            row.addView(rowText(m[3]+"："+m[1]+" ¥"+m[4]+(done?" · 已完成":"")));
+            Button b=rowBtn(done?"已完成":"接任务");
+            b.setEnabled(!done);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                save.activeMission=m[0]; save.save(); NativeBridge.nativeStartMission(m[0]);
+                subScreen.setVisibility(View.GONE); paused=false; toast("已接任务："+m[1]); } });
+            row.addView(b); subBody.addView(row);
+        }
+        subBody.addView(rowText("地图标记：黄点=任务 · $=枪店 · +=诊所 · 车=车行 · 警=警局 · 白点=车辆 · 红点=敌人"));
+        Button close=rowBtn("关闭手机（继续游戏）");
+        close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            subScreen.setVisibility(View.GONE); paused=false; } });
+        subBody.addView(close);
+    }
+
+    // ---------- bag ----------
+    private void buildBag(){
+        bagScreen=new FrameLayout(this); bagScreen.setBackgroundColor(Color.argb(170,0,0,0));
+        bagScreen.setVisibility(View.GONE);
+        root.addView(bagScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void showBag(){
+        if(!inGame) return;
+        paused=true;
+        pullNativeToSave();
+        bagScreen.removeAllViews();
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(24,18,24,18);
+        col.setBackground(glass(80,120));
+        TextView t=mkText("背包（本局战利品已同步到仓库）· 仓库 "+save.warehouseCells()+"/64 格",17,Color.WHITE);
+        col.addView(t);
+        col.addView(buildGrid(save.warehouse,8,8,true));
+        TextView med=mkText("药品：绷带×"+save.meds.getOrDefault("bandage",0)+" 止痛×"+save.meds.getOrDefault("painkiller",0)+" 手术×"+save.meds.getOrDefault("surgery",0)+" 医疗包×"+save.meds.getOrDefault("medkit",0),13,Color.WHITE);
+        col.addView(med);
+        Button close=mkBtn("关闭",16);
+        close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagScreen.setVisibility(View.GONE); paused=false; } });
+        col.addView(close);
+        bagScreen.addView(col,lp(-2,-2,Gravity.CENTER,0,0,0,0));
+        bagScreen.setVisibility(View.VISIBLE);
+    }
+
+    // ---------- layout editor ----------
+    private FrameLayout editArea; private TextView editSelName; private SeekBar editSize, editOpacity;
+    private JSONObject editLayout=null;
+    private void buildLayoutEditor(){
+        layoutScreen=new FrameLayout(this); layoutScreen.setBackgroundColor(Color.argb(200,10,13,10));
+        editArea=new FrameLayout(this); layoutScreen.addView(editArea,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL); panel.setPadding(20,14,20,14);
+        panel.setBackground(glass(90,130));
+        panel.addView(mkText("编辑按键布局（拖动按键，滑杆调大小/透明度）",16,Color.WHITE));
+        editSelName=mkText("未选中按键",13,Color.rgb(255,233,168)); panel.addView(editSelName);
+        editSize=new SeekBar(this); editSize.setMax(90); editSize.setProgress(30); panel.addView(editSize);
+        editOpacity=new SeekBar(this); editOpacity.setMax(70); editOpacity.setProgress(70); panel.addView(editOpacity);
+        LinearLayout row=new LinearLayout(this);
+        Button sv=mkBtn("保存布局",14); sv.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            layoutObj=editLayout; save.buttonLayoutJson=editLayout.toString(); save.save(); applyLayout(); toast("布局已保存（更新保留）"); } });
+        Button bk=mkBtn("返回设置",14); bk.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ layoutScreen.setVisibility(View.GONE); showSettings(); } });
+        row.addView(sv); row.addView(bk); panel.addView(row);
+        layoutScreen.addView(panel,lp(560,-2,Gravity.CENTER,0,0,0,0));
+        editSize.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int p,boolean u){ if(editSel!=null&&editLayout!=null){ try{ editLayout.getJSONObject(editSel).put("scale",0.7+p/100.0); renderEditArea(); }catch(Exception ignored){} } }
+            public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
+        });
+        editOpacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar s,int p,boolean u){ if(editSel!=null&&editLayout!=null){ try{ editLayout.getJSONObject(editSel).put("opacity",0.3+p/100.0); renderEditArea(); }catch(Exception ignored){} } }
+            public void onStartTrackingTouch(SeekBar s){} public void onStopTrackingTouch(SeekBar s){}
+        });
+        layoutScreen.setVisibility(View.GONE);
+        root.addView(layoutScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void openLayoutEditor(){
+        try{ editLayout=new JSONObject(getLayout().toString()); }catch(Exception e){ editLayout=defaultLayout(); }
+        subScreen.setVisibility(View.GONE); layoutScreen.setVisibility(View.VISIBLE); renderEditArea();
+    }
+    private void renderEditArea(){
+        editArea.removeAllViews();
+        int W=getResources().getDisplayMetrics().widthPixels, H=getResources().getDisplayMetrics().heightPixels;
+        if(W<=0){ W=2340; H=1080; }
+        String[] keys={"joy","btnFire","btnAds","btnJump","btnDoor","btnCar","btnLoot","btnReload","btnSwap","btnMed","btnView","btnBag","btnPause","btnSettings","btnPhone","btnGas","btnBrake","btnLeft","btnRight","btnHand"};
+        for(final String k:keys){
+            JSONObject v=editLayout.optJSONObject(k); if(v==null) continue;
+            Button b=mkBtn(k,11);
+            int sz=(int)(70*v.optDouble("scale",1));
+            FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(sz,sz); p.gravity=Gravity.TOP|Gravity.LEFT;
+            p.leftMargin=(int)(v.optDouble("x",50)/100*W)-sz/2; p.topMargin=(int)(v.optDouble("y",50)/100*H)-sz/2;
+            b.setLayoutParams(p); b.setAlpha((float)v.optDouble("opacity",1));
+            b.setOnTouchListener(new View.OnTouchListener(){
+                float ox,oy;
+                public boolean onTouch(View view,MotionEvent e){
+                    if(e.getActionMasked()==MotionEvent.ACTION_DOWN){ editSel=k; editSelName.setText("已选中："+k); ox=e.getRawX(); oy=e.getRawY(); return true; }
+                    if(e.getActionMasked()==MotionEvent.ACTION_MOVE){
+                        int WW=getResources().getDisplayMetrics().widthPixels, HH=getResources().getDisplayMetrics().heightPixels;
+                        try{
+                            JSONObject vv=editLayout.getJSONObject(k);
+                            double nx=vv.optDouble("x",50)+(e.getRawX()-ox)/WW*100;
+                            double ny=vv.optDouble("y",50)+(e.getRawY()-oy)/HH*100;
+                            vv.put("x",Math.max(2,Math.min(98,nx))); vv.put("y",Math.max(2,Math.min(98,ny)));
+                        }catch(Exception ignored){}
+                        ox=e.getRawX(); oy=e.getRawY(); renderEditArea(); return true;
+                    }
+                    return true;
+                }
+            });
+            editArea.addView(b);
+        }
+    }
+
+    // ---------- auto update ----------
+    private void checkUpdate(final boolean manual){
+        new Thread(new Runnable(){ public void run(){
+            try{
+                HttpURLConnection c=(HttpURLConnection)new URL(save.updateUrl).openConnection();
+                c.setConnectTimeout(6000); c.setReadTimeout(6000);
+                BufferedReader br=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"));
+                StringBuilder sb=new StringBuilder(); String line; while((line=br.readLine())!=null) sb.append(line);
+                br.close();
+                JSONObject o=new JSONObject(sb.toString());
+                final int vc=o.optInt("versionCode",0);
+                final String ver=o.optString("version","");
+                final String apk=o.optString("apkUrl","");
+                final String log=o.optString("changelog","");
+                ui.post(new Runnable(){ public void run(){
+                    if(vc>VERSION_CODE){
+                        new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("发现新版本 v"+ver)
+                            .setMessage(log.length()>0?log:"有新版本可用，是否下载更新？")
+                            .setPositiveButton("下载更新",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
+                                try{ startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(apk))); }catch(Exception e){ toast("打开下载链接失败"); } } })
+                            .setNegativeButton("以后再说",null).show();
+                    } else if(manual) toast("已经是最新版本 v"+VERSION);
+                }});
+            }catch(Exception e){
+                if(manual) ui.post(new Runnable(){ public void run(){ toast("检查更新失败（更新服务器未配置或无网络）"); } });
+            }
+        }}).start();
+    }
+}

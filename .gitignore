@@ -1,0 +1,11 @@
+*.apk
+*.aab
+*.keystore
+*.jks
+*.so
+*.dex
+*.class
+build/
+.gradle/
+local.properties
+.env

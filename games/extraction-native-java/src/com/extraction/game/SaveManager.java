@@ -1,0 +1,146 @@
+package com.extraction.game;
+
+import android.content.Context;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+
+/** Native save system: JSON file in app files dir. saveVersion 4 (v0.4.0 native).
+ *  Old WebView localStorage is NOT readable from native code; importSaveText()
+ *  migrates an exported web save (extraction_save_v1 format) pasted by the user. */
+public class SaveManager {
+    public static class Item {
+        public String name; public int value; public double w; public int gw, gh, rarity; public String icon;
+        public Item(String n,int v,double w,int gw,int gh,int r,String ic){name=n;value=v;this.w=w;this.gw=gw;this.gh=gh;rarity=r;icon=ic;}
+        public JSONObject toJson()throws Exception{JSONObject o=new JSONObject();o.put("name",name);o.put("value",value);o.put("w",w);o.put("gw",gw);o.put("gh",gh);o.put("rarity",rarity);o.put("icon",icon);return o;}
+        public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
+        public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
+    }
+    public int saveVersion=4;
+    public long currency=20000;
+    public List<Item> warehouse=new ArrayList<>();
+    public List<String> ownedWeapons=new ArrayList<>();
+    public List<String> ownedVehicles=new ArrayList<>();
+    public Map<String,Boolean> attachments=new HashMap<>();
+    public String loadout="assault";
+    public int statExtracts=0, statKills=0, statBestHaul=0, statMissions=0;
+    public Map<String,Boolean> claimed=new HashMap<>();
+    public double fluct=1.0;
+    public Map<String,Integer> meds=new HashMap<>();
+    public List<String> completedMissions=new ArrayList<>();
+    public String activeMission="";
+    public double playerX=-82, playerZ=82; public boolean hasPos=false;
+    public int wanted=0;
+    // settings
+    public float sens=1.4f, vol=0.7f; public String quality="balanced";
+    public boolean showFps=false, invertY=false, invertMove=false;
+    public String updateUrl="https://example.com/extraction/version.json";
+    public String buttonLayoutJson=""; // serialized layout, "" = default
+
+    private final File file;
+    public SaveManager(Context ctx){ file=new File(ctx.getFilesDir(),"extraction_save.json"); load(); }
+
+    public void load(){
+        ownedWeapons.add("pistol"); ownedWeapons.add("knife");
+        meds.put("bandage",0); meds.put("painkiller",0); meds.put("surgery",0); meds.put("medkit",0);
+        fluct=0.9+Math.random()*0.2;
+        try{
+            if(file.exists()){
+                String txt=readAll(file);
+                if(txt!=null&&txt.trim().length()>0) applyJson(new JSONObject(txt), false);
+            } else { save(); }
+        }catch(Exception e){ /* keep defaults, never wipe */ }
+    }
+    public void save(){
+        try{
+            JSONObject o=new JSONObject();
+            o.put("saveVersion",saveVersion); o.put("currency",currency);
+            JSONArray wh=new JSONArray(); for(Item it:warehouse) wh.put(it.toJson()); o.put("warehouse",wh);
+            o.put("ownedWeapons",new JSONArray(ownedWeapons)); o.put("ownedVehicles",new JSONArray(ownedVehicles));
+            JSONObject at=new JSONObject(); for(Map.Entry<String,Boolean> e:attachments.entrySet()) at.put(e.getKey(),e.getValue()); o.put("attachments",at);
+            o.put("loadout",loadout);
+            JSONObject st=new JSONObject(); st.put("extracts",statExtracts); st.put("kills",statKills); st.put("bestHaul",statBestHaul); st.put("missions",statMissions); o.put("stats",st);
+            JSONObject cl=new JSONObject(); for(Map.Entry<String,Boolean> e:claimed.entrySet()) cl.put(e.getKey(),e.getValue()); o.put("claimed",cl);
+            o.put("fluct",fluct);
+            JSONObject md=new JSONObject(); for(Map.Entry<String,Integer> e:meds.entrySet()) md.put(e.getKey(),e.getValue()); o.put("meds",md);
+            o.put("completedMissions",new JSONArray(completedMissions)); o.put("activeMission",activeMission);
+            o.put("playerX",playerX); o.put("playerZ",playerZ); o.put("hasPos",hasPos); o.put("wanted",wanted);
+            JSONObject se=new JSONObject(); se.put("sens",sens); se.put("vol",vol); se.put("quality",quality); se.put("showFps",showFps);
+            se.put("invertY",invertY); se.put("invertMove",invertMove); se.put("updateUrl",updateUrl); se.put("buttonLayoutJson",buttonLayoutJson);
+            o.put("settings",se);
+            FileOutputStream fos=new FileOutputStream(file); fos.write(o.toString().getBytes("UTF-8")); fos.close();
+        }catch(Exception ignored){}
+    }
+    /** Apply a save JSON (native v4 or web v3 export). Returns true if recognized. Never clears existing data on failure. */
+    public boolean applyJson(JSONObject o, boolean isImport){
+        try{
+            if(o.has("currency")) currency=o.optLong("currency",currency);
+            else if(o.has("koen")) currency=o.optLong("koen",currency);       // web v0.2.0
+            else if(o.has("money")) currency=Math.max(currency,o.optLong("money",0)); // web v0.1.0
+            JSONArray wh=o.optJSONArray("warehouse");
+            if(wh==null) wh=o.optJSONArray("stash");
+            if(wh==null) wh=o.optJSONArray("items");
+            if(wh!=null){ warehouse.clear(); for(int i=0;i<wh.length();i++) warehouse.add(Item.fromJson(wh.getJSONObject(i))); }
+            JSONArray ow=o.optJSONArray("ownedWeapons");
+            if(ow!=null&&ow.length()>0){ ownedWeapons.clear(); for(int i=0;i<ow.length();i++) ownedWeapons.add(ow.getString(i)); }
+            JSONArray ov=o.optJSONArray("ownedVehicles");
+            if(ov!=null){ ownedVehicles.clear(); for(int i=0;i<ov.length();i++) ownedVehicles.add(ov.getString(i)); }
+            JSONObject at=o.optJSONObject("attachments");
+            if(at!=null){ attachments.clear(); Iterator<String> it=at.keys(); while(it.hasNext()){String k=it.next(); attachments.put(k,at.optBoolean(k));} }
+            if(o.has("loadout")) loadout=o.optString("loadout",loadout);
+            JSONObject st=o.optJSONObject("stats");
+            if(st!=null){ statExtracts=st.optInt("extracts",statExtracts); statKills=st.optInt("kills",statKills); statBestHaul=st.optInt("bestHaul",statBestHaul); statMissions=st.optInt("missions",statMissions); }
+            JSONObject cl=o.optJSONObject("claimed");
+            if(cl!=null){ claimed.clear(); Iterator<String> it=cl.keys(); while(it.hasNext()){String k=it.next(); claimed.put(k,cl.optBoolean(k));} }
+            if(o.has("fluct")) fluct=o.optDouble("fluct",fluct);
+            JSONObject md=o.optJSONObject("meds");
+            if(md!=null){ Iterator<String> it=md.keys(); while(it.hasNext()){String k=it.next(); meds.put(k,md.optInt(k));} }
+            // web v0.2.0 flat med fields
+            if(o.has("med_bandage")) meds.put("bandage",o.optInt("med_bandage"));
+            if(o.has("med_painkiller")) meds.put("painkiller",o.optInt("med_painkiller"));
+            if(o.has("med_surgery")) meds.put("surgery",o.optInt("med_surgery"));
+            if(o.has("med_medkit")) meds.put("medkit",o.optInt("med_medkit"));
+            JSONArray cm=o.optJSONArray("completedMissions");
+            if(cm!=null){ completedMissions.clear(); for(int i=0;i<cm.length();i++) completedMissions.add(cm.getString(i)); }
+            if(o.has("activeMission")) activeMission=o.optString("activeMission","");
+            if(o.has("playerX")){ playerX=o.optDouble("playerX",playerX); playerZ=o.optDouble("playerZ",playerZ); hasPos=o.optBoolean("hasPos",true); }
+            if(o.has("wanted")) wanted=o.optInt("wanted",0);
+            JSONObject se=o.optJSONObject("settings");
+            if(se!=null){
+                sens=(float)se.optDouble("sens",sens); vol=(float)se.optDouble("vol",vol);
+                quality=se.optString("quality",quality); showFps=se.optBoolean("showFps",showFps);
+                invertY=se.optBoolean("invertY",invertY); invertMove=se.optBoolean("invertMove",invertMove);
+                updateUrl=se.optString("updateUrl",updateUrl);
+                if(se.has("buttonLayoutJson")) buttonLayoutJson=se.optString("buttonLayoutJson","");
+                else if(se.has("buttonLayout")&&!se.isNull("buttonLayout")) buttonLayoutJson=se.getJSONObject("buttonLayout").toString(); // web layout import
+            }
+            saveVersion=4;
+            return true;
+        }catch(Exception e){ return false; }
+    }
+    public String exportText(){
+        save();
+        try{ String t=readAll(file); return t==null?"":t; }catch(Exception e){ return ""; }
+    }
+    public boolean importText(String txt){
+        try{ JSONObject o=new JSONObject(txt.trim()); boolean ok=applyJson(o,true); if(ok) save(); return ok; }
+        catch(Exception e){ return false; }
+    }
+    private String readAll(File f)throws Exception{
+        StringBuilder sb=new StringBuilder();
+        BufferedReader br=new BufferedReader(new InputStreamReader(new FileInputStream(f),"UTF-8"));
+        String line; while((line=br.readLine())!=null) sb.append(line);
+        br.close(); return sb.toString();
+    }
+    public int warehouseCells(){ int n=0; for(Item it:warehouse) n+=it.gw*it.gh; return n; }
+    public long warehouseValue(){ long s=0; for(Item it:warehouse) s+=it.value; return s; }
+}
