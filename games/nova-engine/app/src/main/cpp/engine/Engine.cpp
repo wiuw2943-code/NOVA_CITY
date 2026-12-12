@@ -48,12 +48,12 @@ bool Engine::initGL(int w,int h){
     NOVA_LOGI("Engine::initGL begin %dx%d initialized=%d safeMode=%d npcs=%d", w, h, initialized_?1:0, safeMode_?1:0, npcsEnabled_?1:0);
     if(!initialized_){
         world_.build(); skeleton_.buildHumanoid();
+        arenaVoxel_.setOrigin(-64.0f,-64.0f); arenaVoxel_.generateEmpty(8,8); // 0.9.8 arena 搭方块 (128x128m, 64m tall)
         NOVA_LOGI("world built: %zu boxes %zu doors %zu vehicles", world_.boxes.size(), world_.doors.size(), world_.vehicles.size());
         placePlayer({SPAWN_X,0,SPAWN_Z}); // 0.7: validated open spawn (host test asserts no collider overlap)
-        camYaw_ = 3.14159f; // 0.9.4: spawn faces the TST city street (-Z), not the harbour
-        // 0.9 HK mission targets: m1 SSP garage, m2 Central store, m3 collect, m4 timed to Wan Chai clinic,
-        // m5 TST police, m6 escort to Central store, m7 timed meds to TST pharmacy
-        missions_={{"m1",-600,-860,3000,0},{"m2",0,620,2500,0},{"m3",0,0,4000,1},{"m4",420,580,5000,0},{"m5",120,-600,3500,0},{"m6",0,620,4500,2},{"m7",-80,-580,6000,0}};
+        camYaw_ = 0; // 0.9.8 arena: team-A spawn faces +Z toward the central building (open view)
+        // 0.9.8 arena missions: m1 reach centre, m2 collect 3 loots, m3 reach far base
+        missions_={{"m1",0,0,2000,0},{"m2",0,0,3000,1},{"m3",0,42,3000,0}};
         // default loadout by preset applied in applySaveJson; ensure mags
         for(int i=0;i<3;i++){ const WDef* d=wdef(slots_[i]); mag_[i]=d->mag; reserve_[i]=d->mag*4; }
     }
@@ -75,8 +75,9 @@ Vec3 Engine::findOpenPoint(Vec3 want) const {
         const int N = 16;
         for (int i = 0; i < N; i++) {
             float a = i * 6.28318f / N;
-            float x = clampf(want.x + std::cos(a) * r, -1480, 1480);
-            float z = clampf(want.z + std::sin(a) * r, -1580, 1680);
+            float bx = world_.arenaMode?58.0f:1480.0f, bz0 = world_.arenaMode?-53.0f:-1580.0f, bz1 = world_.arenaMode?53.0f:1680.0f;
+            float x = clampf(want.x + std::cos(a) * r, -bx, bx);
+            float z = clampf(want.z + std::sin(a) * r, bz0, bz1);
             if (freeAt(x, z)) return {x, 0, z};
         }
     }
@@ -90,7 +91,7 @@ void Engine::placePlayer(Vec3 want) {
 void Engine::resetPosition() {
     world_.drivingIdx = -1;
     placePlayer({SPAWN_X, 0, SPAWN_Z});
-    camYaw_ = 3.14159f; fpPitch_ = 0; // face TST city street
+    camYaw_ = 0; fpPitch_ = 0; // 0.9.8 arena: face the central building
     NOVA_LOGI("resetPosition to spawn");
 }
 void Engine::discard(const std::string& itemJson){
@@ -110,7 +111,7 @@ void Engine::discard(const std::string& itemJson){
     world_.tosses.push_back(t);
     NOVA_LOGI("discard toss %s", t.loot.name.c_str());
 }
-void Engine::setWaypoint(float x,float z,bool on){ wpX_=x; wpZ_=z; wpOn_=on; }
+void Engine::setWaypoint(float x,float z,bool on){ if(world_.arenaMode){ x=clampf(x,-58,58); z=clampf(z,-53,53); } wpX_=x; wpZ_=z; wpOn_=on; }
 void Engine::setPhoneOut(bool on){ phoneOut_=on; }
 void Engine::gyroCalibrate() {
     gyroSmX_ = gyroSmY_ = gyroSmZ_ = 0;
@@ -119,6 +120,14 @@ void Engine::gyroCalibrate() {
 }
 void Engine::resize(int w,int h){ winW_=w; winH_=h; if(initialized_) renderer_.resize(w,h); }
 void Engine::shutdown(){ renderer_.shutdown(); initialized_=false; }
+void Engine::setAdmin(float walkMul,float sprintMul,float scale,bool fly,float flySpeed,float jumpMul,float gravMul,bool god,bool infAmmo){
+    adminWalkMul_=clampf(walkMul,0.1f,5.0f); adminSprintMul_=clampf(sprintMul,0.1f,5.0f);
+    adminScale_=clampf(scale,0.4f,2.5f); adminFly_=fly; adminFlySpeed_=clampf(flySpeed,2.0f,60.0f);
+    adminJumpMul_=clampf(jumpMul,0.2f,4.0f); adminGravMul_=clampf(gravMul,0.05f,3.0f);
+    adminGod_=god; adminInfAmmo_=infAmmo;
+    // collider follows size (feet stay at pos.y, no ground clipping)
+    player_.half={0.35f*adminScale_,0.9f*adminScale_,0.35f*adminScale_};
+}
 void Engine::setJoy(float x,float y){
     float len=std::sqrt(x*x+y*y);
     if(len<joyDeadzone_){ joyX_=0; joyY_=0; return; }
@@ -148,13 +157,16 @@ void Engine::gyro(float wx,float wy,float wz,float dt){
     // low-pass smoothing + deadzone (rad/s)
     const float a=0.35f;
     gyroSmX_+=(wx-gyroSmX_)*a; gyroSmY_+=(wy-gyroSmY_)*a; gyroSmZ_+=(wz-gyroSmZ_)*a;
-    auto dz=[](float v){ return std::abs(v)<0.02f?0.0f:v; };
+    // 0.9.8 P0: deadzone 0.02 -> 0.05 rad/s so hand tremor / slow tilt while
+    // walking cannot integrate into a constant pitch drift ("龙抬头").
+    auto dz=[](float v){ return std::abs(v)<0.05f?0.0f:v; };
     float gx=dz(gyroSmX_), gy=dz(gyroSmY_), gz=dz(gyroSmZ_);
     // driving: tilt-steer (rotate around screen-normal z), spring-decay to center
     gyroSteerVal_=clampf(gyroSteerVal_*0.92f + gz*dt*1.6f*(gyroInvert_?-1:1), -1.0f, 1.0f);
     if(gyroMode_==0) return;
     if(gyroMode_==2 && !ads_) return;
     if(world_.driving()) return; // aiming gyro does not rotate chase cam; steering handled in step()
+    if(touchLookActive_) return; // 0.9.8 P0: touch-look drag owns the camera; gyro must not fight it
     float s=(ads_?gyroSensAds_:gyroSens_)*(gyroInvert_?-1:1);
     float yawRate=-gx, pitchRate=-gy; // 0.8.1: pitch flipped; 0.9.2: yaw flipped (JER-AN20 verified both inverted)
     camYaw_ -= yawRate*dt*s;
@@ -166,6 +178,9 @@ void Engine::gyro(float wx,float wy,float wz,float dt){
     }
 }
 void Engine::look(float dx,float dy){
+    // 0.9.8 P0: clamp one event's delta so a mis-adopted pointer jump can
+    // never slam the pitch; normal drags are far below this.
+    dx=clampf(dx,-120.0f,120.0f); dy=clampf(dy,-120.0f,120.0f);
     float sm=ads_?sensAds_:sens_;
     // NOVA convention: forward=(sin yaw,cos yaw); yaw increase = turn LEFT (dF/dyaw=-Right).
     // Drag right (dx>0) must look right => yaw -= dx. Drag up (dy<0) must look up (FP) => fpPitch -= dy.
@@ -232,6 +247,10 @@ void Engine::action(const char* id){
     else if(s=="resetPos") resetPosition();
     else if(s=="gyroCalib") gyroCalibrate();
     else if(s=="mission"){ if(!activeMission_.empty()){} }
+    // 0.9.8 arena block building: buttons queue place/dig; backpack selects type
+    else if(s=="placeBlock") placeQueued_=true;
+    else if(s=="digBlock") digQueued_=true;
+    else if(s.rfind("selBlock",0)==0){ int n=std::atoi(s.c_str()+8); if(n>=1&&n<=8) selBlock_=n; }
 }
 void Engine::setSettings(float sens,bool invertY,bool invertMove,const char* quality,bool glassBlur,bool firstPerson){
     sens_=sens; invertY_=invertY; invertMove_=invertMove; quality_=quality?quality:"balanced";
@@ -276,7 +295,10 @@ void Engine::applySaveJsonNow(const std::string& j){
     if(jhas(j,"playerX")&&jbool(j,"hasPos",false)){
         // 0.7: saved position may be inside a building/wall (quit indoors, old clinic
         // respawn bug) - relocate to nearest open point instead of spawning trapped.
-        placePlayer({(float)jdouble(j,"playerX",player_.pos.x), 0, (float)jdouble(j,"playerZ",player_.pos.z)});
+        float sx=(float)jdouble(j,"playerX",player_.pos.x), sz=(float)jdouble(j,"playerZ",player_.pos.z);
+        // 0.9.8: a Hong Kong-era saved position is outside the arena -> base spawn
+        if(world_.arenaMode&&(std::abs(sx)>58||std::abs(sz)>53)) placePlayer(world_.spawnA);
+        else placePlayer({sx, 0, sz});
     }
     // meds object {"bandage":n,...}
     size_t mp=j.find("\"meds\"");
@@ -297,7 +319,25 @@ void Engine::applySaveJsonNow(const std::string& j){
     if(lo=="sniper"){ slots_[0]="mosin"; slots_[1]="pistol"; slots_[2]="knife"; armor_=30; }
     else if(lo=="scav"){ slots_[0]="knife"; slots_[1]="pistol"; slots_[2]="pistol"; armor_=20; }
     else { slots_[0]="m4a1"; slots_[1]="pistol"; slots_[2]="knife"; armor_=50; }
-    // owned weapons: if akm owned and loadout assault, prefer akm? keep m4a1 default (extraction_game behavior)
+    // 0.9.8 admin values ride along in the save JSON (settings object is
+    // flattened by SaveManager.exportText? no - parse defensively by key name)
+    setAdmin((float)jdouble(j,"adminWalk",adminWalkMul_),(float)jdouble(j,"adminSprint",adminSprintMul_),
+             (float)jdouble(j,"adminScale",adminScale_),jbool(j,"adminFly",adminFly_),
+             (float)jdouble(j,"adminFlySpeed",adminFlySpeed_),(float)jdouble(j,"adminJump",adminJumpMul_),
+             (float)jdouble(j,"adminGrav",adminGravMul_),jbool(j,"adminGod",adminGod_),jbool(j,"adminInfAmmo",adminInfAmmo_));
+    // 0.9.8 WEAPON FIX: bought weapons live in the WAREHOUSE (ownedWeapons);
+    // the warehouse 装备 button writes "equippedPrimary" and only then does
+    // the primary slot change. Old code ignored ownedWeapons entirely, so a
+    // bought akm/mp5/s12k could never be equipped or switched to.
+    {
+        auto owned=[&](const char* id){ return j.find(std::string("\"")+id+"\"")!=std::string::npos; };
+        std::string eq=jstr(j,"equippedPrimary","");
+        if(!eq.empty()&&wdef(eq)&&owned(eq.c_str())){ slots_[0]=eq; equippedPrimary_=eq; }
+        else equippedPrimary_=slots_[0];
+        // secondary/melee follow ownership when the preset ones are not owned
+        if(!owned(slots_[1].c_str())&&owned("pistol")) slots_[1]="pistol";
+        if(!owned(slots_[2].c_str())&&owned("knife")) slots_[2]="knife";
+    }
     for(int i=0;i<3;i++){ const WDef* d=wdef(slots_[i]); mag_[i]=d->mag; reserve_[i]=d->mag*4; }
     slot_=0;
     // outfit / car color / upgrade / owned vehicles spawn at garage
@@ -378,6 +418,7 @@ static void spawnBlood(World& w, Vec3 at, int count, unsigned& rng){
     if((int)w.decals.size()<40){ Decal dc; dc.pos={at.x,0.06f,at.z}; dc.life=20.0f; dc.size=0.8f+rnd2()*0.7f; w.decals.push_back(dc); }
 }
 void Engine::damagePlayer(float dmg){
+    if(adminGod_) return; // 0.9.8 admin 无敌
     if(armor_>0){ float absorbed=std::min(armor_,dmg*0.6f); armor_-=absorbed; dmg-=absorbed; }
     hp_-=dmg; dmgFlash_=1.0f;
     spawnBlood(world_, {player_.pos.x,1.2f,player_.pos.z}, qualityTier_==0?5:12, rng_);
@@ -389,8 +430,14 @@ void Engine::damagePlayer(float dmg){
 }
 void Engine::respawnClinic(){
     hp_=100; bleed_=false; fracture_=false; pain_=0;
-    currency_=std::max(0L,currency_-500);
     world_.drivingIdx=-1;
+    if(world_.arenaMode){ // 0.9.8 arena: respawn at team-A base, B scores, no fee
+        deaths_++; scoreB_++;
+        placePlayer(world_.spawnA); camYaw_=0; fpPitch_=0;
+        NOVA_LOGI("arena respawn at team-A base");
+        return;
+    }
+    currency_=std::max(0L,currency_-500);
     // 0.7 FIX: old respawn {-32,0,8} was INSIDE the clinic building (footprint z -5..9),
     // camera facing the interior wall = "画面无法移动" screenshot. Respawn outside the door.
     placePlayer({420,0,592}); // 0.9 Wan Chai clinic door front
@@ -403,6 +450,7 @@ void Engine::hitPed(Ped& p,float dmg,bool /*head*/){
         p.alive=false; p.down=true; p.downTimer=8; kills_++;
         p.ragdollT=0; p.ragdollSeed=rnd()*10.0f; // 0.9.4 limp flail (Renderer)
         if(!p.hostile) wanted_=std::min(5,wanted_+1);
+        if(world_.arenaMode&&p.team==1) scoreA_++; // 0.9.8 arena: downing a B target scores for A
     }
 }
 void Engine::shoot(){
@@ -416,7 +464,8 @@ void Engine::shoot(){
         return;
     }
     if(mag_[slot_]<=0){ doReload(); firing_=false; return; }
-    mag_[slot_]--; fireCd_=d->rate; gunKick_=0.03f; soundEvent_="shot";
+    if(!adminInfAmmo_) mag_[slot_]--; // 0.9.8 admin 无限弹药
+    fireCd_=d->rate; gunKick_=0.03f; soundEvent_="shot";
     // 0.9.4: shell casing ejects right+up, arcs and bounces on the ground.
     if(qualityTier_>0 && (int)world_.particles.size()<300){
         float cs=std::sin(camYaw_), cc=std::cos(camYaw_);
@@ -480,7 +529,9 @@ void Engine::shoot(){
 }
 void Engine::updatePeds(float dt){
     for(auto& p: world_.peds){
-        if(p.down){ p.downTimer-=dt; p.ragdollT+=dt; if(p.downTimer<=0){ p.down=false; p.alive=true; p.hp=std::max(30.0f,p.hp); } continue; }
+        if(p.down){ p.downTimer-=dt; p.ragdollT+=dt; if(p.downTimer<=0){ p.down=false; p.alive=true; p.hp=std::max(30.0f,p.hp);
+            if(world_.arenaMode&&p.team==1){ p.hp=100; p.pos={world_.spawnB.x+(rnd()-0.5f)*10.0f,0,world_.spawnB.z+(rnd()-0.5f)*6.0f}; p.tx=p.pos.x; p.tz=p.pos.z; } // 0.9.8 arena bots respawn at B base
+        } continue; }
         if(!p.alive) continue;
         float dx=player_.pos.x-p.pos.x, dz=player_.pos.z-p.pos.z;
         float dist=std::sqrt(dx*dx+dz*dz);
@@ -498,11 +549,12 @@ void Engine::updatePeds(float dt){
             p.pos.x+=fx/fl*4.2f*dt; p.pos.z+=fz/fl*4.2f*dt; p.yaw=std::atan2(fx,fz); p.walkPhase+=dt*11;
         } else {
             p.retarget-=dt;
-            if(p.retarget<=0){ p.retarget=3+rnd()*4; p.tx=clampf(p.pos.x+(rnd()-0.5f)*30,-1470,1470); p.tz=clampf(p.pos.z+(rnd()-0.5f)*30,-1570,1670); }
+            if(p.retarget<=0){ p.retarget=3+rnd()*4; float bx=world_.arenaMode?55.0f:1470.0f, bz0=world_.arenaMode?-50.0f:-1570.0f, bz1=world_.arenaMode?50.0f:1670.0f; p.tx=clampf(p.pos.x+(rnd()-0.5f)*30,-bx,bx); p.tz=clampf(p.pos.z+(rnd()-0.5f)*30,bz0,bz1); }
             float wx=p.tx-p.pos.x, wz=p.tz-p.pos.z; float wl=std::sqrt(wx*wx+wz*wz);
             if(wl>0.5f){ p.pos.x+=wx/wl*1.4f*dt; p.pos.z+=wz/wl*1.4f*dt; p.yaw=std::atan2(wx,wz); p.walkPhase+=dt*7; }
         }
-        p.pos.x=clampf(p.pos.x,-1480,1480); p.pos.z=clampf(p.pos.z,-1580,1680);
+        if(world_.arenaMode){ p.pos.x=clampf(p.pos.x,-57,57); p.pos.z=clampf(p.pos.z,-52,52); }
+        else { p.pos.x=clampf(p.pos.x,-1480,1480); p.pos.z=clampf(p.pos.z,-1580,1680); }
     }
 }
 void Engine::updatePolice(float dt){
@@ -520,7 +572,7 @@ void Engine::updatePolice(float dt){
     if(dist<3.0f){
         policeCd_-=dt;
         if(policeCd_<=0){ policeCd_=5; long fine=800L*wanted_; currency_=std::max(0L,currency_-fine); wanted_=0;
-            world_.drivingIdx=-1; placePlayer({120,0,-588}); soundEvent_="busted"; // 0.9 TST police station front
+            world_.drivingIdx=-1; placePlayer(world_.arenaMode?world_.spawnA:Vec3{120,0,-588}); soundEvent_="busted"; // 0.9.8 arena base / 0.9 TST police front
             NOVA_LOGI("busted, fine %ld",fine); }
     } else policeCd_=1.0f;
 }
@@ -690,6 +742,12 @@ void Engine::step(float dt){
         // and off-centre hits add yaw spin. Rain lowers grip (longer braking).
         {
             auto cols=world_.colliders(false);
+            if(world_.arenaMode){ // 0.9.8: placed blocks also block cars
+                int pbx=(int)std::floor(car->pos.x-arenaVoxel_.originX()), pbz=(int)std::floor(car->pos.z-arenaVoxel_.originZ());
+                for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++)
+                    for(int y=0;y<3;y++) if(arenaVoxel_.get(pbx+dx,y,pbz+dz)!=BLK_AIR)
+                        cols.push_back(AABB::fromCenterHalf({arenaVoxel_.originX()+pbx+dx+0.5f,y+0.5f,arenaVoxel_.originZ()+pbz+dz+0.5f},{0.5f,0.5f,0.5f}));
+            }
             float grip = rain_ ? 0.62f : 1.0f;
             int n=(int)std::ceil(car->vel.length()*dt/0.08f);
             n=std::max(n,(int)std::ceil(dt/(1.0f/120.0f)));
@@ -830,7 +888,7 @@ void Engine::step(float dt){
         if(invertMove_) fwd=-fwd;
         float len = std::sqrt(fwd*fwd+right*right);
         bool sprint = len>0.92f && stam_>5 && fwd>0 && !ads_ && stance_==0;
-        float speed = (sprint?8.5f:5.0f)*(fracture_?0.6f:1.0f)*(ads_?0.55f:1.0f)*(slots_[slot_]=="knife"?1.15f:1.0f);
+        float speed = (sprint?8.5f*adminSprintMul_:5.0f*adminWalkMul_)*(fracture_?0.6f:1.0f)*(ads_?0.55f:1.0f)*(slots_[slot_]=="knife"?1.15f:1.0f); // 0.9.8 admin speed
         // 0.9.4 stance: crouch slower+lower, prone crawl; collider height follows.
         // Standing back up is blocked if the taller box would hit a ceiling.
         {
@@ -850,6 +908,30 @@ void Engine::step(float dt){
         }
         if(sprint&&len>0.12f) stam_=std::max(0.0f,stam_-18*dt); else stam_=std::min(100.0f,stam_+14*dt);
         auto cols = world_.colliders(true);
+        // 0.9.8 arena 搭方块: solid blocks near the player become AABB
+        // colliders (stand/climb on placed blocks via normal physics).
+        if(world_.arenaMode){
+            int pbx=(int)std::floor(player_.pos.x-arenaVoxel_.originX()), pbz=(int)std::floor(player_.pos.z-arenaVoxel_.originZ());
+            for(int dz=-1;dz<=1;dz++) for(int dx=-1;dx<=1;dx++)
+                for(int y=0;y<VoxelWorld::CY;y++) if(arenaVoxel_.get(pbx+dx,y,pbz+dz)!=BLK_AIR)
+                    cols.push_back(AABB::fromCenterHalf({arenaVoxel_.originX()+pbx+dx+0.5f,y+0.5f,arenaVoxel_.originZ()+pbz+dz+0.5f},{0.5f,0.5f,0.5f}));
+            // place/dig (queued by HUD buttons; raycast 6m, else ground ahead)
+            if(placeQueued_||digQueued_){
+                Vec3 eye{player_.pos.x, player_.pos.y+stanceEye(), player_.pos.z};
+                float cp=std::cos(fpPitch_), sp=std::sin(fpPitch_);
+                Vec3 dir{std::sin(camYaw_)*cp, sp, std::cos(camYaw_)*cp};
+                VoxelHit h=arenaVoxel_.raycast(eye,dir,6.0f);
+                if(digQueued_){ if(h.hit) arenaVoxel_.set(h.bx,h.by,h.bz,BLK_AIR); }
+                else if(h.hit){ arenaVoxel_.set(h.bx+h.nx,h.by+h.ny,h.bz+h.nz,(uint8_t)selBlock_); }
+                else { // no block targeted: place on the ground 2.5m ahead (first block)
+                    float gx=player_.pos.x+std::sin(camYaw_)*2.5f, gz=player_.pos.z+std::cos(camYaw_)*2.5f;
+                    int bx=(int)std::floor(gx-arenaVoxel_.originX()), bz=(int)std::floor(gz-arenaVoxel_.originZ());
+                    int gy=(int)arenaVoxel_.groundHeightAt(gx,gz);
+                    arenaVoxel_.set(bx,gy,bz,(uint8_t)selBlock_);
+                }
+                placeQueued_=digQueued_=false;
+            }
+        }
         // 0.9.4 slope handling: sample ground height ahead of the feet. Uphill
         // (>0.15m rise over 0.7m) slows the target speed; a steep drop/rise
         // across the body (>0.7m over 1m, terrace edges) slides the player
@@ -882,7 +964,7 @@ void Engine::step(float dt){
                 world_.particles.push_back(du);
             }
         }
-        inWater_ = World::inWaterRect(player_.pos.x, player_.pos.z) && player_.pos.y < 0.35f;
+        inWater_ = world_.inWaterRect(player_.pos.x, player_.pos.z) && player_.pos.y < 0.35f;
         if (inWater_) {
             slopeFactor *= 0.55f;
             splashT_ -= dt;
@@ -919,11 +1001,15 @@ void Engine::step(float dt){
                 }
             }
         }
-        if (jumpQueued_ && player_.grounded) { player_.vel.y = 8.5f; player_.grounded = false; }
+        if (jumpQueued_ && player_.grounded) { player_.vel.y = 8.5f*adminJumpMul_; player_.grounded = false; } // 0.9.8 admin jump
         jumpQueued_=false;
+        if (adminFly_) { // 0.9.8 admin 升空： jump held = rise, prone stance = sink, else hover
+            player_.vel.y = btnJump_ ? adminFlySpeed_ : (stance_==2 ? -adminFlySpeed_ : 0.0f);
+            player_.grounded = false;
+        }
         if (!player_.grounded) animState_ = 3;
         player_.landed = false; player_.landSpeed = 0; player_.hitHead = false;
-        stepBody(player_, dt, cols);
+        stepBody(player_, dt, cols, -22.0f*adminGravMul_); // 0.9.8 admin gravity
         // 0.9.4 landing impact: camera dip + thud; falls above ~11 m/s hurt,
         // above ~16 m/s also risk a fracture (existing medical system).
         if (player_.landed && player_.landSpeed > 5.0f) {
@@ -931,13 +1017,14 @@ void Engine::step(float dt){
             if (soundEvent_.empty()) soundEvent_ = "land";
             if (player_.landSpeed > 11.0f) {
                 float dmg = (player_.landSpeed - 11.0f) * 4.0f;
-                hp_ -= dmg; dmgFlash_ = 1.0f;
+                if(!adminGod_) hp_ -= dmg; dmgFlash_ = 1.0f; // 0.9.8 admin 无敌 (fall)
                 if (player_.landSpeed > 16.0f && rnd() < 0.5f) fracture_ = true;
                 if (hp_ <= 0 && dyingT_ < 0) dyingT_ = 0;
             }
         }
         if (player_.hitHead && soundEvent_.empty()) soundEvent_ = "land";
-        player_.pos.x=clampf(player_.pos.x,-1480,1480); player_.pos.z=clampf(player_.pos.z,-1580,1680); // 0.9 HK bounds
+        if(world_.arenaMode){ player_.pos.x=clampf(player_.pos.x,-58,58); player_.pos.z=clampf(player_.pos.z,-53,53); } // 0.9.8 arena bounds
+        else { player_.pos.x=clampf(player_.pos.x,-1480,1480); player_.pos.z=clampf(player_.pos.z,-1580,1680); } // 0.9 HK bounds
         // 0.7 unstuck: still overlapping solid after depenetration for >0.5s -> teleport out
         if (bodyOverlaps(player_, cols)) {
             stuckT_ += dt;
@@ -1049,6 +1136,8 @@ void Engine::frame(float dt){
     st.stance=stance_; st.eyeH=stanceEye(); st.dive=diveT_>=0;
     st.demoMode=demoMode_; st.chunkDebug=chunkDebug_; // 0.9.6 CGTE demos
     st.terrain=&terrain_; st.voxel=&voxel_;
+    st.arenaVoxel = world_.arenaMode ? &arenaVoxel_ : nullptr; // 0.9.8
+    st.playerScale = adminScale_; // 0.9.8 admin 人物大小
     {
         float want = leanAmt_*0.4f;
         float rx=-std::cos(camYaw_), rz=std::sin(camYaw_); // right=( -cos, sin )
@@ -1087,6 +1176,12 @@ std::string Engine::stateJson(){
     addi("phoneOut",phoneOut_?1:0); addi("wpOn",wpOn_?1:0); addf("wpX",wpX_); addf("wpZ",wpZ_);
     addf("dayTime",dayTime_); addi("rain",rain_?1:0); addf("crashVol",crashVol_);
     addi("demoMode",demoMode_); addi("demoChunks",demoChunksLoaded_); addi("chunkDebug",chunkDebug_?1:0);
+    // 0.9.8 arena team-fight shell + map name + net stub state (never online)
+    addi("scoreA",scoreA_); addi("scoreB",scoreB_); addi("deaths",deaths_);
+    addi("arenaMode",world_.arenaMode?1:0); addi("netEnabled",net_.enabled()?1:0); addf("pitch",fpPitch_);
+    addi("selBlock",selBlock_); addi("maxBuildH",VoxelWorld::CY);
+    o+="\"map\":\""+std::string(World::MAP_NAME)+"\",";
+    o+="\"netTransport\":\""+std::string(net_.transportName())+"\",";
     { const Vehicle* cc=world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr; addf("carHp",cc?cc->hp:100); }
     o+="\"shop\":\""+pendingShop_+"\","; pendingShop_="";
     o+="\"sound\":\""+soundEvent_+"\","; soundEvent_="";
@@ -1118,6 +1213,7 @@ std::string Engine::exportGameplayJson(){
     char t[256];
     std::snprintf(t,sizeof(t),"\"currency\":%ld,\"kills\":%d,\"wanted\":%d,\"playerX\":%.1f,\"playerZ\":%.1f,\"hasPos\":true,",currency_,kills_,wanted_,player_.pos.x,player_.pos.z); o+=t;
     std::snprintf(t,sizeof(t),"\"meds\":{\"bandage\":%d,\"painkiller\":%d,\"surgery\":%d,\"medkit\":%d},",meds_[0],meds_[1],meds_[2],meds_[3]); o+=t;
+    o+="\"equippedPrimary\":\""+equippedPrimary_+"\",";
     o+="\"activeMission\":\""+activeMission_+"\",\"completedMissions\":[";
     for(size_t i=0;i<completed_.size();i++){ o+="\""+completed_[i]+"\""; if(i+1<completed_.size()) o+=","; }
     o+="],\"bagItems\":[";

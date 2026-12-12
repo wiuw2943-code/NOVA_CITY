@@ -67,7 +67,7 @@ int main(){
     }
     // --- 6) crate push + bounce + sleep (World props)
     {
-        World w; w.build();
+        World w; w.arenaMode=false; w.build(); // 0.9.8: HK regression suite (arena is default now)
         auto cols=w.colliders(false);
         Prop p; p.kind=0; p.pos={20,0,-525}; p.half={0.4f,0.4f,0.4f}; p.mass=18; p.restitution=0.25f; p.sleeping=true;
         w.props.clear(); w.props.push_back(p);
@@ -89,7 +89,7 @@ int main(){
     }
     // --- 8) casing bounce: kind-1 particle bounces on ground (World::update)
     {
-        World w; w.build();
+        World w; w.arenaMode=false; w.build(); // 0.9.8: HK regression suite (arena is default now)
         Particle c; c.kind=1; c.life=2.0f; c.pos={20,1.5f,-525}; c.vel={0.5f,0.5f,0};
         w.particles.clear(); w.particles.push_back(c);
         float minY=99; bool bounced=false; float prevVy=0;

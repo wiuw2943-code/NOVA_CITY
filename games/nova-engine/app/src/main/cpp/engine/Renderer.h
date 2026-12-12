@@ -47,6 +47,8 @@ struct RenderState {
     bool chunkDebug{false}; // tier-coloured chunk borders
     const Terrain* terrain{nullptr};
     const VoxelWorld* voxel{nullptr};
+    const VoxelWorld* arenaVoxel{nullptr}; // 0.9.8 arena placed blocks (demoMode 0)
+    float playerScale{1.0f}; // 0.9.8 admin 人物大小 (TP body + skeleton scale)
 };
 // Procedural texture ids (generated in C++, no asset files)
 enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_SIGN8=20, TEX_SIGN9=21, TEX_SIGN10=22, TEX_SIGN11=23, TEX_SIGN12=24, TEX_SIGN13=25, TEX_SIGN14=26, TEX_SIGN15=27, TEX_COUNT=28 }; // 0.9: +dirt/tile/8 signs; 0.9.4: 16 Traditional Chinese neon signs (Signs.h, generated)
@@ -121,6 +123,7 @@ private:
     std::unordered_map<int64_t, BatchGroup> terrainBufs_;
     std::unordered_map<int64_t, int> terrainLod_;
     BatchGroup voxelBuf_; bool voxelBufBuilt_{false}; int voxelVerSeen_{-1};
+    BatchGroup arenaVoxelBuf_; bool arenaVoxelBufBuilt_{false}; int arenaVoxelVerSeen_{-1}; // 0.9.8
     void drawBatchGroup(const BatchGroup& g, const Mat4& vp, const Vec3& eye);
     BatchGroup uploadBatchMesh(const std::vector<float>& data);
     void drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st);

@@ -2,6 +2,7 @@
 #include "Renderer.h"
 #include "Scene.h"
 #include "World.h"
+#include "NetInterface.h"
 #include "Skeleton.h"
 #include "Physics.h"
 #include "Terrain.h"
@@ -30,7 +31,14 @@ public:
     void setSettingsEx(float sens,float sensAds,float gyroSens,float gyroSensAds,float joySens,float joyDeadzone,
                        int gyroMode,bool gyroSteer,bool gyroInvert,bool invertY,bool invertMove,
                        const char* quality,bool glassBlur,bool firstPerson);
-    void gyro(float wx,float wy,float wz,float dt); // rad/s device coords, landscape-mapped in Engine
+    void gyro(float wx,float wy,float wz,float dt);
+    // 0.9.8 P0 touch fix: while a touch-look drag is active, gyro aiming must
+    // not fight it (Java reports look-pointer state every frame).
+    void setTouchLookActive(bool on){ touchLookActive_=on; }
+    // 0.9.8 admin ("最高权限"): live tuning, defaults = normal play.
+    void setAdmin(float walkMul,float sprintMul,float scale,bool fly,float flySpeed,float jumpMul,float gravMul,bool god,bool infAmmo);
+    float adminWalkMul_{1}, adminSprintMul_{1}, adminScale_{1}, adminFlySpeed_{12}, adminJumpMul_{1}, adminGravMul_{1};
+    bool adminFly_{false}, adminGod_{false}, adminInfAmmo_{false}; // rad/s device coords, landscape-mapped in Engine
     void gyroCalibrate(); // 0.7: zero smoothed gyro + steering (Java also zeroes sensor bias)
     void resetPosition(); // 0.7: teleport to safe spawn (设置/暂停「重置位置」)
     void applySaveJson(const std::string& json); // 0.9.1: queued, applied on GL thread in frame()
@@ -50,9 +58,19 @@ private:
     Renderer renderer_;
     Scene scene_;
     World world_;
+    NetInterface net_; // 0.9.8 multiplayer interface stub (disabled, loopback only)
+    bool touchLookActive_{false};
+    int scoreA_{0}, scoreB_{0}, deaths_{0}; // 0.9.8 arena team-fight shell
+    std::string equippedPrimary_{"m4a1"};   // 0.9.8 warehouse-equipped primary (persisted via save)
     // 0.9.6 CGTE dormant engine modules (terrain/chunks/voxel demos)
     Terrain terrain_;
     VoxelWorld voxel_;
+    // 0.9.8 arena block building (搭方块): separate empty voxel world over the
+    // arena (origin -64,-64, 8x8 chunks), max build height CY=64 blocks=64m.
+    // Edits are session-only (not saved) - stated honestly in README/help.
+    VoxelWorld arenaVoxel_;
+    int selBlock_{7}; // BLK_PLANK default; backpack UI selects 1..8
+    bool placeQueued_{false}, digQueued_{false};
     int demoMode_{0};            // 0 HK, 1 terrain, 2 voxel
     bool chunkDebug_{false};
     Vec3 hkSavedPos_{}; bool hkPosSaved_{false};
@@ -86,7 +104,7 @@ private:
     bool gyroSteer_{false}, gyroInvert_{false};
     float gyroSmX_{0}, gyroSmY_{0}, gyroSmZ_{0}, gyroSteerVal_{0};
     float stuckT_{0}; // 0.7 unstuck timer: overlapping solid continuously >0.5s -> teleport out
-    static constexpr float SPAWN_X{20.0f}, SPAWN_Z{-525.0f}; // 0.9 TST waterfront promenade spawn (host-tested open)
+    static constexpr float SPAWN_X{0.0f}, SPAWN_Z{-42.0f}; // 0.9.8 arena team-A spawn (open ground, host-tested)
     Vec3 findOpenPoint(Vec3 want) const; // nearest point whose player AABB overlaps no collider
     void placePlayer(Vec3 want); // set pos to findOpenPoint(want), zero vel
     int qualityTier_{1}; // 0 smooth, 1 balanced, 2 hd
@@ -120,7 +138,7 @@ private:
     bool leanL_{false}, leanR_{false};
     float leanAmt_{0}; // smoothed -1..1 (right positive)
     float diveT_{-1};  // >=0 while diving (airtime + slide + recovery)
-    float stanceEye() const { return stance_==2?0.45f:(stance_==1?1.05f:1.62f); }
+    float stanceEye() const { return (stance_==2?0.45f:(stance_==1?1.05f:1.62f))*adminScale_; } // 0.9.8 admin size scales eye height
     bool inWater_{false};   // player wading (shore shallows)
     float splashT_{0};      // splash particle/sound cadence while wading
     // 0.9.3 interaction animations + phone + waypoint + gull cries

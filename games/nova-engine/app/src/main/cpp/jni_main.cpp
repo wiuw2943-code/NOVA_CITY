@@ -60,6 +60,12 @@ JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeStartMission(JNIE
 JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetSafeMode(JNIEnv*, jobject, jboolean on){
     g_engine.setSafeMode(on==JNI_TRUE);
 }
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetAdmin(JNIEnv*, jobject, jfloat walk, jfloat sprint, jfloat scale, jboolean fly, jfloat flySpeed, jfloat jump, jfloat grav, jboolean god, jboolean infAmmo){
+    g_engine.setAdmin(walk,sprint,scale,fly==JNI_TRUE,flySpeed,jump,grav,god==JNI_TRUE,infAmmo==JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetTouchLook(JNIEnv*, jobject, jboolean on){
+    g_engine.setTouchLookActive(on==JNI_TRUE);
+}
 JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetNpcsEnabled(JNIEnv*, jobject, jboolean on){
     g_engine.setNpcsEnabled(on==JNI_TRUE);
 }

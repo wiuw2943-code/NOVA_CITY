@@ -25,7 +25,7 @@ static bool walkBlocked(World& w, Vec3 from, Vec3 vel, float seconds){
 }
 
 int main(){
-    World w; w.build();
+    World w; w.arenaMode=false; w.build(); // 0.9.8: HK regression suite (arena is default now)
     printf("world: %zu boxes, %zu doors, %zu vehicles, %zu gulls\n", w.boxes.size(), w.doors.size(), w.vehicles.size(), w.gulls.size());
     // --- 1) vehicle collision: sedan at (14,-535) yaw 1.57, bus at (-60,-528)
     {

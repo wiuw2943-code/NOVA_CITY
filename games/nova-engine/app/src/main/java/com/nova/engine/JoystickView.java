@@ -26,6 +26,10 @@ public class JoystickView extends View {
     public JoystickView(Context c){ super(c); }
     /** 0.9.5: exposed for the touch-debug readout (which pointer walks). */
     public int joyPointerId(){ return joyId; }
+    /** 0.9.8 P0: MainActivity mirrors its look-pointer ID here so this view's
+     *  self-heal/claim logic never steals the look finger (mirror of the
+     *  Activity-side fix: look adoption must never steal the joystick finger). */
+    public int lookPointerId=-1;
     @Override protected void onDraw(Canvas cv){
         super.onDraw(cv);
         float cx=getWidth()/2f, cy=getHeight()/2f, R=Math.min(getWidth(),getHeight())/2f-4;
@@ -52,6 +56,7 @@ public class JoystickView extends View {
             // refuse extra fingers while we already own one.
             if(joyId>=0) return false;
             int i=e.getActionIndex();
+            if(e.getPointerId(i)==lookPointerId) return false; // 0.9.8 P0: that finger is looking, not walking
             joyId=e.getPointerId(i);
             update(e,i,cx,cy,R);
             return true;
@@ -62,6 +67,7 @@ public class JoystickView extends View {
                 // pointer is currently inside the joystick bounds, adopt it
                 // so a missed DOWN/POINTER_DOWN can never wedge movement.
                 for(int k=0;k<e.getPointerCount();k++){
+                    if(e.getPointerId(k)==lookPointerId) continue; // 0.9.8 P0: never steal the look finger
                     float px=e.getX(k), py=e.getY(k);
                     if(px>=0&&px<=getWidth()&&py>=0&&py<=getHeight()){ joyId=e.getPointerId(k); break; }
                 }

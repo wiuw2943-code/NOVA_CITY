@@ -108,6 +108,8 @@ struct Ped {
     float downTimer{0}; bool hostile{false}; float shootCd{0}; float walkPhase{0};
     float ragdollT{0}; float ragdollSeed{0}; // 0.9.4: limp-flail timer/phase after death
     float tx{0}, tz{0}; float retarget{0}; float color[3]{0.7f,0.5f,0.4f}; float fleeTimer{0};
+    int team{0};            // 0.9.8 arena: 0 = team A / neutral, 1 = team B target
+    bool steveStyle{false}; // 0.9.8 arena: blue-shirt blocky-man target (original procedural homage)
 };
 struct Loot {
     Vec3 pos; bool taken{false};
@@ -127,7 +129,20 @@ struct Decal { Vec3 pos; float life{0}; float size{1}; int kind{0}; float yaw{0}
 struct Round { Vec3 pos; Vec3 scale{1,1,1}; float color[4]{1,1,1,1}; int kind{0}; float emissive{0}; };
 class World {
 public:
+    // 0.9.8: default playable map is the central-duel arena ("中央对掏场"):
+    // one central building, two symmetric spawn sides, only simple houses as
+    // cover (user: too many houses, they block the view). The Hong Kong world
+    // stays in source as buildHongKong() (dormant, not default) so nothing is lost.
+    bool arenaMode{true};
+    int houseCount{0};            // house/building objects in CURRENT build (test_098 compares modes)
+    Vec3 spawnA{0,0,-42};         // arena team-A spawn (open ground, faces central building)
+    Vec3 spawnB{0,0,42};          // arena team-B spawn (mirrored)
+    static constexpr const char* MAP_NAME = "中央对掏场";
     void build();
+    void buildHongKong();
+    void buildArena();
+    void simpleHouse(float x,float z,float w,float d,float h,float r,float g,float b,bool withDoor,const char* name);
+    void centralBuilding();
     void update(float dt);
     std::vector<AABB> colliders(bool includeCar) const;
     std::vector<StaticBox> boxes;
@@ -147,8 +162,11 @@ public:
     // 0.9.4 water: harbour (z -500..500) + south sea (z>1600). Shore wading only;
     // seawalls still block deep-water entry (documented honestly in README).
     static constexpr float WATER_Y = 0.05f;
-    static bool inWaterRect(float x, float z) {
+    // 0.9.8: arena has no water; the old static harbour test would have put
+    // the whole arena "underwater", so it is mode-aware now.
+    bool inWaterRect(float x, float z) const {
         (void)x;
+        if (arenaMode) return false;
         return (z > -500.0f && z < 500.0f) || z > 1595.0f;
     }
     // 0.9.4 prop physics step. cols = static colliders (+doors); player/car

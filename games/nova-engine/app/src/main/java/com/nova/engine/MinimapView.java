@@ -23,37 +23,22 @@ public class MinimapView extends View {
         cv.drawCircle(cx,cy,R,p);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(Color.argb(200,255,255,255));
         cv.drawCircle(cx,cy,R,p);
-        float scale=R/320f; // 0.9: 1:1 HK map, local ~640m view; distant blips clamp to edge
+        float scale=R/70f; // 0.9.8 arena: ~140m view covers the whole arena
         float px=(float)state.optDouble("px",0), pz=(float)state.optDouble("pz",0);
         p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(180,120,125,130));
-        // 0.9 HK: harbour band + main roads (world coords, meters)
-        p.setColor(Color.argb(170,40,90,150));
-        { float hx=cx+(0-px)*scale, hz=cy+(0-pz)*scale; cv.drawRect(cx-R,hz-500*scale,cx+R,hz+500*scale,p); }
-        p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(180,120,125,130));
-        drawRoad(cv,cx,cy,scale,px,pz,0,545,2800,12); drawRoad(cv,cx,cy,scale,px,pz,0,-545,2800,12);
-        drawRoad(cv,cx,cy,scale,px,pz,0,0,14,2800);
-        drawRoad(cv,cx,cy,scale,px,pz,0,-850,2800,10); drawRoad(cv,cx,cy,scale,px,pz,0,850,2800,10);
-        drawRoad(cv,cx,cy,scale,px,pz,-400,-1050,10,1100); drawRoad(cv,cx,cy,scale,px,pz,400,-1050,10,1100);
-        blip(cv,cx,cy,scale,px,pz,0,-860,Color.rgb(90,220,120),"shop");       // gun shop Mong Kok
-        blip(cv,cx,cy,scale,px,pz,420,580,Color.rgb(240,90,90),"clinic");     // Wan Chai clinic
-        blip(cv,cx,cy,scale,px,pz,-560,-860,Color.rgb(100,170,255),"dealer"); // SSP car dealer
-        blip(cv,cx,cy,scale,px,pz,120,-600,Color.rgb(150,180,255),"police");  // TST police
-        blip(cv,cx,cy,scale,px,pz,40,-600,Color.rgb(255,150,200),"clothes");  // TST clothes
-        blip(cv,cx,cy,scale,px,pz,-160,-620,Color.rgb(150,255,200),"safe");   // TST safehouse
-        blip(cv,cx,cy,scale,px,pz,-600,-860,Color.rgb(255,190,90),"garage");  // SSP garage
-        blip(cv,cx,cy,scale,px,pz,-80,-580,Color.rgb(240,120,120),"pharmacy");// TST pharmacy
-        blip(cv,cx,cy,scale,px,pz,0,620,Color.rgb(120,230,160),"shop");       // Central store
-        // 0.9 district labels (drawn when in local view)
+        // 0.9.8 arena: dirt lane + central building + base pads + perimeter
+        p.setColor(Color.argb(180,120,96,64));
+        drawRoad(cv,cx,cy,scale,px,pz,0,0,24,116);
+        p.setColor(Color.argb(200,150,150,148));
+        drawRoad(cv,cx,cy,scale,px,pz,0,-42,44,24); drawRoad(cv,cx,cy,scale,px,pz,0,42,44,24);
+        drawRoad(cv,cx,cy,scale,px,pz,0,0,19,15);
+        drawRoad(cv,cx,cy,scale,px,pz,-60,0,1,112); drawRoad(cv,cx,cy,scale,px,pz,60,0,1,112);
+        drawRoad(cv,cx,cy,scale,px,pz,0,-55,121,1); drawRoad(cv,cx,cy,scale,px,pz,0,55,121,1);
+        blip(cv,cx,cy,scale,px,pz,0,-48,Color.rgb(90,220,120),"shop"); // supply point
         p.setColor(Color.argb(200,255,255,255)); p.setTextSize(17); p.setTextAlign(Paint.Align.CENTER);
-        districtLabel(cv,cx,cy,scale,px,pz,0,-620,"尖沙咀");
-        districtLabel(cv,cx,cy,scale,px,pz,0,620,"中環");
-        districtLabel(cv,cx,cy,scale,px,pz,430,600,"灣仔");
-        districtLabel(cv,cx,cy,scale,px,pz,0,-870,"旺角");
-        districtLabel(cv,cx,cy,scale,px,pz,-610,-870,"深水埗");
-        districtLabel(cv,cx,cy,scale,px,pz,150,1000,"山頂");
-        districtLabel(cv,cx,cy,scale,px,pz,500,-1350,"獅子山");
-        districtLabel(cv,cx,cy,scale,px,pz,800,600,"銅鑼灣");
-        districtLabel(cv,cx,cy,scale,px,pz,0,0,"維多利亞港");
+        districtLabel(cv,cx,cy,scale,px,pz,0,0,"中央楼");
+        districtLabel(cv,cx,cy,scale,px,pz,0,-42,"A队");
+        districtLabel(cv,cx,cy,scale,px,pz,0,42,"B队");
         JSONArray vs=state.optJSONArray("vehicles");
         if(vs!=null) for(int i=0;i<vs.length();i++){
             JSONArray v=vs.optJSONArray(i); if(v==null) continue;

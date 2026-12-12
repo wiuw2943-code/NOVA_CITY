@@ -722,7 +722,11 @@ void Renderer::buildBatches(const World& world){
           float maxDim=std::max(b.size.x,std::max(b.size.y,b.size.z));
           bool groundSlab = b.size.y<0.35f && (b.size.x>18.0f||b.size.z>18.0f);
           bool round = tex<TEX_SIGN0 && !groundSlab && minDim>0.09f && maxDim<90.0f;
-          if(round){ float r=clampf(minDim*0.28f,0.03f,0.32f); genRoundedBox(verts, r/b.size.x, r/b.size.y, r/b.size.z, 2); }
+          // 0.9.8 shape balance (user: "太圆了...保留圆润，还要有点方块"):
+          // radius halved (0.28->0.14 of min dim, cap 0.32->0.16m) so blocks
+          // stay blocky with beveled edges instead of pill-shaped; flat face
+          // centres stay flat (genRoundedBox). Rocks/trees use sphere rounds.
+          if(round){ float r=clampf(minDim*0.14f,0.02f,0.16f); genRoundedBox(verts, r/b.size.x, r/b.size.y, r/b.size.z, 2); }
           else verts.assign(cubeData, cubeData+36*8); }
         for(size_t i=0;i<verts.size()/8;i++){
             const float* cv = &verts[i*8];
@@ -950,10 +954,34 @@ void Renderer::drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st){
             }
         }
     }
+    // 0.9.8 arena placed blocks (demoMode 0): own mesh buffer, rebuilt on edit
+    if(st.demoMode==0 && st.arenaVoxel){
+        const VoxelWorld& av=*st.arenaVoxel;
+        if(!arenaVoxelBufBuilt_ || arenaVoxelVerSeen_!=av.version()){
+            if(arenaVoxelBuf_.vbo) glDeleteBuffers(1,&arenaVoxelBuf_.vbo);
+            if(arenaVoxelBuf_.vao) glDeleteVertexArrays(1,&arenaVoxelBuf_.vao);
+            std::vector<float> mesh; av.buildMesh(mesh);
+            arenaVoxelBuf_=uploadBatchMesh(mesh); arenaVoxelBufBuilt_=true; arenaVoxelVerSeen_=av.version();
+        }
+        drawBatchGroup(arenaVoxelBuf_,vp,eye);
+        // highlight targeted block
+        Vec3 e2{st.playerPos.x,st.playerPos.y+st.eyeH,st.playerPos.z};
+        float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
+        Vec3 dir{std::sin(st.camYaw)*cp,sp,std::cos(st.camYaw)*cp};
+        VoxelHit h=av.raycast(e2,dir,6.0f);
+        if(h.hit){
+            float hl[4]={1,1,1,1}; float bx=av.originX()+h.bx, by=h.by, bz=av.originZ()+h.bz;
+            for(int i=0;i<2;i++) for(int j=0;j<2;j++){
+                drawBoxE(vp,Mat4::translation(bx+0.5f,by+i,bz+j)*Mat4::scale(1.04f,0.05f,0.05f),hl,TEX_NONE,1,1.2f,hl);
+                drawBoxE(vp,Mat4::translation(bx+j,by+i,bz+0.5f)*Mat4::scale(0.05f,0.05f,1.04f),hl,TEX_NONE,1,1.2f,hl);
+                drawBoxE(vp,Mat4::translation(bx+i,by+0.5f,bz+j)*Mat4::scale(0.05f,1.04f,0.05f),hl,TEX_NONE,1,1.2f,hl);
+            }
+        }
+    }
     if(!st.firstPerson){ // simple TP body so the demo reads in third person
         float body[4]={0.2f,0.35f,0.8f,1}, skin[4]={0.85f,0.62f,0.45f,1};
         Mat4 base=Mat4::translation(st.playerPos)*Mat4::rotationY(st.playerYaw);
-        drawBox(vp,base*Mat4::translation(0,0.95f,0)*Mat4::scale(0.55f,1.1f,0.3f),body);
+        drawBox(vp,base*Mat4::translation(0,0.95f*st.playerScale,0)*Mat4::scale(0.55f*st.playerScale,1.1f*st.playerScale,0.3f*st.playerScale),body); // 0.9.8 admin size
         drawBox(vp,base*Mat4::translation(0,1.72f,0)*Mat4::scale(0.34f,0.36f,0.34f),skin);
     }
     if(st.chunkDebug) drawChunkDebug(vp,st);
@@ -1377,7 +1405,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     }
     // character from skeleton (third person only; FP hides body)
     if (!st.driving && !st.firstPerson) {
-        Mat4 root = Mat4::translation(st.playerPos) * Mat4::rotationY(st.playerYaw);
+        Mat4 root = Mat4::translation(st.playerPos) * Mat4::rotationY(st.playerYaw) * Mat4::scale(st.playerScale,st.playerScale,st.playerScale); // 0.9.8 admin size
         for (const auto& b : skel.bones())
             if (b.name=="head") // 0.9.5 round head (0.9.7: realistic 0.155x0.235x0.19 proportions)
                 drawSphere(vp, root * b.world * Mat4::translation(b.partOffset) * Mat4::scale(b.partScale.x*1.05f,b.partScale.y*1.05f,b.partScale.z*1.05f), b.color, TEX_NONE);

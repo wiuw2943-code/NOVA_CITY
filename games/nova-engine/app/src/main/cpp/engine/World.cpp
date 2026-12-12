@@ -40,6 +40,7 @@ void World::addLoot(float x,float z,const char* n,int v,float w,int gw,int gh,in
     Loot l; l.pos={x,0.6f,z}; l.name=n; l.value=v; l.w=w; l.gw=gw; l.gh=gh; l.rarity=r; l.icon=ic; loots.push_back(l);
 }
 void World::building(float x, float z, float w, float d, float h, float r, float g, float b, bool withDoor, const char* name) {
+    houseCount++; // 0.9.8: count every house/building object (arena reduction test)
     // 0.7 facade styles (procedural, proportions following Kenney City Kit / Quaternius
     // Downtown MegaKit CC0 references: storefront band + awning, parapet flat roofs for
     // commercial, pitched roofs for suburban, balconies/setbacks for apartments).
@@ -205,6 +206,137 @@ void World::building(float x, float z, float w, float d, float h, float r, float
     }
 }
 void World::build() {
+    houseCount=0;
+    if (arenaMode) buildArena(); else buildHongKong();
+}
+// 0.9.8 simple plain house: rectangular massing, flat roof, one door, two
+// windows. No luxury dressing - user asked for simple houses only.
+void World::simpleHouse(float x,float z,float w,float d,float h,float r,float g,float b,bool withDoor,const char* name){
+    houseCount++;
+    float t=0.3f;
+    box({x,h/2,z-d/2},{w,h,t},r,g,b);
+    box({x-w/2,h/2,z},{t,h,d},r*0.94f,g*0.94f,b*0.94f);
+    box({x+w/2,h/2,z},{t,h,d},r*0.94f,g*0.94f,b*0.94f);
+    float seg=(w-1.1f)/2;
+    box({x-0.55f-seg/2,h/2,z+d/2},{seg,h,t},r,g,b);
+    box({x+0.55f+seg/2,h/2,z+d/2},{seg,h,t},r,g,b);
+    box({x,h-0.4f,z+d/2},{1.1f,h-2.2f,t},r,g,b);
+    box({x,h+0.12f,z},{w+0.5f,0.24f,d+0.5f},0.45f,0.32f,0.24f,false); // flat roof slab
+    winBox(*this,{x-w/4,1.7f,z+d/2+0.06f},{1.1f,1.0f,0.08f});
+    winBox(*this,{x+w/4,1.7f,z+d/2+0.06f},{1.1f,1.0f,0.08f});
+    winBox(*this,{x,1.7f,z-d/2-0.06f},{1.4f,1.0f,0.08f});
+    if(withDoor){ Door dr; dr.hinge={x-0.55f,0,z+d/2}; dr.name=name; doors.push_back(dr); }
+}
+// 0.9.8 central building: enterable from both sides (doors on +-z), simple
+// interior cover, flat roof deck reachable by exterior steps (0.5m rise each,
+// inside the 0.65m step tolerance). Rectangular massing, rounded corners only.
+void World::centralBuilding(){
+    houseCount++;
+    float W=18, D=14, H=7, t=0.35f;
+    float r=0.72f,g=0.66f,b=0.58f;
+    // side walls (x sides solid)
+    box({-W/2,H/2,0},{t,H,D},r,g,b);
+    box({ W/2,H/2,0},{t,H,D},r,g,b);
+    // front/back walls with 2.2m door gaps centred
+    for(int s=-1;s<=1;s+=2){
+        float z=s*D/2, seg=(W-2.2f)/2;
+        box({-1.1f-seg/2,H/2,z},{seg,H,t},r,g,b);
+        box({ 1.1f+seg/2,H/2,z},{seg,H,t},r,g,b);
+        box({0,H-0.6f,z},{2.2f,H-2.6f,t},r,g,b); // lintel above door
+        Door dr; dr.hinge={-1.1f,0,z}; dr.width=2.2f; dr.height=2.6f; dr.name="中央楼大门"; doors.push_back(dr);
+        winBox(*this,{-5.5f,3.4f,z+(s>0?0.2f:-0.2f)},{2.2f,1.6f,0.08f});
+        winBox(*this,{ 5.5f,3.4f,z+(s>0?0.2f:-0.2f)},{2.2f,1.6f,0.08f});
+        winBox(*this,{0,5.2f,z+(s>0?0.2f:-0.2f)},{3.2f,1.4f,0.08f});
+    }
+    // roof deck (collider, standable) + parapet
+    box({0,H+0.15f,0},{W+0.6f,0.3f,D+0.6f},0.5f,0.48f,0.46f);
+    box({0,H+0.75f,-D/2-0.15f},{W+0.6f,0.9f,0.25f},r*0.9f,g*0.9f,b*0.9f,false);
+    box({0,H+0.75f, D/2+0.15f},{W+0.6f,0.9f,0.25f},r*0.9f,g*0.9f,b*0.9f,false);
+    box({-W/2-0.15f,H+0.75f,0},{0.25f,0.9f,D+0.6f},r*0.9f,g*0.9f,b*0.9f,false);
+    // east parapet leaves a gap where the stairs arrive
+    box({W/2+0.15f,H+0.75f,-4.5f},{0.25f,0.9f,5.0f},r*0.9f,g*0.9f,b*0.9f,false);
+    box({W/2+0.15f,H+0.75f, 4.5f},{0.25f,0.9f,5.0f},r*0.9f,g*0.9f,b*0.9f,false);
+    // interior cover: crates + counter
+    box({-4,0.6f,-2},{2.4f,1.2f,1.2f},0.55f,0.42f,0.3f);
+    box({ 4,0.6f, 2},{2.4f,1.2f,1.2f},0.55f,0.42f,0.3f);
+    box({ 4,0.6f,-3},{1.2f,1.2f,2.4f},0.5f,0.5f,0.52f);
+    box({-4,0.6f, 3},{1.2f,1.2f,2.4f},0.5f,0.5f,0.52f);
+    // exterior stairs on east side: 14 steps of 0.5m up to the roof deck (7.3m)
+    for(int i=0;i<14;i++){
+        float top=0.5f*(i+1);
+        box({W/2+1.6f,top/2,-6.5f+i*1.0f},{2.6f,top,1.0f},0.6f,0.6f,0.58f);
+    }
+    // banner above the south door (plain coloured panel, no copied assets)
+    box({0,4.6f,-D/2-0.25f},{6.0f,1.2f,0.15f},0.75f,0.25f,0.2f,false);
+    box({0,4.6f, D/2+0.25f},{6.0f,1.2f,0.15f},0.2f,0.35f,0.75f,false);
+}
+// 0.9.8 ARENA "中央对掏场": Peace-Elite-style team-deathmatch layout (style
+// concepts only, all original geometry): one central building, two symmetric
+// spawn sides, mid-lane cover, only simple houses. Spawn view is open.
+void World::buildArena(){
+    boxes.clear(); doors.clear(); vehicles.clear(); peds.clear(); loots.clear(); shops.clear(); lamps.clear(); trafficLights.clear();
+    gulls.clear(); tosses.clear(); props.clear(); particles.clear(); decals.clear(); rounds.clear();
+    // ground: grass field + dirt centre lane + concrete base pads
+    box({0,-0.1f,0},{160,0.2f,140},0.24f,0.42f,0.2f,false);
+    box({0,0.02f,0},{24,0.06f,116},0.45f,0.34f,0.22f,false);          // dirt lane
+    box({0,0.03f,-42},{44,0.07f,24},0.62f,0.62f,0.6f,false);          // A pad
+    box({0,0.03f, 42},{44,0.07f,24},0.62f,0.62f,0.6f,false);          // B pad
+    // perimeter walls (colliders)
+    box({-60,1.5f,0},{1,3,112},0.58f,0.56f,0.54f);
+    box({ 60,1.5f,0},{1,3,112},0.58f,0.56f,0.54f);
+    box({0,1.5f,-55},{121,3,1},0.58f,0.56f,0.54f);
+    box({0,1.5f, 55},{121,3,1},0.58f,0.56f,0.54f);
+    // central building
+    centralBuilding();
+    // bases: 2 simple houses each side (cover only), doors facing centre lane
+    simpleHouse(-14,-44,8,7,4,0.78f,0.7f,0.6f,true,"A队小屋");
+    simpleHouse( 14,-44,8,7,4,0.78f,0.7f,0.6f,true,"A队小屋");
+    simpleHouse(-14, 44,8,7,4,0.6f,0.68f,0.78f,true,"B队小屋");
+    simpleHouse( 14, 44,8,7,4,0.6f,0.68f,0.78f,true,"B队小屋");
+    // mid-lane cover, mirrored in z (symmetry checked by test_098)
+    for(int s=-1;s<=1;s+=2){
+        box({-8,0.55f,s*18.0f},{5,1.1f,0.6f},0.6f,0.6f,0.58f);           // low wall
+        box({ 8,0.55f,s*18.0f},{5,1.1f,0.6f},0.6f,0.6f,0.58f);
+        box({-16,0.5f,s*10.0f},{3.4f,1.0f,0.8f},0.62f,0.55f,0.4f);       // sandbag row
+        box({ 16,0.5f,s*10.0f},{3.4f,1.0f,0.8f},0.62f,0.55f,0.4f);
+        box({-20,0.6f,s*28.0f},{0.6f,1.2f,4.5f},0.55f,0.55f,0.57f);      // barrier
+        box({ 20,0.6f,s*28.0f},{0.6f,1.2f,4.5f},0.55f,0.55f,0.57f);
+        addProp(-4,s*24.0f,0); addProp(4,s*24.0f,0);                        // pushable crates
+        addProp(-26,s*34.0f,1); addProp(26,s*34.0f,1);                      // bins
+    }
+    // 4 lamps only (0.9.7 fewer-lights rule kept)
+    const float lp[4][2]={{-25,-25},{25,-25},{-25,25},{25,25}};
+    for(auto& q: lp){ lamps.push_back({q[0],4.6f,q[1]}); box({q[0],2.3f,q[1]},{0.18f,4.6f,0.18f},0.35f,0.35f,0.38f,false); }
+    // parked cars as cover (drivable, existing systems)
+    { Vehicle v; v.pos={-30,0,0}; v.yaw=0.4f; v.color[0]=0.75f;v.color[1]=0.25f;v.color[2]=0.2f; vehicles.push_back(v); }
+    { Vehicle v; v.pos={ 30,0,0}; v.yaw=-0.4f; v.color[0]=0.2f;v.color[1]=0.35f;v.color[2]=0.8f; vehicles.push_back(v); }
+    policeCar.pos={-34,0,-42}; policeCar.yaw=1.2f; policeCar.police=true; policeCar.type="police"; policeCar.name="警车";
+    // 0.9.8 shooting targets: blue-shirt blocky-man peds at B side + mid (team 1,
+    // hostile so they can shoot back; shown when NPC toggle is ON - arena default
+    // ON since 0.9.8, see SaveManager). Original procedural look, no copied assets.
+    const float tp[6][2]={{-6,36},{6,36},{0,48},{-10,14},{10,14},{0,22}};
+    for(int i=0;i<6;i++){ Ped p; p.pos={tp[i][0],0,tp[i][1]}; p.tx=tp[i][0]; p.tz=tp[i][1];
+        p.hostile=true; p.team=1; p.steveStyle=true;
+        p.color[0]=0.15f; p.color[1]=0.45f; p.color[2]=0.85f; // blue shirt
+        peds.push_back(p); }
+    // a couple of neutral wanderers near A (team 0)
+    for(int i=0;i<2;i++){ Ped p; p.pos={i==0?-20.0f:20.0f,0,-30}; p.tx=p.pos.x; p.tz=p.pos.z;
+        p.hostile=false; p.team=0; p.steveStyle=true;
+        p.color[0]=0.2f; p.color[1]=0.6f; p.color[2]=0.75f; peds.push_back(p); }
+    // loot: ammo/meds at centre + mid lanes
+    addLoot(0,-12,"弹药箱",300,0.5f,2,1,0,"🧰");
+    addLoot(0, 12,"弹药箱",300,0.5f,2,1,0,"🧰");
+    addLoot(-3,0,"急救包",400,0.4f,2,2,1,"🩹");
+    addLoot( 3,0,"急救包",400,0.4f,2,2,1,"🩹");
+    // shop at A base
+    shops.push_back({0,-48,5,"supply","补给点"});
+    // corner trees/rocks (visual rounds, no colliders, off the lanes)
+    const float tr[6][2]={{-52,-48},{52,-48},{-52,48},{52,48},{-52,0},{52,0}};
+    for(auto& q: tr){ Round c; c.pos={q[0],3.4f,q[1]}; c.scale={3.2f,3.6f,3.2f}; c.color[0]=0.2f;c.color[1]=0.45f;c.color[2]=0.2f;c.color[3]=1; c.kind=0; rounds.push_back(c);
+        box({q[0],1.2f,q[1]},{0.5f,2.4f,0.5f},0.4f,0.3f,0.2f,false); }
+    chunks.keepActiveAt(0,0); chunks.keepActiveAt(spawnA.x,spawnA.z); chunks.keepActiveAt(spawnB.x,spawnB.z);
+}
+void World::buildHongKong() {
     // ===== 0.9 HONG KONG MAP (1:1 meter layout, stylized homage, all original geometry) =====
     // Coordinates in meters. Victoria Harbour is 1000m wide (z -500..500) between
     // Kowloon Peninsula (north, z<-500) and Hong Kong Island (south, z>500), matching

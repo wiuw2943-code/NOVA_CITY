@@ -37,6 +37,11 @@ public class NativeBridge {
     // 0.9.1: crash-loop safe mode (256 textures, no MSAA, smooth tier) + NPC toggle (default OFF)
     public static native void nativeSetSafeMode(boolean on);
     public static native void nativeSetNpcsEnabled(boolean on);
+    // 0.9.8 P0: while a touch-look drag is active, gyro aiming pauses so the
+    // two never fight (root cause of walk-forward auto pitch-up on device).
+    public static native void nativeSetTouchLook(boolean on);
+    // 0.9.8 admin ("最高者权限"): live tuning values from the floating window
+    public static native void nativeSetAdmin(float walkMul, float sprintMul, float scale, boolean fly, float flySpeed, float jumpMul, float gravMul, boolean god, boolean infAmmo);
     // 0.9.3: discard toss, big-map waypoint, phone viewmodel
     public static native void nativeDiscard(String itemJson);
     public static native void nativeSetWaypoint(float x, float z, boolean on);

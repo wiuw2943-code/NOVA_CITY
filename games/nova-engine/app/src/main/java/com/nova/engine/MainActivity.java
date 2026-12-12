@@ -53,13 +53,14 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.7"; public static final int VERSION_CODE=17;
+    public static final String VERSION="0.9.8"; public static final int VERSION_CODE=18;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
     private LinearLayout subBody;
     private TextView subTitle, hudHp, hudInfo, hudWeapon, hudPrompt, hudMission, hudStars, hudSpeed, hudFps, homeStats, loadTip, hudTouch;
-    private TextView hudClock, hudWp;
+    private TextView hudClock, hudWp, hudScore;
+    private Button adminBubble; private LinearLayout adminPanel; // 0.9.8 最高者权限 floating window
     private LinearLayout hudStatusRow; private View chipBleed, chipFracture, chipPain;
     private String lastWid="";
     private android.media.SoundPool soundPool; private int sndShot=0,sndHorn=0,sndCrash=0,sndSwing=0,sndBusted=0;
@@ -103,13 +104,9 @@ public class MainActivity extends Activity {
     static String weaponName(String id){ for(String[] w:WEAPONS) if(w[0].equals(id)) return w[1]; return id; }
     static long weaponPrice(String id){ for(String[] w:WEAPONS) if(w[0].equals(id)) return Long.parseLong(w[2]); return 3000; }
     static final String[][] MISSIONS={
-        {"m1","送货到车库","把货物送到深水埗车库（黄点）","联络人·迪克文森","3000"},
-        {"m2","接乘客到中环","开车或步行到中环便利店（黄点）","联络人·老周","2500"},
-        {"m3","收集物资","搜刮任意 3 个物资（进屋搜刮）","医生·艾薇塔","4000"},
-        {"m4","限时送达","300 秒内到达湾仔诊所（黄点）","联络人·迪克文森","5000"},
-        {"m5","送文件到警局","把文件送到尖沙咀警局（黄点）","联络人·老周","3500"},
-        {"m6","护送乘客","护送跟随你的乘客到中环便利店（黄点）","联络人·老周","4500"},
-        {"m7","限时送药","240 秒内把药品送到尖沙咀药房（黄点）","医生·艾薇塔","6000"}};
+        {"m1","冲到中央楼","跑到地图中央的楼（黄点）","对掏场","2000"},
+        {"m2","收集物资","搜刮任意 3 个物资","对掏场","3000"},
+        {"m3","冲到对面基地","跑到对面 B 队基地（黄点）","对掏场","3000"}};
 
     /** 0.9.5 iOS-26-style liquid glass (Java Views cannot do true backdrop
      *  blur cheaply, so this is a layered fake: translucent vertical gradient
@@ -213,6 +210,7 @@ public class MainActivity extends Activity {
         try{ NativeBridge.nativeSetSafeMode(safeMode); }catch(Throwable ignored){}
         try{ NativeBridge.nativeSetNpcsEnabled(save.npcsEnabled); }catch(Throwable ignored){}
         try{ NativeBridge.nativeSetDemoMode(save.demoTerrain?1:(save.demoVoxel?2:0), save.chunkDebug); }catch(Throwable ignored){} // 0.9.6 CGTE demos
+        try{ NativeBridge.nativeSetAdmin(save.adminWalk,save.adminSprint,save.adminScale,save.adminFly,save.adminFlySpeed,save.adminJump,save.adminGrav,save.adminGod,save.adminInfAmmo); }catch(Throwable ignored){} // 0.9.8 admin
         NativeBridge.nativeSetSettingsEx(save.sens, save.sensAds, save.gyroSens, save.gyroSensAds,
             save.joySens, save.joyDeadzone, hasGyro?save.gyroMode:0, save.gyroSteer, save.gyroInvert,
             save.invertY, save.invertMove, effQuality, effGlass, save.firstPerson);
@@ -298,6 +296,7 @@ public class MainActivity extends Activity {
                     lastFrameNs=now;
                     if(inGame&&!paused){
                         NativeBridge.nativeSetJoy(joystick!=null?joystick.dx:0, joystick!=null?joystick.dy:0);
+                        NativeBridge.nativeSetTouchLook(lookId>=0); // 0.9.8 P0: gyro pauses while touch-looking
                         // 0.7: gyro ADDS to touch look (both feed camYaw/fpPitch in C++), never blocks it
                         if(hasGyro&&save.gyroMode!=0) NativeBridge.nativeGyro(gyroX-gyroBiasX,gyroY-gyroBiasY,gyroZ-gyroBiasZ,dt);
                         NativeBridge.nativeFrame(dt);
@@ -320,7 +319,7 @@ public class MainActivity extends Activity {
         // dispatch through the HUD layer; when the joystick grabbed the first
         // pointer, later pointers could be swallowed before reaching glView.
         // Activity-level observation sees EVERY pointer regardless of order.
-        buildHud(); buildHome(); buildSub(); buildLoading(); buildBag(); buildPause(); buildLayoutEditor(); buildMap();
+        buildHud(); buildHome(); buildSub(); buildLoading(); buildBag(); buildPause(); buildLayoutEditor(); buildMap(); buildAdminWindow();
         setContentView(root);
         hideBars();
         showHome();
@@ -372,6 +371,14 @@ public class MainActivity extends Activity {
             minimap.getLocationOnScreen(loc);
             if(sx>=loc[0]&&sx<=loc[0]+minimap.getWidth()&&sy>=loc[1]&&sy<=loc[1]+minimap.getHeight()) return true;
         }
+        if(adminBubble!=null&&adminBubble.getVisibility()==View.VISIBLE){
+            adminBubble.getLocationOnScreen(loc);
+            if(sx>=loc[0]&&sx<=loc[0]+adminBubble.getWidth()&&sy>=loc[1]&&sy<=loc[1]+adminBubble.getHeight()) return true;
+        }
+        if(adminPanel!=null&&adminPanel.getVisibility()==View.VISIBLE){
+            adminPanel.getLocationOnScreen(loc);
+            if(sx>=loc[0]&&sx<=loc[0]+adminPanel.getWidth()&&sy>=loc[1]&&sy<=loc[1]+adminPanel.getHeight()) return true;
+        }
         for(Button b:touchBtns.values()){
             if(b.getVisibility()!=View.VISIBLE) continue;
             b.getLocationOnScreen(loc);
@@ -379,10 +386,26 @@ public class MainActivity extends Activity {
         }
         return false;
     }
+    // 0.9.8 P0 ROOT CAUSE (device: walk forward -> auto pitch-up "龙抬头",
+    // walk blocks look, look blocks walk): when the joystick thumb pushes
+    // UP past the joystick view's top edge, onControlRaw() said "not on a
+    // control", so the MOVE self-heal ADOPTED THE JOYSTICK POINTER as the
+    // look pointer. Pushing forward (dy<0) then drove fpPitch up forever,
+    // and the real look finger was ignored (lookId already set). Fixes:
+    // never adopt the joystick's own pointer ID, and drop a look pointer
+    // that is currently inside the (inflated) joystick area.
+    private boolean inJoystickArea(float sx,float sy){
+        if(joystick==null||joystick.getVisibility()!=View.VISIBLE) return false;
+        int[] loc=new int[2]; joystick.getLocationOnScreen(loc);
+        float m=90; // thumb overshoot margin (px)
+        return sx>=loc[0]-m&&sx<=loc[0]+joystick.getWidth()+m&&sy>=loc[1]-m&&sy<=loc[1]+joystick.getHeight()+m;
+    }
     private void adoptLook(MotionEvent e,int skipIdx){
+        int joyId=joystick!=null?joystick.joyPointerId():-1;
         for(int k=0;k<e.getPointerCount();k++){
             if(k==skipIdx) continue;
-            if(!onControlRaw(e.getRawX(k),e.getRawY(k))){ lookId=e.getPointerId(k); lookLX=e.getRawX(k); lookLY=e.getRawY(k); return; }
+            if(e.getPointerId(k)==joyId) continue; // never steal the joystick finger
+            if(!onControlRaw(e.getRawX(k),e.getRawY(k))&&!inJoystickArea(e.getRawX(k),e.getRawY(k))){ lookId=e.getPointerId(k); lookLX=e.getRawX(k); lookLY=e.getRawY(k); return; }
         }
         lookId=-1;
     }
@@ -399,6 +422,8 @@ public class MainActivity extends Activity {
             }
         } else if(act==MotionEvent.ACTION_MOVE){
             int i=lookId>=0?e.findPointerIndex(lookId):-1;
+            // 0.9.8 P0: a look pointer inside the joystick area is the thumb, drop it
+            if(i>=0&&inJoystickArea(e.getRawX(i),e.getRawY(i))){ lookId=-1; i=-1; }
             if(i<0){ adoptLook(e,-1); i=lookId>=0?e.findPointerIndex(lookId):-1; } // self-heal
             if(i>=0){ NativeBridge.nativeLook(e.getRawX(i)-lookLX,e.getRawY(i)-lookLY); lookLX=e.getRawX(i); lookLY=e.getRawY(i); }
         } else if(act==MotionEvent.ACTION_CANCEL){
@@ -407,6 +432,7 @@ public class MainActivity extends Activity {
             int i=e.getActionIndex();
             if(e.getPointerId(i)==lookId) adoptLook(e,i);
         }
+        if(joystick!=null) joystick.lookPointerId=lookId; // 0.9.8 P0: joystick self-heal must not steal the look finger
         if(save!=null&&save.touchDebug){
             int joyId=joystick!=null?joystick.joyPointerId():-1;
             StringBuilder sb=new StringBuilder("触控调试 视角id=").append(lookId).append(" 摇杆id=").append(joyId).append(" 指针:");
@@ -485,6 +511,8 @@ public class MainActivity extends Activity {
         // 0.9.5: clock moved under the minimap (was top-centre at y=58, where
         // it overlapped the 暂停/背包 buttons in the device screenshot).
         hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,238,0,0));
+        hudScore=mkText("",14,Color.WHITE); hudScore.setBackground(glass(60,100)); hudScore.setPadding(14,8,14,8);
+        hud.addView(hudScore,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,88,0,0)); // 0.9.8 arena score
         hudWp=mkText("",13,Color.rgb(120,230,255)); hudWp.setBackground(glass(60,100)); hudWp.setPadding(12,6,12,6);
         hudWp.setVisibility(View.GONE);
         hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,276,0,0)); // under minimap+clock, away from top-centre buttons
@@ -514,6 +542,8 @@ public class MainActivity extends Activity {
         addTouchBtn("btnLeanL","左探头",52,0);  // 0.9.4 lean
         addTouchBtn("btnLeanR","右探头",52,0);  // 0.9.4 lean
         addTouchBtn("btnBag","背包",54,0);
+        addTouchBtn("btnPlace","放置",54,0); // 0.9.8 搭方块
+        addTouchBtn("btnDig","挖掘",54,0);
         addTouchBtn("btnPause","暂停",50,0);
         addTouchBtn("btnSettings","设置",54,Color.argb(100,90,90,160));
         addTouchBtn("btnPhone","手机",54,0);
@@ -584,6 +614,8 @@ public class MainActivity extends Activity {
                     else if(id.equals("btnMed")) NativeBridge.nativeAction("med");
                     else if(id.equals("btnView")){ NativeBridge.nativeAction("view"); save.firstPerson=!save.firstPerson; save.save(); toast(save.firstPerson?"第一人称":"第三人称"); }
                     else if(id.equals("btnBag")) showBag();
+                    else if(id.equals("btnPlace")) NativeBridge.nativeAction("placeBlock");
+                    else if(id.equals("btnDig")) NativeBridge.nativeAction("digBlock");
                     else if(id.equals("btnPause")) pauseGame();
                     else if(id.equals("btnSettings")){ settingsFromGame=true; paused=true; showSettings(); }
                 }
@@ -609,6 +641,7 @@ public class MainActivity extends Activity {
             putL(o,"btnDoor",66,34,1,1); putL(o,"btnMed",78,34,1,1); putL(o,"btnSwap",90,34,1,1);
             putL(o,"btnView",66,16,1,1); putL(o,"btnCar",90,16,1,1);
             putL(o,"btnSettings",36,8,1,1); putL(o,"btnPause",44,8,1,1); putL(o,"btnBag",56,8,1,1); putL(o,"btnPhone",64,8,1,1);
+            putL(o,"btnPlace",10,52,1,1); putL(o,"btnDig",10,36,1,1); // 0.9.8 搭方块 buttons
             putL(o,"btnGas",90,74,1,1); putL(o,"btnBrake",78,78,1,1); putL(o,"btnReverse",78,58,1,1);
             putL(o,"btnLeft",12,78,1,1); putL(o,"btnRight",24,78,1,1); putL(o,"btnHand",90,54,1,1); putL(o,"btnHorn",78,40,1,1);
             return o;
@@ -653,7 +686,9 @@ public class MainActivity extends Activity {
                 p.width=(int)(joyBase*j.optDouble("scale",1)); p.height=p.width; joystick.setAlpha((float)j.optDouble("opacity",1)); joystick.setLayoutParams(p); }
         }catch(Exception ignored){}
         for(Map.Entry<String,Button> e:touchBtns.entrySet()){
-            JSONObject v=L.optJSONObject(e.getKey()); if(v==null) continue;
+            JSONObject v=L.optJSONObject(e.getKey());
+            if(v==null) v=defaultLayout().optJSONObject(e.getKey()); // 0.9.8: new buttons in old saved layouts
+            if(v==null) continue;
             Button b=e.getValue();
             int base=b.getLayoutParams()!=null?b.getLayoutParams().width:66; if(base<=0) base=66;
             if(b.getContentDescription()==null) b.setContentDescription(String.valueOf(base));
@@ -690,6 +725,7 @@ public class MainActivity extends Activity {
                         chipFracture.setVisibility(s.optInt("fracture")==1?View.VISIBLE:View.GONE);
                         chipPain.setVisibility(s.optDouble("pain")>0?View.VISIBLE:View.GONE);
                         hudInfo.setText("科恩币 ¥"+s.optLong("currency")+"\n背包 "+s.optInt("bagCells",s.optInt("bagCount"))+"/24格 · ¥"+s.optInt("bagValue"));
+                        if(hudScore!=null) hudScore.setText(s.optString("map","中央对掏场")+" · A队 "+s.optInt("scoreA")+" : "+s.optInt("scoreB")+" B队 · 击杀 "+s.optInt("kills")+" · 死亡 "+s.optInt("deaths"));
                         double dt2=s.optDouble("dayTime",10); int hh=(int)dt2, mm=(int)((dt2-hh)*60);
                         hudClock.setText(String.format("%02d:%02d",hh,mm)+(s.optInt("rain")==1?" 🌧":" ☀"));
                         String wid=s.optString("weapon","pistol");
@@ -747,13 +783,13 @@ public class MainActivity extends Activity {
         homeScreen=new FrameLayout(this);
         CoverView cover=new CoverView(this);
         homeScreen.addView(cover,new FrameLayout.LayoutParams(-1,-1));
-        TextView sub=mkText("自由之城 · NOVA CITY 0.8 · OPEN WORLD",16,Color.WHITE);
+        TextView sub=mkText("中央对掏场 · NOVA CITY 0.9.8 · 中央一栋楼，两边对打",16,Color.WHITE);
         sub.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); sub.setShadowLayer(10,0,2,Color.BLACK);
         homeScreen.addView(sub,lp(-2,-2,Gravity.TOP|Gravity.LEFT,42,128,0,0));
         homeStats=mkText("",14,Color.WHITE); homeStats.setBackground(glass(80,130)); homeStats.setPadding(18,12,18,12);
         homeScreen.addView(homeStats,lp(430,-2,Gravity.TOP|Gravity.RIGHT,0,24,24,0));
         LinearLayout menu=new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL);
-        String[][] items={{"开始游戏","start"},{"仓库","warehouse"},{"联络人","contacts"},{"任务","tasks"},{"市场","market"},{"改枪 / 配装","modding"},{"设置","settings"},{"检查更新","update"}};
+        String[][] items={{"开始游戏","start"},{"仓库","warehouse"},{"联络人","contacts"},{"任务","tasks"},{"市场","market"},{"改枪 / 配装","modding"},{"联机","net"},{"设置","settings"},{"检查更新","update"}};
         for(final String[] it:items){
             Button b=mkBtn(it[0],19); b.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); b.setPadding(24,0,0,0);
             b.setBackground(neonBtnBg());
@@ -778,6 +814,7 @@ public class MainActivity extends Activity {
         else if(k.equals("tasks")) showTasks();
         else if(k.equals("market")) showMarket();
         else if(k.equals("modding")) showModding();
+        else if(k.equals("net")) showNetReserved();
         else if(k.equals("settings")) showSettings();
         else if(k.equals("update")) checkUpdate(true);
     }
@@ -799,10 +836,11 @@ public class MainActivity extends Activity {
             if(prog[0]<100) ui.postDelayed(this,160);
             else {
                 loadingScreen.setVisibility(View.GONE);
+                gyroBiasX=gyroX; gyroBiasY=gyroY; gyroBiasZ=gyroZ; // 0.9.8 P0: auto-calibrate drift at entry
                 pushSaveToNative();
                 paused=false; inGame=true;
                 hud.setVisibility(View.VISIBLE); applyLayout();
-                toast("欢迎来到自由之城：自由漫游，接任务赚钱，买车买枪");
+                toast("欢迎来到中央对掏场：中间一栋楼，两边对打；蓝衣小人是靶子");
             }
         }};
         loadBar.setProgress(0); ui.postDelayed(step,160);
@@ -810,7 +848,7 @@ public class MainActivity extends Activity {
     private void buildLoading(){
         loadingScreen=new FrameLayout(this);
         loadingScreen.addView(new CoverView(this),new FrameLayout.LayoutParams(-1,-1));
-        TextView t=mkText("正在进入自由之城…",26,Color.WHITE); t.setShadowLayer(10,0,2,Color.BLACK);
+        TextView t=mkText("正在进入中央对掏场…",26,Color.WHITE); t.setShadowLayer(10,0,2,Color.BLACK);
         loadingScreen.addView(t,lp(-2,-2,Gravity.CENTER,0,-60,0,0));
         loadBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); loadBar.setMax(100);
         loadingScreen.addView(loadBar,lp(600,24,Gravity.CENTER,0,0,0,0));
@@ -936,13 +974,39 @@ public class MainActivity extends Activity {
             long s=0; for(SaveManager.Item i:save.warehouse) s+=Math.round(i.value*save.fluct);
             save.currency+=s; save.warehouse.clear(); save.save(); showWarehouse(); } });
         btns.addView(s1); btns.addView(s2); btns.addView(s3); subBody.addView(btns);
+        // 0.9.8: owned weapons with 装备 buttons (buy -> warehouse -> equip here)
+        subBody.addView(rowText("我的武器（点「装备」换成主武器，进游戏按切枪切换）："));
+        for(final String wid: new java.util.ArrayList<>(save.ownedWeapons)){
+            LinearLayout row=new LinearLayout(this);
+            boolean eq=wid.equals(save.equippedPrimary);
+            row.addView(rowText(weaponName(wid)+(eq?"（已装备）":"")));
+            Button eb=rowBtn(eq?"已装备":"装备"); eb.setEnabled(!eq);
+            eb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ equipWeapon(wid); } });
+            row.addView(eb); subBody.addView(row);
+        }
         subBody.addView(buildGrid(save.warehouse,8,8,true));
         subBody.addView(rowText("点物品查看详情/出售。白色普通 · 绿色优秀 · 蓝色稀有 · 紫色史诗 · 金色传说"));
     }
+    // 0.9.8: bought weapons go to the WAREHOUSE (ownedWeapons); the user
+    // equips them manually in the warehouse screen. No auto-equip on buy.
     private void buyWeapon(String wid,double disc){
         long p=Math.round(weaponPrice(wid)*disc);
         if(save.currency<p){ toast("科恩币不足"); return; }
-        save.currency-=p; if(!save.ownedWeapons.contains(wid)) save.ownedWeapons.add(wid); save.save(); toast("已购买 "+weaponName(wid));
+        save.currency-=p; if(!save.ownedWeapons.contains(wid)) save.ownedWeapons.add(wid);
+        save.save(); pushSaveToNative();
+        toast("已买入 "+weaponName(wid)+"，已放入仓库（去仓库点「装备」换上）");
+    }
+    // 0.9.8: multiplayer is an interface stub only - no server, no connection.
+    private void showNetReserved(){
+        openSub("联机（接口预留，暂未开放）");
+        subBody.addView(rowText("正式版会开放联机。现在只有接口，没有服务器，不会联网，也不会扣流量。"));
+        subBody.addView(rowText("引擎里已预留 NetInterface / INetTransport（连接、断开、发送、接收、房间概念）和本地回环传输，之后接服务器时直接换传输层就行。"));
+        subBody.addView(rowText("现在先单机对掏：中央一栋楼，两边对打，蓝衣小人是靶子。"));
+    }
+    // 0.9.8: warehouse weapon equip - sets the primary slot via equippedPrimary
+    private void equipWeapon(String wid){
+        save.equippedPrimary=wid; save.save(); pushSaveToNative();
+        toast("已装备 "+weaponName(wid)+"（主武器）"); showWarehouse();
     }
     private void buyMed(String k,double disc){
         int base=k.equals("bandage")?400:k.equals("painkiller")?600:k.equals("surgery")?1800:1200;
@@ -1085,6 +1149,69 @@ public class MainActivity extends Activity {
         });
         return sb;
     }
+    // 0.9.8 "最高者权限" floating window: draggable bubble on the game screen;
+    // tap opens the value editor. Plain in-game Views (no overlay permission).
+    // Only the bubble/panel themselves consume touches; look-drag ignores them
+    // via onControlRaw, so walk+look multi-touch is unaffected.
+    private void buildAdminWindow(){
+        adminBubble=mkBtn("最高者权限",13);
+        adminBubble.setBackground(glass(90,140));
+        FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(-2,-2);
+        bp.gravity=Gravity.TOP|Gravity.LEFT; bp.leftMargin=(int)dp(16); bp.topMargin=(int)dp(330);
+        adminBubble.setLayoutParams(bp);
+        final float[] downXY=new float[2]; final int[] startM=new int[2]; final long[] downT=new long[1];
+        adminBubble.setOnTouchListener(new View.OnTouchListener(){ public boolean onTouch(View v,MotionEvent e){
+            FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)v.getLayoutParams();
+            if(e.getActionMasked()==MotionEvent.ACTION_DOWN){ downXY[0]=e.getRawX(); downXY[1]=e.getRawY(); startM[0]=p.leftMargin; startM[1]=p.topMargin; downT[0]=System.currentTimeMillis(); return true; }
+            if(e.getActionMasked()==MotionEvent.ACTION_MOVE){ p.leftMargin=startM[0]+(int)(e.getRawX()-downXY[0]); p.topMargin=startM[1]+(int)(e.getRawY()-downXY[1]); v.setLayoutParams(p); return true; }
+            if(e.getActionMasked()==MotionEvent.ACTION_UP){
+                float moved=(float)Math.hypot(e.getRawX()-downXY[0],e.getRawY()-downXY[1]);
+                if(moved<24&&System.currentTimeMillis()-downT[0]<400) toggleAdminPanel();
+                return true; }
+            return false; } });
+        hud.addView(adminBubble);
+        adminPanel=new LinearLayout(this); adminPanel.setOrientation(LinearLayout.VERTICAL);
+        adminPanel.setBackground(glass(90,150)); adminPanel.setPadding(20,14,20,14);
+        FrameLayout.LayoutParams pp=new FrameLayout.LayoutParams((int)dp(360),-2);
+        pp.gravity=Gravity.TOP|Gravity.LEFT; pp.leftMargin=(int)dp(16); pp.topMargin=(int)dp(390);
+        adminPanel.setLayoutParams(pp); adminPanel.setVisibility(View.GONE);
+        hud.addView(adminPanel);
+        updateAdminWindowVisibility();
+    }
+    private void updateAdminWindowVisibility(){
+        if(adminBubble==null) return;
+        boolean on=save!=null&&save.adminWindow;
+        adminBubble.setVisibility(on?View.VISIBLE:View.GONE);
+        if(!on&&adminPanel!=null) adminPanel.setVisibility(View.GONE);
+    }
+    private void toggleAdminPanel(){
+        if(adminPanel.getVisibility()==View.VISIBLE){ adminPanel.setVisibility(View.GONE); return; }
+        adminPanel.removeAllViews();
+        adminPanel.addView(rowText("最高者权限（拖动即时生效并保存）"));
+        TextView a1=rowText(""); adminPanel.addView(a1); adminPanel.addView(sensSlider(0.3f,3.0f,save.adminWalk,a1,"移动速度倍率",v->save.adminWalk=v));
+        TextView a2=rowText(""); adminPanel.addView(a2); adminPanel.addView(sensSlider(0.3f,3.0f,save.adminSprint,a2,"疾跑速度倍率",v->save.adminSprint=v));
+        TextView a3=rowText(""); adminPanel.addView(a3); adminPanel.addView(sensSlider(0.5f,2.0f,save.adminScale,a3,"人物大小",v->save.adminScale=v));
+        TextView a4=rowText(""); adminPanel.addView(a4); adminPanel.addView(sensSlider(4.0f,40.0f,save.adminFlySpeed,a4,"升空速度",v->save.adminFlySpeed=v));
+        TextView a5=rowText(""); adminPanel.addView(a5); adminPanel.addView(sensSlider(0.5f,3.0f,save.adminJump,a5,"跳跃高度倍率",v->save.adminJump=v));
+        TextView a6=rowText(""); adminPanel.addView(a6); adminPanel.addView(sensSlider(0.1f,2.0f,save.adminGrav,a6,"重力倍率",v->save.adminGrav=v));
+        adminPanel.addView(adminCb("升空/飞行（开：跳跃键上升，趴下下降）",save.adminFly,v->save.adminFly=v));
+        adminPanel.addView(adminCb("无敌",save.adminGod,v->save.adminGod=v));
+        adminPanel.addView(adminCb("无限弹药",save.adminInfAmmo,v->save.adminInfAmmo=v));
+        LinearLayout row=new LinearLayout(this);
+        Button rst=rowBtn("恢复默认"); rst.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.adminWalk=1f; save.adminSprint=1f; save.adminScale=1f; save.adminFlySpeed=12f; save.adminJump=1f; save.adminGrav=1f;
+            save.adminFly=false; save.adminGod=false; save.adminInfAmmo=false;
+            save.save(); pushSettingsToNative(); toggleAdminPanel(); toggleAdminPanel(); toast("已恢复默认"); } });
+        Button cls=rowBtn("关闭"); cls.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ adminPanel.setVisibility(View.GONE); } });
+        row.addView(rst); row.addView(cls); adminPanel.addView(row);
+        adminPanel.setVisibility(View.VISIBLE);
+    }
+    private CheckBox adminCb(String text,boolean val,final java.util.function.Consumer<Boolean> apply){
+        CheckBox cb=new CheckBox(this); cb.setText(text); cb.setTextColor(Color.WHITE); cb.setChecked(val);
+        cb.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener(){
+            public void onCheckedChanged(android.widget.CompoundButton b,boolean c){ apply.accept(c); save.save(); pushSettingsToNative(); } });
+        return cb;
+    }
     private void showSettings(){
         openSub("设置");
         // --- 灵敏度 (0.6 sliders, live-applied + persisted) ---
@@ -1151,15 +1278,38 @@ public class MainActivity extends Activity {
         final CheckBox invMCb=new CheckBox(this); invMCb.setText("移动方向反转（默认关，已修复前进/横移）"); invMCb.setTextColor(Color.WHITE); invMCb.setChecked(save.invertMove); subBody.addView(invMCb);
         final CheckBox fpCb=new CheckBox(this); fpCb.setText("第一人称（关=第三人称骨骼角色）"); fpCb.setTextColor(Color.WHITE); fpCb.setChecked(save.firstPerson); subBody.addView(fpCb);
         final CheckBox glassCb=new CheckBox(this); glassCb.setText("液态玻璃真模糊+折射（关=假玻璃省电）"); glassCb.setTextColor(Color.WHITE); glassCb.setChecked(save.glassBlur); subBody.addView(glassCb);
-        final CheckBox npcCb=new CheckBox(this); npcCb.setText("行人/NPC（测试版默认关，测地图时关着更流畅）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.1
+        final CheckBox npcCb=new CheckBox(this); npcCb.setText("对掏靶子人/行人（默认开，关了就没有靶子打）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.8 arena targets default ON
+        subBody.addView(rowText("地图：中央对掏场（0.9.8 新地图，香港地图代码保留未启用）"));
+        subBody.addView(rowText("联机：接口预留，暂未开放（无服务器，不联网）"));
         final CheckBox touchCb=new CheckBox(this); touchCb.setText("触控调试（显示指针ID/区域，截图反馈用）"); touchCb.setTextColor(Color.WHITE); touchCb.setChecked(save.touchDebug); subBody.addView(touchCb); // 0.9.4
         // 0.9.6 CGTE engine demo section (dormant modules, default off)
-        subBody.addView(rowText("CGTE Engine 0.9.7 · 引擎演示（通用模块，默认关）"));
+        subBody.addView(rowText("CGTE Engine 0.9.8 · 引擎演示（通用模块，默认关）"));
         final CheckBox terCb=new CheckBox(this); terCb.setText("程序地形测试（种子地形岛，区块流式加载）"); terCb.setTextColor(Color.WHITE); terCb.setChecked(save.demoTerrain); subBody.addView(terCb);
         final CheckBox voxCb=new CheckBox(this); voxCb.setText("方块测试（开火键挖方块，互动键放方块）"); voxCb.setTextColor(Color.WHITE); voxCb.setChecked(save.demoVoxel); subBody.addView(voxCb);
         final CheckBox dbgCb=new CheckBox(this); dbgCb.setText("区块调试显示（金=永久/绿=活跃/黄=半刷新/灰=卸载）"); dbgCb.setTextColor(Color.WHITE); dbgCb.setChecked(save.chunkDebug); subBody.addView(dbgCb);
         subBody.addView(rowText("更新服务器地址（version.json）"));
         final EditText urlEt=new EditText(this); urlEt.setText(save.updateUrl); urlEt.setTextColor(Color.WHITE); subBody.addView(urlEt);
+        // 0.9.8 settings-persistence fix: immediate save+push on every toggle
+        android.widget.CompoundButton.OnCheckedChangeListener imm=(b,c)->{ save.save(); pushSettingsToNative(); };
+        gyroSteerCb.setOnCheckedChangeListener((b,c)->{ save.gyroSteer=c; imm.onCheckedChanged(b,c); });
+        gyroInvCb.setOnCheckedChangeListener((b,c)->{ save.gyroInvert=c; imm.onCheckedChanged(b,c); });
+        fpsCb.setOnCheckedChangeListener((b,c)->{ save.showFps=c; imm.onCheckedChanged(b,c); });
+        invYCb.setOnCheckedChangeListener((b,c)->{ save.invertY=c; imm.onCheckedChanged(b,c); });
+        invMCb.setOnCheckedChangeListener((b,c)->{ save.invertMove=c; imm.onCheckedChanged(b,c); });
+        fpCb.setOnCheckedChangeListener((b,c)->{ save.firstPerson=c; imm.onCheckedChanged(b,c); });
+        glassCb.setOnCheckedChangeListener((b,c)->{ save.glassBlur=c; imm.onCheckedChanged(b,c); });
+        npcCb.setOnCheckedChangeListener((b,c)->{ save.npcsEnabled=c; imm.onCheckedChanged(b,c); });
+        touchCb.setOnCheckedChangeListener((b,c)->{ save.touchDebug=c; if(hudTouch!=null) hudTouch.setVisibility(c?View.VISIBLE:View.GONE); imm.onCheckedChanged(b,c); });
+        terCb.setOnCheckedChangeListener((b,c)->{ save.demoTerrain=c; imm.onCheckedChanged(b,c); });
+        voxCb.setOnCheckedChangeListener((b,c)->{ save.demoVoxel=c; imm.onCheckedChanged(b,c); });
+        dbgCb.setOnCheckedChangeListener((b,c)->{ save.chunkDebug=c; imm.onCheckedChanged(b,c); });
+        urlEt.setOnFocusChangeListener((v,has)->{ if(!has){ String u=urlEt.getText().toString().trim(); if(u.length()>0){ save.updateUrl=u; save.save(); } } });
+        // 0.9.8 最高者权限 entry: toggles the in-game floating window (persisted)
+        Button adminBtn=rowBtn("最高者权限（浮动窗口）："+(save.adminWindow?"开 ✓":"关"));
+        adminBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.adminWindow=!save.adminWindow; save.save(); updateAdminWindowVisibility();
+            toast(save.adminWindow?"浮动窗口已开：进游戏点「最高者权限」改数值":"浮动窗口已关"); showSettings(); } });
+        subBody.addView(adminBtn);
         Button saveBtn=rowBtn("保存设置");
         saveBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
             save.showFps=fpsCb.isChecked(); save.invertY=invYCb.isChecked(); save.invertMove=invMCb.isChecked();
@@ -1696,6 +1846,17 @@ public class MainActivity extends Activity {
         TextView med=mkText("药品：绷带×"+save.meds.getOrDefault("bandage",0)+" 止痛×"+save.meds.getOrDefault("painkiller",0)+" 手术×"+save.meds.getOrDefault("surgery",0)+" 医疗包×"+save.meds.getOrDefault("medkit",0),13,Color.WHITE);
         col.addView(med);
         col.addView(rowText("点物品可出售或丢弃（丢弃会扔到地上，可捡回）"));
+        // 0.9.8 搭方块：选方块（无限量测试），最高可搭 64 格 = 64 米
+        col.addView(rowText("搭方块（最高 64 格/64 米，方块无限量；搭的方块本次游戏有效）："));
+        LinearLayout brow=new LinearLayout(this);
+        String[][] blks={{"1","草"},{"2","泥土"},{"3","石头"},{"4","原木"},{"5","树叶"},{"6","沙子"},{"7","木板"},{"8","玻璃"}};
+        for(final String[] bk: blks){
+            Button bb=rowBtn(bk[1]);
+            bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                NativeBridge.nativeAction("selBlock"+bk[0]); toast("已选方块："+bk[1]+"（按「放置」搭、「挖掘」拆）"); } });
+            brow.addView(bb);
+        }
+        col.addView(brow);
         Button close=mkBtn("关闭",16);
         close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagScreen.setVisibility(View.GONE); paused=false; } });
         col.addView(close);
@@ -1741,7 +1902,7 @@ public class MainActivity extends Activity {
         editArea.removeAllViews();
         int W=getResources().getDisplayMetrics().widthPixels, H=getResources().getDisplayMetrics().heightPixels;
         if(W<=0){ W=2340; H=1080; }
-        String[] keys={"joy","btnFire","btnAds","btnJump","btnDoor","btnCar","btnLoot","btnReload","btnSwap","btnMed","btnView","btnBag","btnPause","btnSettings","btnPhone","btnGas","btnBrake","btnLeft","btnRight","btnHand"};
+        String[] keys={"joy","btnFire","btnAds","btnJump","btnDoor","btnCar","btnLoot","btnReload","btnSwap","btnMed","btnView","btnBag","btnPause","btnSettings","btnPhone","btnGas","btnBrake","btnLeft","btnRight","btnHand","btnPlace","btnDig"};
         for(final String k:keys){
             JSONObject v=editLayout.optJSONObject(k); if(v==null) continue;
             Button b=mkBtn(k,11);

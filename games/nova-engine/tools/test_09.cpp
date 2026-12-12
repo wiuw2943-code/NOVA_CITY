@@ -77,7 +77,7 @@ int main(){
     }
     // --- 4) 0.9 HK map: spawn points collision-free on both harbour sides + bridge crossing
     {
-        World w; w.build();
+        World w; w.arenaMode=false; w.build(); // 0.9.8: HK regression suite (arena is default now)
         auto cols = w.colliders(true);
         printf("HK world: %zu boxes, %zu doors, %zu colliders\n", w.boxes.size(), w.doors.size(), cols.size());
         auto freeAt=[&](float x,float z){ Body b; b.pos={x,0,z}; return !bodyOverlaps(b,cols); };

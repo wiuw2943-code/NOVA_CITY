@@ -33,23 +33,32 @@ uint8_t VoxelWorld::get(int bx, int by, int bz) const {
     int lx = bx - cx * CX, lz = bz - cz * CZ;
     return it->second.b[(by * CZ + lz) * CX + lx];
 }
+void VoxelWorld::generateEmpty(int chunksX, int chunksZ) {
+    chunks_.clear();
+    for (int cz = 0; cz < chunksZ; cz++) for (int cx = 0; cx < chunksX; cx++) chunks_[key(cx, cz)] = Chunk{};
+    generated_ = true; version_++;
+}
 void VoxelWorld::set(int bx, int by, int bz, uint8_t t) {
     if (by < 0 || by >= CY) return;
     int cx = divFloor(bx, CX), cz = divFloor(bz, CZ);
-    auto it = chunks_.find(key(cx, cz)); if (it == chunks_.end()) return;
+    // 0.9.8 chunk-boundary fix: create the chunk on demand instead of
+    // silently dropping edits that land outside pre-generated chunks
+    // (placing across a chunk border used to vanish).
+    auto it = chunks_.find(key(cx, cz));
+    if (it == chunks_.end()) { if (t == BLK_AIR) return; it = chunks_.emplace(key(cx, cz), Chunk{}).first; }
     int lx = bx - cx * CX, lz = bz - cz * CZ;
     it->second.b[(by * CZ + lz) * CX + lx] = t;
     version_++;
 }
 float VoxelWorld::groundHeightAt(float wx, float wz) const {
-    int bx = (int)std::floor(wx - OX), bz = (int)std::floor(wz - OZ);
+    int bx = (int)std::floor(wx - ox_), bz = (int)std::floor(wz - oz_);
     for (int y = CY - 1; y >= 0; y--) if (get(bx, y, bz) != BLK_AIR) return (float)(y + 1);
     return 0.0f;
 }
 VoxelHit VoxelWorld::raycast(Vec3 origin, Vec3 dir, float maxDist) const {
     VoxelHit h;
     // work in block space
-    Vec3 o{origin.x - OX, origin.y, origin.z - OZ};
+    Vec3 o{origin.x - ox_, origin.y, origin.z - oz_};
     Vec3 d = dir.normalized(); if (d.length() < 0.01f) return h;
     int bx = (int)std::floor(o.x), by = (int)std::floor(o.y), bz = (int)std::floor(o.z);
     int sx = d.x > 0 ? 1 : -1, sy = d.y > 0 ? 1 : -1, sz = d.z > 0 ? 1 : -1;
@@ -79,6 +88,7 @@ void VoxelWorld::blockColor(uint8_t t, int face, float out[3]) {
         case BLK_LEAVES: c[0]=0.25f;c[1]=0.5f;c[2]=0.2f; break;
         case BLK_SAND: c[0]=0.8f;c[1]=0.72f;c[2]=0.5f; break;
         case BLK_PLANK: c[0]=0.65f;c[1]=0.5f;c[2]=0.3f; break;
+        case BLK_GLASS: c[0]=0.75f;c[1]=0.88f;c[2]=0.95f; break;
         default: break;
     }
     out[0]=c[0]; out[1]=c[1]; out[2]=c[2];
@@ -95,8 +105,12 @@ void VoxelWorld::buildMesh(std::vector<float>& out) const {
         {{0,0,-1},{0,0,-1},{{1,0,0},{0,0,0},{0,1,0},{1,1,0}}, 1},
     };
     static const int idx[6] = {0, 1, 2, 0, 2, 3};
-    int W = (2 * RAD + 1) * CX;
-    for (int by = 0; by < CY; by++) for (int bz = 0; bz < W; bz++) for (int bx = 0; bx < W; bx++) {
+    // 0.9.8: iterate actual chunks (arena world has chunks beyond the demo
+    // RAD square; the old fixed 0..W loop missed them entirely).
+    for (auto& kv : chunks_) {
+      int cx = (int)(kv.first >> 32) - 32768, cz = (int)(uint32_t)kv.first - 32768;
+      for (int by = 0; by < CY; by++) for (int lz = 0; lz < CZ; lz++) for (int lx = 0; lx < CX; lx++) {
+        int bx = cx * CX + lx, bz = cz * CZ + lz;
         uint8_t t = get(bx, by, bz); if (t == BLK_AIR) continue;
         for (auto& f : faces) {
             if (get(bx + f.d[0], by + f.d[1], bz + f.d[2]) != BLK_AIR) continue;
@@ -104,7 +118,7 @@ void VoxelWorld::buildMesh(std::vector<float>& out) const {
             float shade = f.face == 0 ? 1.0f : (f.face == 2 ? 0.55f : 0.8f);
             for (int i = 0; i < 6; i++) {
                 auto& v = f.v[idx[i]];
-                out.push_back(OX + bx + v[0]); out.push_back(by + v[1]); out.push_back(OZ + bz + v[2]);
+                out.push_back(ox_ + bx + v[0]); out.push_back(by + v[1]); out.push_back(oz_ + bz + v[2]);
                 out.push_back(f.n[0]); out.push_back(f.n[1]); out.push_back(f.n[2]);
                 out.push_back(0); out.push_back(0);
                 out.push_back(col[0] * shade); out.push_back(col[1] * shade); out.push_back(col[2] * shade); out.push_back(1.0f);
@@ -113,6 +127,7 @@ void VoxelWorld::buildMesh(std::vector<float>& out) const {
                 out.push_back(0);
             }
         }
+      }
     }
 }
 } // namespace nova

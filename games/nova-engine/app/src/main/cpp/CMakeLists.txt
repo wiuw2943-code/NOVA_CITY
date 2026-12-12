@@ -13,6 +13,7 @@ add_library(nova_engine SHARED
     engine/Scene.cpp
     engine/Skeleton.cpp
     engine/World.cpp
+    engine/NetInterface.cpp
     engine/Terrain.cpp
     engine/Voxel.cpp
 )

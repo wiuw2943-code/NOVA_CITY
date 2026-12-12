@@ -25,7 +25,7 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=17;
+    public int saveVersion=18;
     public boolean touchDebug=false; // 0.9.4: on-screen touch pointer debug readout
     // 0.9.6 CGTE engine demos (dormant modules; absent in old saves -> all off)
     public boolean demoTerrain=false, demoVoxel=false, chunkDebug=false;
@@ -37,6 +37,9 @@ public class SaveManager {
     public List<String> ownedVehicles=new ArrayList<>();
     public Map<String,Boolean> attachments=new HashMap<>();
     public String loadout="assault";
+    // 0.9.8: weapon equipped as primary FROM THE WAREHOUSE (buy -> warehouse,
+    // equip manually). "" = use loadout preset primary (old saves).
+    public String equippedPrimary="";
     public int statExtracts=0, statKills=0, statBestHaul=0, statMissions=0;
     public Map<String,Boolean> claimed=new HashMap<>();
     public double fluct=1.0;
@@ -57,7 +60,12 @@ public class SaveManager {
     // 0.9.1: pedestrians/police/hostiles OFF by default while the HK map is being
     // tested (user request); settings toggle 行人/NPC re-enables. Old saves get the
     // default via optBoolean below; everything else in the save is untouched.
-    public boolean npcsEnabled=false;
+    // 0.9.8: arena shooting targets are ON by default for testing (user asked
+    // for people back); the settings toggle can still turn them off.
+    public boolean npcsEnabled=true;
+    // 0.9.8 admin ("最高者权限") - defaults = normal play, persisted in settings
+    public float adminWalk=1f, adminSprint=1f, adminScale=1f, adminFlySpeed=12f, adminJump=1f, adminGrav=1f;
+    public boolean adminFly=false, adminGod=false, adminInfAmmo=false, adminWindow=false;
     public String updateUrl="https://example.com/nova/version.json";
     public String buttonLayoutJson=""; // serialized layout, "" = default
 
@@ -83,6 +91,7 @@ public class SaveManager {
             o.put("ownedWeapons",new JSONArray(ownedWeapons)); o.put("ownedVehicles",new JSONArray(ownedVehicles));
             JSONObject at=new JSONObject(); for(Map.Entry<String,Boolean> e:attachments.entrySet()) at.put(e.getKey(),e.getValue()); o.put("attachments",at);
             o.put("loadout",loadout);
+            o.put("equippedPrimary",equippedPrimary);
             JSONObject st=new JSONObject(); st.put("extracts",statExtracts); st.put("kills",statKills); st.put("bestHaul",statBestHaul); st.put("missions",statMissions); o.put("stats",st);
             JSONObject cl=new JSONObject(); for(Map.Entry<String,Boolean> e:claimed.entrySet()) cl.put(e.getKey(),e.getValue()); o.put("claimed",cl);
             o.put("fluct",fluct);
@@ -100,6 +109,9 @@ public class SaveManager {
             se.put("npcsEnabled",npcsEnabled); // 0.9.1
             se.put("touchDebug",touchDebug); // 0.9.4
             se.put("demoTerrain",demoTerrain); se.put("demoVoxel",demoVoxel); se.put("chunkDebug",chunkDebug); // 0.9.6 CGTE demos
+            se.put("adminWalk",adminWalk); se.put("adminSprint",adminSprint); se.put("adminScale",adminScale);
+            se.put("adminFlySpeed",adminFlySpeed); se.put("adminJump",adminJump); se.put("adminGrav",adminGrav);
+            se.put("adminFly",adminFly); se.put("adminGod",adminGod); se.put("adminInfAmmo",adminInfAmmo); se.put("adminWindow",adminWindow);
             o.put("settings",se);
             FileOutputStream fos=new FileOutputStream(file); fos.write(o.toString().getBytes("UTF-8")); fos.close();
         }catch(Exception ignored){}
@@ -121,6 +133,7 @@ public class SaveManager {
             JSONObject at=o.optJSONObject("attachments");
             if(at!=null){ attachments.clear(); Iterator<String> it=at.keys(); while(it.hasNext()){String k=it.next(); attachments.put(k,at.optBoolean(k));} }
             if(o.has("loadout")) loadout=o.optString("loadout",loadout);
+            if(o.has("equippedPrimary")) equippedPrimary=o.optString("equippedPrimary","");
             JSONObject st=o.optJSONObject("stats");
             if(st!=null){ statExtracts=st.optInt("extracts",statExtracts); statKills=st.optInt("kills",statKills); statBestHaul=st.optInt("bestHaul",statBestHaul); statMissions=st.optInt("missions",statMissions); }
             JSONObject cl=o.optJSONObject("claimed");
@@ -156,6 +169,11 @@ public class SaveManager {
                 npcsEnabled=se.optBoolean("npcsEnabled",npcsEnabled); // 0.9.1, absent in old saves -> stays false
                 touchDebug=se.optBoolean("touchDebug",touchDebug); // 0.9.4, absent -> false
                 demoTerrain=se.optBoolean("demoTerrain",demoTerrain); demoVoxel=se.optBoolean("demoVoxel",demoVoxel); chunkDebug=se.optBoolean("chunkDebug",chunkDebug); // 0.9.6, absent -> off
+                adminWalk=(float)se.optDouble("adminWalk",adminWalk); adminSprint=(float)se.optDouble("adminSprint",adminSprint);
+                adminScale=(float)se.optDouble("adminScale",adminScale); adminFlySpeed=(float)se.optDouble("adminFlySpeed",adminFlySpeed);
+                adminJump=(float)se.optDouble("adminJump",adminJump); adminGrav=(float)se.optDouble("adminGrav",adminGrav);
+                adminFly=se.optBoolean("adminFly",adminFly); adminGod=se.optBoolean("adminGod",adminGod);
+                adminInfAmmo=se.optBoolean("adminInfAmmo",adminInfAmmo); adminWindow=se.optBoolean("adminWindow",adminWindow);
                 if(se.has("buttonLayoutJson")) buttonLayoutJson=se.optString("buttonLayoutJson","");
                 else if(se.has("buttonLayout")&&!se.isNull("buttonLayout")) buttonLayoutJson=se.getJSONObject("buttonLayout").toString(); // web layout import
             }
@@ -183,7 +201,13 @@ public class SaveManager {
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=17; // 0.9.7: visual-only update (rounded/painterly/proportions/sky/lamps); no new fields, everything preserved
+            // 0.9.8 migration (17 -> 18): default map is now the arena
+            // "中央对掏场", so Hong Kong-era positions are remapped to the
+            // team-A base spawn; arena targets default ON; equippedPrimary
+            // defaults to the loadout preset ("" = preset). Currency,
+            // warehouse, owned weapons, meds, settings and layout preserved.
+            if(incomingVersion<18){ playerX=0; playerZ=-42; hasPos=true; npcsEnabled=true; }
+            saveVersion=18;
             return true;
         }catch(Exception e){ return false; }
     }
