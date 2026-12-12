@@ -435,22 +435,43 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     // 0.7 camera collision: never let the eye sit inside solid geometry (0.6 screenshot
     // showed a wall filling the whole screen). FP: pull back along -forward; TP/driving:
     // pull toward target. Walls are thin (0.3m) so a short pull-back always escapes.
+    // 0.8.1 strengthened （穿模 report): (a) TP/driving now RAYCASTS the target->eye
+    // segment every 0.15m and stops the eye at the last free sample (min 0.4m from
+    // target), so a wall behind the player shortens the boom instead of the eye
+    // ending up inside/behind it; (b) FP uses a larger solid margin (0.18m, above the
+    // 0.1 near plane) so the near plane itself never slices into a wall the player
+    // faces point-blank. Near plane stays 0.1.
     {
-        auto pointInSolid=[&](Vec3 p)->bool{
+        auto pointInSolid=[&](Vec3 p,float margin)->bool{
             for(const auto& b: world.boxes){ if(!b.collider) continue;
-                if(std::abs(p.x-b.center.x)<b.size.x/2+0.08f && std::abs(p.y-b.center.y)<b.size.y/2+0.08f && std::abs(p.z-b.center.z)<b.size.z/2+0.08f) return true; }
+                if(std::abs(p.x-b.center.x)<b.size.x/2+margin && std::abs(p.y-b.center.y)<b.size.y/2+margin && std::abs(p.z-b.center.z)<b.size.z/2+margin) return true; }
             for(const auto& d: world.doors){ AABB db=d.box();
-                if(p.x>db.min.x-0.08f&&p.x<db.max.x+0.08f&&p.y>db.min.y&&p.y<db.max.y&&p.z>db.min.z-0.08f&&p.z<db.max.z+0.08f) return true; }
+                if(p.x>db.min.x-margin&&p.x<db.max.x+margin&&p.y>db.min.y&&p.y<db.max.y&&p.z>db.min.z-margin&&p.z<db.max.z+margin) return true; }
             return false;
         };
-        if (pointInSolid(eye)) {
-            Vec3 back = (eye-target).normalized();
-            if (back.length()<0.01f) back={0,0,-1};
-            for (int i=0;i<24 && pointInSolid(eye);i++) {
-                if (st.firstPerson && !st.driving) eye = eye + back*0.12f;         // step away from wall
-                else eye = eye + (target-eye).normalized()*0.25f;                  // TP: dolly in
+        if (st.firstPerson && !st.driving) {
+            const float M=0.18f;
+            if (pointInSolid(eye,M)) {
+                Vec3 back = (eye-target).normalized();
+                if (back.length()<0.01f) back={0,0,-1};
+                for (int i=0;i<24 && pointInSolid(eye,M);i++) eye = eye + back*0.12f; // step away from wall
+                target = eye + (target-eye).normalized()*1.0f;
             }
-            if (st.firstPerson && !st.driving) target = eye + (target-eye).normalized()*1.0f;
+        } else {
+            // TP / driving: boom raycast from target out to desired eye
+            Vec3 dir = eye - target;
+            float dist = dir.length();
+            if (dist > 0.01f) {
+                dir = dir * (1.0f/dist);
+                float free = dist;
+                for (float d=0.4f; d<=dist; d+=0.15f) {
+                    if (pointInSolid(target + dir*d, 0.12f)) { free = std::max(0.4f, d-0.15f); break; }
+                }
+                eye = target + dir*free;
+            }
+            if (pointInSolid(eye,0.12f)) { // fallback: dolly in until free
+                for (int i=0;i<24 && pointInSolid(eye,0.12f);i++) eye = eye + (target-eye).normalized()*0.25f;
+            }
         }
     }
     Mat4 vp = proj * lookAt(eye,target,{0,1,0});

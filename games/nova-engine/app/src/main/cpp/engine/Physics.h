@@ -46,7 +46,7 @@ inline bool bodyOverlaps(const Body& b, const std::vector<AABB>& solids) {
     for (const auto& s : solids) if (b.box().overlaps(s)) return true;
     return false;
 }
-inline void stepBody(Body& b, float dt, const std::vector<AABB>& solids, float gravity = -22.0f) {
+inline void stepBodyOnce(Body& b, float dt, const std::vector<AABB>& solids, float gravity = -22.0f) {
     depenetrate(b, solids); // escape first if we start the frame inside geometry
     b.vel.y += gravity * dt;
     // X axis
@@ -74,5 +74,20 @@ inline void stepBody(Body& b, float dt, const std::vector<AABB>& solids, float g
     }
     if (b.pos.y <= 0) { b.pos.y = 0; b.vel.y = 0; b.grounded = true; }
     depenetrate(b, solids);
+}
+// 0.8.1 anti-tunneling （穿模 fix): split the frame step into substeps so no substep
+// moves more than ~5cm horizontally (thin walls are ~0.2-0.3m; a sprinting player at
+// 8.5m/s with a 33ms frame spike moves 0.28m and could tunnel). Depenetration runs at
+// the start AND end of every substep (inside stepBodyOnce). Host-tested: 30m/s into a
+// 0.2m wall at dt=1/30 does not tunnel.
+inline void stepBody(Body& b, float dt, const std::vector<AABB>& solids, float gravity = -22.0f) {
+    if (dt <= 0) return;
+    float hdist = std::sqrt(b.vel.x * b.vel.x + b.vel.z * b.vel.z) * dt;
+    float vdist = std::abs(b.vel.y) * dt;
+    int n = (int)std::ceil(std::max(hdist, vdist) / 0.05f);
+    n = std::max(n, (int)std::ceil(dt / (1.0f / 120.0f)));
+    n = std::max(1, std::min(n, 32));
+    float sdt = dt / n;
+    for (int i = 0; i < n; i++) stepBodyOnce(b, sdt, solids, gravity);
 }
 }

@@ -106,7 +106,13 @@ void Engine::setJoy(float x,float y){
 // world-vertical (yaw) ~= device x axis; pitch (tilt up/down) ~= device y axis.
 // Signs: rotating phone to look right must decrease camYaw (NOVA: yaw increase = look left),
 // tilting top away (look up) must increase fpPitch. gyroInvert flips both for devices whose
-// landscape rotation is the opposite direction. UNTESTED on real device - user must verify.
+// landscape rotation is the opposite direction.
+// 0.8.1 FIX (JER-AN20 real-device report): pitch was INVERTED with the 0.6 sign guess
+// (tilt up -> view down). Pitch sign flipped below (pitchRate = -gy); yaw unchanged
+// (user reported pitch only). Gyro steering uses gz (screen-normal), NOT the pitch
+// axis, so steering direction is unaffected by this fix. gyroInvert now flips both
+// axes FROM the corrected default; 0.8 saves with gyroInvert=ON are reset to OFF on
+// migration (saveVersion 10) because the default is now correct.
 void Engine::gyro(float wx,float wy,float wz,float dt){
     if(dt<=0||dt>0.2f) return;
     // low-pass smoothing + deadzone (rad/s)
@@ -120,7 +126,7 @@ void Engine::gyro(float wx,float wy,float wz,float dt){
     if(gyroMode_==2 && !ads_) return;
     if(world_.driving()) return; // aiming gyro does not rotate chase cam; steering handled in step()
     float s=(ads_?gyroSensAds_:gyroSens_)*(gyroInvert_?-1:1);
-    float yawRate=gx, pitchRate=gy;
+    float yawRate=gx, pitchRate=-gy; // 0.8.1: pitch sign flipped (JER-AN20 verified inverted); yaw kept
     camYaw_ -= yawRate*dt*s;
     if(firstPerson_){
         fpPitch_ += pitchRate*dt*s*(invertY_?-1:1);
@@ -440,21 +446,31 @@ void Engine::step(float dt){
         steer_ = (steerL_?1.0f:0.0f) + (steerR_?-1.0f:0.0f);
         if(steer_==0) steer_ = -joyX_;
         if(gyroSteer_ && gyroMode_!=0 && std::abs(gyroSteerVal_)>0.08f) steer_ = -gyroSteerVal_;
-        car->drive(throttle_, steer_, brake_, handbrake_, dt);
-        // vehicle collision vs statics (simple AABB push-out via body step on car center)
+        // 0.8.1 anti-tunneling: substep driving so each substep moves <=~8cm; at
+        // 28m/s with a frame spike a single step could jump through a thin wall.
+        // Collision resolve runs after EVERY substep; cb.pos is refreshed per solid
+        // (old code reused a stale box after pushing out).
         {
-            Body cb; cb.pos={car->pos.x,0,car->pos.z}; cb.half={1.0f,0.6f,1.6f}; cb.vel={0,0,0};
-            // reuse colliders excluding cars
             auto cols=world_.colliders(false);
-            for(auto& s: cols) if(cb.box().overlaps(s)){
-                // push out along smallest penetration axis (XZ)
-                float px1=cb.box().max.x-s.min.x, px2=s.max.x-cb.box().min.x;
-                float pz1=cb.box().max.z-s.min.z, pz2=s.max.z-cb.box().min.z;
-                float m=std::min(std::min(px1,px2),std::min(pz1,pz2));
-                if(m==px1) car->pos.x-=px1; else if(m==px2) car->pos.x+=px2;
-                else if(m==pz1) car->pos.z-=pz1; else car->pos.z+=pz2;
-                if(std::abs(car->speed)>4){ car->hp=std::max(0.0f,car->hp-std::abs(car->speed)*1.2f); soundEvent_="crash"; }
-                car->speed*=0.4f;
+            int n=(int)std::ceil(std::abs(car->speed)*dt/0.08f);
+            n=std::max(n,(int)std::ceil(dt/(1.0f/120.0f)));
+            n=std::max(1,std::min(n,32));
+            float sdt=dt/n;
+            for(int i=0;i<n;i++){
+                car->drive(throttle_, steer_, brake_, handbrake_, sdt);
+                Body cb; cb.pos={car->pos.x,0,car->pos.z}; cb.half={1.0f,0.6f,1.6f}; cb.vel={0,0,0};
+                for(auto& s: cols){
+                    cb.pos={car->pos.x,0,car->pos.z}; // refresh after any push-out
+                    if(!cb.box().overlaps(s)) continue;
+                    // push out along smallest penetration axis (XZ)
+                    float px1=cb.box().max.x-s.min.x, px2=s.max.x-cb.box().min.x;
+                    float pz1=cb.box().max.z-s.min.z, pz2=s.max.z-cb.box().min.z;
+                    float m=std::min(std::min(px1,px2),std::min(pz1,pz2));
+                    if(m==px1) car->pos.x-=px1; else if(m==px2) car->pos.x+=px2;
+                    else if(m==pz1) car->pos.z-=pz1; else car->pos.z+=pz2;
+                    if(std::abs(car->speed)>4){ car->hp=std::max(0.0f,car->hp-std::abs(car->speed)*1.2f); soundEvent_="crash"; }
+                    car->speed*=0.4f;
+                }
             }
         }
         // hit peds (non-graphic: down, wanted+1)

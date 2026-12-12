@@ -365,7 +365,14 @@ void World::build() {
     drivingIdx=-1;
 }
 void World::update(float dt) {
-    for (auto& d : doors) d.update(dt);
+    // 0.8.1: substep door swing (<=1/60 chunks) so a frame spike can't snap a door
+    // panel through the player; player depenetration in stepBody then resolves any
+    // overlap against the (now always-colliding) door AABB instead of clipping.
+    {
+        int n = std::max(1, std::min(8, (int)std::ceil(dt / (1.0f / 60.0f))));
+        float sdt = dt / n;
+        for (int i = 0; i < n; i++) for (auto& d : doors) d.update(sdt);
+    }
     // traffic cars drive along roads (simple loop)
     for (size_t i=0;i<vehicles.size();i++){
         auto& v=vehicles[i];
@@ -383,7 +390,11 @@ std::vector<AABB> World::colliders(bool includeCar) const {
     std::vector<AABB> out;
     for (const auto& b : boxes) if (b.collider)
         out.push_back(AABB::fromCenterHalf(b.center, {b.size.x/2, b.size.y/2, b.size.z/2}));
-    for (const auto& d : doors) if (std::abs(d.angle) < 0.4f) out.push_back(d.box());
+    // 0.8.1: ALL doors collide at every angle (was: only |angle|<0.4, so a swinging
+    // or open door panel had no collider and the player/camera clipped through it).
+    // Door::box() is the AABB of the rotated panel, so an open door sits beside the
+    // doorway and does not block passage.
+    for (const auto& d : doors) out.push_back(d.box());
     if (includeCar) for (const auto& v: vehicles) out.push_back(v.box());
     return out;
 }
