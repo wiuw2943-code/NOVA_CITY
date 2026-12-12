@@ -112,11 +112,12 @@ void Renderer::applyPendingQuality(){
     LOGE("applyQuality tier=%d msaa=%d texSize=%d", qualityTier_, msaaSamples_, texSize_);
     // Texture size follows tier, but only ever DOWNGRADE inline (512->256 regen is the
     // safe direction); upgrades to 512 go through the progressive path in render().
-    int wantSize = effectiveTier()==0 ? 256 : 512;
+    int wantSize = effectiveTier()==0 ? 256 : (effectiveTier()==2 ? 1024 : 512); // 0.9.9 HD=1024
     if(wantSize < texSize_){
         makeAllTextures(256);
         texSize_ = 256; upgradeIdx_ = 1; upgradeFailed_ = false;
     }
+    if(wantSize > texSize_){ upgradeIdx_ = 1; upgradeFailed_ = false; } // 0.9.9: re-run progressive upgrade to new target
     if(width_>0 && height_>0){
         GLuint texs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,texs);
         GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);
@@ -197,7 +198,7 @@ static void genPixels(int id, int S, unsigned char* px){
 }
 void Renderer::makeTexture(int id, int S){
     if(id<=TEX_NONE||id>=TEX_COUNT) return;
-    static unsigned char px[512*512*4];
+    static unsigned char px[1024*1024*4]; // 0.9.9: HD tier 1024 textures
     genPixels(id, S, px);
     if(tex_[id]){ glDeleteTextures(1,&tex_[id]); tex_[id]=0; }
     glGenTextures(1,&tex_[id]); glBindTexture(GL_TEXTURE_2D,tex_[id]);
@@ -240,12 +241,13 @@ void Renderer::uploadSigns(){
 void Renderer::upgradeOneTexture(){
     // Progressive 256 -> 512 upgrade (balanced/hd, never in safe mode). One texture
     // per frame so startup never blocks; any GL error aborts the upgrade permanently.
-    if(safeMode_ || upgradeFailed_ || effectiveTier()==0 || texSize_>=512) return;
+    int target = effectiveTier()==2 ? 1024 : 512; // 0.9.9: HD tier upgrades to 1024
+    if(safeMode_ || upgradeFailed_ || effectiveTier()==0 || texSize_>=target) return;
     if(upgradeIdx_<=0) upgradeIdx_=1;
-    if(upgradeIdx_>TEX_TILE){ texSize_=512; LOGE("512 texture upgrade complete"); return; }
+    if(upgradeIdx_>TEX_TILE){ texSize_=target; LOGE("%d texture upgrade complete", target); return; }
     int id=upgradeIdx_++;
-    makeTexture(id, 512);
-    if(glGetError()!=GL_NO_ERROR){ upgradeFailed_=true; LOGE("512 upgrade aborted at id=%d, keeping 256 for the rest", id); }
+    makeTexture(id, target);
+    if(glGetError()!=GL_NO_ERROR){ upgradeFailed_=true; LOGE("texture upgrade aborted at id=%d, keeping current size for the rest", id); }
 }
 
 bool Renderer::initGL(int width, int height){
@@ -284,7 +286,7 @@ bool Renderer::initGL(int width, int height){
         bLampW_=glGetUniformLocation(batchProg_,"uLampW[0]"); // 0.9.5 fade weights
         bLampN_=glGetUniformLocation(batchProg_,"uLampN"); }
     buildCube(); buildCyl(); buildSphere();
-    { std::vector<float> rb; genRoundedBox(rb, 0.16f, 0.16f, 0.16f, 3); rboxCount_=(int)(rb.size()/8);
+    { std::vector<float> rb; genRoundedBox(rb, 0.07f, 0.07f, 0.07f, 3) /* 0.9.9: near-cubic, small bevel only (user: 方块太圆了) */; rboxCount_=(int)(rb.size()/8);
       glGenVertexArrays(1,&rboxVao_); glBindVertexArray(rboxVao_);
       glGenBuffers(1,&rboxVbo_); glBindBuffer(GL_ARRAY_BUFFER,rboxVbo_);
       glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)(rb.size()*sizeof(float)),rb.data(),GL_STATIC_DRAW);
@@ -642,59 +644,74 @@ void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
         drawBox(vp, base*Mat4::translation(0.3f,roofY+0.14f,-0.2f)*Mat4::scale(0.55f,0.18f,0.5f), ph?dimb:bl); }
 }
 void Renderer::drawPed(const Mat4& vp, const Ped& p, float time){
+    // 0.9.9 BLOCKY character (Minecraft-style, original): cubic head with a
+    // simple drawn face, box torso/arms/legs, walk arm/leg swing. Used for
+    // NPC targets and LAN remote players. Height ~1.8m, feet at p.pos.y.
     if(!p.alive && !p.down) return;
-    float bob = p.down?0:std::sin(p.walkPhase)*0.05f;
-    float y = p.down?0.2f:0.0f;
+    float bob = p.down?0:std::abs(std::sin(p.walkPhase))*0.04f;
+    float y = p.pos.y + (p.down?0.25f:0.0f);
     Mat4 base = Mat4::translation(p.pos.x, y, p.pos.z) * Mat4::rotationY(p.yaw);
+    if(p.down) base = base * Mat4::rotationX(-1.35f); // fallen
     float body[4]={p.color[0],p.color[1],p.color[2],1};
     float skin[4]={0.88f,0.69f,0.52f,1};
-    // 0.8 clothing variety from a stable per-ped hash (hats, pants, shoes, backpack, hair)
-    int hsh=(int)(p.color[0]*137.0f+p.color[2]*89.0f+p.pos.x*3.0f);
-    float pantsCols[3][4]={{0.15f,0.15f,0.2f,1},{0.45f,0.4f,0.28f,1},{0.2f,0.3f,0.55f,1}};
-    float* pants=pantsCols[((hsh%3)+3)%3];
-    float shoe[4]={0.9f,0.9f,0.9f,1}; if(hsh%2==0){ shoe[0]=0.1f; shoe[1]=0.1f; shoe[2]=0.12f; }
-    // 0.9.7 realistic human proportions (~1.75m, ~7.5 heads): pelvis 0.97,
-    // shoulders 1.47, head 0.155x0.235x0.19 at 1.67, arms end mid-thigh.
-    drawBox(vp, base*Mat4::translation(0,1.28f+bob,0)*Mat4::scale(0.42f,0.46f,0.24f), body); // torso
-    drawBox(vp, base*Mat4::translation(0,0.97f+bob,0)*Mat4::scale(0.34f,0.18f,0.22f), pants); // pelvis
-    drawCyl(vp, base*Mat4::translation(0,1.52f+bob,0)*Mat4::scale(0.09f,0.09f,0.09f), skin, TEX_NONE); // neck
-    drawSphere(vp, base*Mat4::translation(0,1.67f+bob,0)*Mat4::scale(0.16f,0.24f,0.19f), skin, TEX_NONE); // head
-    float hair[4]={0.15f,0.1f,0.08f,1}; // 0.7: hair cap + swinging arms
-    drawBox(vp, base*Mat4::translation(0,1.76f+bob,-0.01f)*Mat4::scale(0.17f,0.08f,0.20f), hair);
-    int hat=((hsh%3)+3)%3;
-    if(hat==0){ // baseball cap + brim
-        float cap[4]={0.85f,0.2f,0.2f,1}; if(hsh%2) { cap[0]=0.15f; cap[1]=0.3f; cap[2]=0.7f; }
-        drawBox(vp, base*Mat4::translation(0,1.79f+bob,0)*Mat4::scale(0.19f,0.06f,0.21f), cap);
-        drawBox(vp, base*Mat4::translation(0,1.76f+bob,0.13f)*Mat4::scale(0.15f,0.03f,0.10f), cap);
-    } else if(hat==1){ // beanie
-        float bean[4]={0.25f,0.5f,0.3f,1}; if(hsh%2) { bean[0]=0.6f; bean[1]=0.3f; bean[2]=0.6f; }
-        drawBox(vp, base*Mat4::translation(0,1.77f+bob,0)*Mat4::scale(0.18f,0.10f,0.20f), bean);
+    float pants[4]={0.18f,0.2f,0.38f,1};
+    float shoe[4]={0.12f,0.12f,0.14f,1};
+    float hair[4]={0.25f,0.16f,0.08f,1};
+    float sw = p.down?0:std::sin(p.walkPhase)*0.5f; // swing angle (rad)
+    // legs (boxes pivoting at hip y=0.8)
+    drawBox(vp, base*Mat4::translation(-0.13f,0.8f+bob,0)*Mat4::rotationX(sw)*Mat4::translation(0,-0.4f,0)*Mat4::scale(0.22f,0.8f,0.24f), pants);
+    drawBox(vp, base*Mat4::translation( 0.13f,0.8f+bob,0)*Mat4::rotationX(-sw)*Mat4::translation(0,-0.4f,0)*Mat4::scale(0.22f,0.8f,0.24f), pants);
+    // torso
+    drawBox(vp, base*Mat4::translation(0,1.12f+bob,0)*Mat4::scale(0.55f,0.65f,0.3f), body);
+    // arms (boxes pivoting at shoulder y=1.38), opposite swing
+    drawBox(vp, base*Mat4::translation(-0.36f,1.38f+bob,0)*Mat4::rotationX(-sw)*Mat4::translation(0,-0.32f,0)*Mat4::scale(0.16f,0.65f,0.18f), body);
+    drawBox(vp, base*Mat4::translation( 0.36f,1.38f+bob,0)*Mat4::rotationX(sw)*Mat4::translation(0,-0.32f,0)*Mat4::scale(0.16f,0.65f,0.18f), body);
+    // cubic head + hair cap + simple face (eyes/mouth) on +Z face
+    drawBox(vp, base*Mat4::translation(0,1.7f+bob,0)*Mat4::scale(0.5f,0.5f,0.5f), skin);
+    drawBox(vp, base*Mat4::translation(0,1.93f+bob,-0.02f)*Mat4::scale(0.52f,0.08f,0.52f), hair);
+    float dark[4]={0.1f,0.08f,0.08f,1};
+    drawBox(vp, base*Mat4::translation(-0.11f,1.74f+bob,0.26f)*Mat4::scale(0.07f,0.09f,0.02f), dark);
+    drawBox(vp, base*Mat4::translation( 0.11f,1.74f+bob,0.26f)*Mat4::scale(0.07f,0.09f,0.02f), dark);
+    drawBox(vp, base*Mat4::translation(0,1.58f+bob,0.26f)*Mat4::scale(0.14f,0.04f,0.02f), dark);
+    if(p.hostile){ float g[4]={0.1f,0.1f,0.1f,1}; drawBox(vp, base*Mat4::translation(0.3f,1.15f+bob,0.35f)*Mat4::scale(0.07f,0.12f,0.55f), g); }
+    (void)time; (void)shoe;
+}
+// 0.9.9 blocky mobs (original): pig/cow/sheep animals + zombie/skeleton-like
+// hostiles, all boxes. kind: 0 pig 1 cow 2 sheep 3 zombie 4 skeleton.
+void Renderer::drawMob(const Mat4& vp, const Mob& m, float time){
+    if(!m.alive) return;
+    Mat4 base = Mat4::translation(m.pos.x, m.pos.y, m.pos.z) * Mat4::rotationY(m.yaw);
+    float sw = std::sin(m.walkPhase)*0.4f;
+    float hurt = m.hurtT>0?0.5f:0.0f;
+    auto tint=[&](float r,float g,float b,float out[4]){ out[0]=std::min(1.0f,r+hurt); out[1]=g*(1-hurt*0.5f); out[2]=b*(1-hurt*0.5f); out[3]=1; };
+    float c1[4],c2[4],dark[4]={0.1f,0.08f,0.08f,1};
+    if(m.kind<3){ // quadruped animal: body, head, 4 legs, tail/ears by kind
+        if(m.kind==0) tint(0.92f,0.62f,0.62f,c1);       // pig pink
+        else if(m.kind==1) tint(0.45f,0.32f,0.22f,c1);  // cow brown
+        else tint(0.9f,0.9f,0.88f,c1);                  // sheep wool white
+        tint(0.3f,0.22f,0.16f,c2);
+        drawBox(vp, base*Mat4::translation(0,0.62f,0)*Mat4::scale(0.55f,0.5f,0.95f), c1);       // body
+        drawBox(vp, base*Mat4::translation(0,0.78f,0.62f)*Mat4::scale(0.42f,0.4f,0.35f), c1);   // head
+        drawBox(vp, base*Mat4::translation(-0.1f,0.82f,0.81f)*Mat4::scale(0.06f,0.08f,0.02f), dark); // eyes
+        drawBox(vp, base*Mat4::translation( 0.1f,0.82f,0.81f)*Mat4::scale(0.06f,0.08f,0.02f), dark);
+        if(m.kind==0) drawBox(vp, base*Mat4::translation(0,0.72f,0.82f)*Mat4::scale(0.16f,0.12f,0.04f), c2); // snout
+        if(m.kind==1){ drawBox(vp, base*Mat4::translation(-0.26f,0.95f,0.6f)*Mat4::scale(0.08f,0.06f,0.2f), c2); // horns
+                       drawBox(vp, base*Mat4::translation( 0.26f,0.95f,0.6f)*Mat4::scale(0.08f,0.06f,0.2f), c2); }
+        const float lx[4]={-0.18f,0.18f,-0.18f,0.18f}, lz[4]={0.32f,0.32f,-0.32f,-0.32f};
+        for(int i=0;i<4;i++){ float a=(i%2==0)?sw:-sw;
+            drawBox(vp, base*Mat4::translation(lx[i],0.38f,lz[i])*Mat4::rotationX(a)*Mat4::translation(0,-0.19f,0)*Mat4::scale(0.13f,0.38f,0.13f), c2); }
+    } else { // hostile humanoid (zombie green / skeleton pale), arms forward
+        if(m.kind==3) tint(0.3f,0.55f,0.28f,c1); else tint(0.82f,0.82f,0.78f,c1);
+        tint(0.2f,0.25f,0.35f,c2);
+        drawBox(vp, base*Mat4::translation(-0.13f,0.8f,0)*Mat4::rotationX(sw)*Mat4::translation(0,-0.4f,0)*Mat4::scale(0.22f,0.8f,0.24f), c2);
+        drawBox(vp, base*Mat4::translation( 0.13f,0.8f,0)*Mat4::rotationX(-sw)*Mat4::translation(0,-0.4f,0)*Mat4::scale(0.22f,0.8f,0.24f), c2);
+        drawBox(vp, base*Mat4::translation(0,1.12f,0)*Mat4::scale(0.55f,0.65f,0.3f), c1);
+        drawBox(vp, base*Mat4::translation(-0.36f,1.35f,0.15f)*Mat4::rotationX(-1.2f)*Mat4::translation(0,-0.3f,0)*Mat4::scale(0.15f,0.6f,0.16f), c1); // arms reaching forward
+        drawBox(vp, base*Mat4::translation( 0.36f,1.35f,0.15f)*Mat4::rotationX(-1.2f)*Mat4::translation(0,-0.3f,0)*Mat4::scale(0.15f,0.6f,0.16f), c1);
+        drawBox(vp, base*Mat4::translation(0,1.7f,0)*Mat4::scale(0.5f,0.5f,0.5f), c1);
+        drawBox(vp, base*Mat4::translation(-0.11f,1.74f,0.26f)*Mat4::scale(0.08f,0.08f,0.02f), dark);
+        drawBox(vp, base*Mat4::translation( 0.11f,1.74f,0.26f)*Mat4::scale(0.08f,0.08f,0.02f), dark);
     }
-    if(hsh%5==2) drawBox(vp, base*Mat4::translation(0,1.52f+bob,-0.11f)*Mat4::scale(0.17f,0.34f,0.05f), hair); // long hair
-    if(hsh%4==0){ float pack[4]={0.3f,0.35f,0.5f,1}; if(hsh%2) { pack[0]=0.55f; pack[1]=0.4f; pack[2]=0.2f; }
-        drawBox(vp, base*Mat4::translation(0,1.28f+bob,-0.18f)*Mat4::scale(0.30f,0.40f,0.14f), pack); } // backpack
-    float sw = p.down?0:std::sin(p.walkPhase)*0.18f;
-    // 0.9.4 ragdoll-lite: when down, limbs flail with decaying oscillation
-    // (joint-limited, stylised) instead of freezing mid-pose.
-    float fl = p.down ? std::exp(-p.ragdollT*1.6f) : 0.0f;
-    float fl1 = std::sin(time*12.0f + p.ragdollSeed) * 0.55f * fl;
-    float fl2 = std::sin(time*10.0f + p.ragdollSeed*1.7f + 2.0f) * 0.5f * fl;
-    float fl3 = std::sin(time*13.0f + p.ragdollSeed*0.6f + 4.0f) * 0.45f * fl;
-    // 0.9.7 capsule limbs (cylinders): thigh 0.43 + shin 0.40, upper arm 0.30 + forearm 0.27
-    drawCyl(vp, base*Mat4::translation(-0.10f,0.71f,sw+fl2)*Mat4::rotationX(fl2)*Mat4::scale(0.13f,0.43f,0.13f), pants, TEX_NONE);
-    drawCyl(vp, base*Mat4::translation(0.10f,0.71f,-sw-fl3)*Mat4::rotationX(-fl3)*Mat4::scale(0.13f,0.43f,0.13f), pants, TEX_NONE);
-    drawCyl(vp, base*Mat4::translation(-0.10f,0.29f,(sw+fl2)*1.2f)*Mat4::rotationX(fl2)*Mat4::scale(0.11f,0.40f,0.11f), pants, TEX_NONE);
-    drawCyl(vp, base*Mat4::translation(0.10f,0.29f,(-sw-fl3)*1.2f)*Mat4::rotationX(-fl3)*Mat4::scale(0.11f,0.40f,0.11f), pants, TEX_NONE);
-    drawBox(vp, base*Mat4::translation(-0.10f,0.04f,sw+fl2+0.05f)*Mat4::scale(0.09f,0.07f,0.24f), shoe); // shoes
-    drawBox(vp, base*Mat4::translation(0.10f,0.04f,-sw-fl3+0.05f)*Mat4::scale(0.09f,0.07f,0.24f), shoe);
-    drawCyl(vp, base*Mat4::translation(-0.26f,1.32f+bob,-sw+fl1)*Mat4::rotationX(fl1*1.6f)*Mat4::scale(0.09f,0.30f,0.09f), body, TEX_NONE); // upper arms
-    drawCyl(vp, base*Mat4::translation(0.26f,1.32f+bob,sw-fl3)*Mat4::rotationX(-fl3*1.6f)*Mat4::scale(0.09f,0.30f,0.09f), body, TEX_NONE);
-    drawCyl(vp, base*Mat4::translation(-0.26f,1.02f+bob,(-sw+fl1)*1.2f)*Mat4::rotationX(fl1*1.6f)*Mat4::scale(0.08f,0.27f,0.08f), skin, TEX_NONE); // forearms
-    drawCyl(vp, base*Mat4::translation(0.26f,1.02f+bob,(sw-fl3)*1.2f)*Mat4::rotationX(-fl3*1.6f)*Mat4::scale(0.08f,0.27f,0.08f), skin, TEX_NONE);
-    drawSphere(vp, base*Mat4::translation(-0.26f,0.85f+bob,(-sw+fl1)*1.3f)*Mat4::scale(0.08f,0.10f,0.08f), skin, TEX_NONE); // hands
-    drawSphere(vp, base*Mat4::translation(0.26f,0.85f+bob,(sw-fl3)*1.3f)*Mat4::scale(0.08f,0.10f,0.08f), skin, TEX_NONE);
-    if(p.hostile){ float g[4]={0.1f,0.1f,0.1f,1}; drawBox(vp, base*Mat4::translation(0.22f,1.25f,0.30f)*Mat4::scale(0.06f,0.10f,0.5f), g);
-        float band[4]={0.85f,0.15f,0.15f,1}; drawBox(vp, base*Mat4::translation(0,1.71f+bob,0.05f)*Mat4::scale(0.17f,0.05f,0.16f), band); } // red bandana
     (void)time;
 }
 void Renderer::buildBatches(const World& world){
@@ -722,11 +739,10 @@ void Renderer::buildBatches(const World& world){
           float maxDim=std::max(b.size.x,std::max(b.size.y,b.size.z));
           bool groundSlab = b.size.y<0.35f && (b.size.x>18.0f||b.size.z>18.0f);
           bool round = tex<TEX_SIGN0 && !groundSlab && minDim>0.09f && maxDim<90.0f;
-          // 0.9.8 shape balance (user: "太圆了...保留圆润，还要有点方块"):
-          // radius halved (0.28->0.14 of min dim, cap 0.32->0.16m) so blocks
-          // stay blocky with beveled edges instead of pill-shaped; flat face
-          // centres stay flat (genRoundedBox). Rocks/trees use sphere rounds.
-          if(round){ float r=clampf(minDim*0.14f,0.02f,0.16f); genRoundedBox(verts, r/b.size.x, r/b.size.y, r/b.size.z, 2); }
+          // 0.9.9 (user: "方块太圆了"): near-cubic — radius 0.14->0.05 of min
+          // dim, cap 0.16->0.06m. Only a small edge bevel remains; voxel
+          // blocks are plain cubes (Voxel::buildMesh). Rocks/trees stay round.
+          if(round){ float r=clampf(minDim*0.05f,0.01f,0.06f); genRoundedBox(verts, r/b.size.x, r/b.size.y, r/b.size.z, 2); }
           else verts.assign(cubeData, cubeData+36*8); }
         for(size_t i=0;i<verts.size()/8;i++){
             const float* cv = &verts[i*8];
@@ -862,6 +878,163 @@ void Renderer::drawBatchGroup(const BatchGroup& g, const Mat4& vp, const Vec3& e
     glBindVertexArray(g.vao);
     glDrawArrays(GL_TRIANGLES,0,g.count);
 }
+
+// ---------------- 0.9.9 glTF rendering ----------------
+// Models arrive CPU-side from GltfLoader (tinygltf + stb_image). Here they are
+// baked into the existing batch vertex format (18 floats/vert) so they share
+// the GLES3 batch shader, azure-sky lighting, fog and lamp lighting.
+// World instances are baked in world space; gun viewmodels stay in model
+// space and are drawn with VP * gunBase * orient.
+static void pushBatchVert(std::vector<float>& out, Vec3 p, Vec3 n, float u, float v,
+                          const float* tint, float emissive, const float* emCol, float mat){
+    out.push_back(p.x); out.push_back(p.y); out.push_back(p.z);
+    out.push_back(n.x); out.push_back(n.y); out.push_back(n.z);
+    out.push_back(u); out.push_back(v);
+    out.push_back(tint[0]); out.push_back(tint[1]); out.push_back(tint[2]); out.push_back(tint[3]);
+    out.push_back(emissive); out.push_back(0.0f);
+    out.push_back(emCol[0]); out.push_back(emCol[1]); out.push_back(emCol[2]);
+    out.push_back(mat);
+}
+static Vec3 xformP(const Mat4& m, Vec3 v){
+    return {m.m[0]*v.x+m.m[4]*v.y+m.m[8]*v.z+m.m[12], m.m[1]*v.x+m.m[5]*v.y+m.m[9]*v.z+m.m[13], m.m[2]*v.x+m.m[6]*v.y+m.m[10]*v.z+m.m[14]};
+}
+static Vec3 xformN(const Mat4& m, Vec3 v){
+    Vec3 r{m.m[0]*v.x+m.m[4]*v.y+m.m[8]*v.z, m.m[1]*v.x+m.m[5]*v.y+m.m[9]*v.z, m.m[2]*v.x+m.m[6]*v.y+m.m[10]*v.z};
+    return r.normalized();
+}
+GLuint Renderer::gltfTexture(const GltfModel& m, int imageIdx, const std::string& modelName){
+    if(imageIdx<0||imageIdx>=(int)m.images.size()) return 0;
+    std::string key=modelName+"#"+std::to_string(imageIdx);
+    auto it=gltfTexCache_.find(key);
+    if(it!=gltfTexCache_.end()) return it->second;
+    const GltfImage& im=m.images[imageIdx];
+    GLuint tex=0;
+    if(im.decoded && im.w>0 && im.h>0 && (int)im.rgba.size()>=im.w*im.h*4){
+        glGenTextures(1,&tex); glBindTexture(GL_TEXTURE_2D,tex);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,im.w,im.h,0,GL_RGBA,GL_UNSIGNED_BYTE,im.rgba.data());
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        // 0.9.9: anisotropic filtering when available (source resolution kept)
+        static float maxAniso=-1;
+        if(maxAniso<0){ maxAniso=1.0f; const char* exts=(const char*)glGetString(GL_EXTENSIONS);
+            if(exts && std::strstr(exts,"GL_EXT_texture_filter_anisotropic")){ GLfloat v=1; glGetFloatv(0x84FF,&v); if(v>1) maxAniso=std::min(v,8.0f); } }
+        if(maxAniso>1.0f) glTexParameterf(GL_TEXTURE_2D,0x84FE,maxAniso);
+    }
+    gltfTexCache_[key]=tex;
+    return tex;
+}
+static void bakePrim(std::vector<float>& out, const GltfModel& m, const GltfPrim& prim, const Mat4& w){
+    GltfMaterial def;
+    const GltfMaterial& mat = (prim.material>=0 && prim.material<(int)m.mats.size()) ? m.mats[prim.material] : def;
+    float em = std::max(mat.emissive[0],std::max(mat.emissive[1],mat.emissive[2]));
+    float matId = mat.metallic>0.6f ? 1.0f : 0.0f; // metallic -> glassy spec path in batch shader
+    size_t vc = prim.pos.size()/3;
+    for(size_t t=0;t+2<prim.idx.size();t+=3){
+        for(int k=0;k<3;k++){
+            uint32_t vi=prim.idx[t+k]; if(vi>=vc) continue;
+            Vec3 p = xformP(w,{prim.pos[vi*3],prim.pos[vi*3+1],prim.pos[vi*3+2]});
+            Vec3 n = prim.norm.size()==prim.pos.size() ? xformN(w,{prim.norm[vi*3],prim.norm[vi*3+1],prim.norm[vi*3+2]}) : Vec3{0,1,0};
+            float u = prim.uv.size()==vc*2 ? prim.uv[vi*2] : 0.0f;
+            float v = prim.uv.size()==vc*2 ? prim.uv[vi*2+1] : 0.0f;
+            float tint[4]={mat.baseColor[0],mat.baseColor[1],mat.baseColor[2],mat.baseColor[3]};
+            if(prim.col.size()==vc*4){ tint[0]*=prim.col[vi*4]; tint[1]*=prim.col[vi*4+1]; tint[2]*=prim.col[vi*4+2]; tint[3]*=prim.col[vi*4+3]; }
+            pushBatchVert(out,p,n,u,v,tint,em,mat.emissive,matId);
+        }
+    }
+}
+void Renderer::buildGltfGpu(const GltfScene& scene){
+    for(auto& g:gltfWorld_){ if(g.g.vbo) glDeleteBuffers(1,&g.g.vbo); if(g.g.vao) glDeleteVertexArrays(1,&g.g.vao); }
+    gltfWorld_.clear();
+    for(auto& kv:gltfView_) for(auto& g:kv.second){ if(g.g.vbo) glDeleteBuffers(1,&g.g.vbo); if(g.g.vao) glDeleteVertexArrays(1,&g.g.vao); }
+    gltfView_.clear();
+    // world instances, grouped per (instance, prim) — counts are small
+    for(const auto& inst: scene.instances){
+        auto mit=scene.models.find(inst.model);
+        if(mit==scene.models.end()||!mit->second.ok) continue;
+        const GltfModel& m=mit->second;
+        Mat4 w = Mat4::translation(inst.pos)*Mat4::rotationY(inst.yaw)*Mat4::scale(inst.scale,inst.scale,inst.scale);
+        for(const auto& prim: m.prims){
+            std::vector<float> data; bakePrim(data,m,prim,w);
+            if(data.empty()) continue;
+            GltfGpuGroup gg; gg.g=uploadBatchMesh(data);
+            const GltfMaterial& mat=(prim.material>=0&&prim.material<(int)m.mats.size())?m.mats[prim.material]:GltfMaterial{};
+            gg.tex=gltfTexture(m,mat.baseTex,inst.model);
+            gg.doubleSided=mat.doubleSided;
+            gltfWorld_.push_back(gg);
+        }
+    }
+    // viewmodel meshes for every loaded model (model space, centred by caller)
+    for(const auto& kv: scene.models){
+        const GltfModel& m=kv.second;
+        if(!m.ok) continue;
+        std::vector<GltfGpuGroup> groups;
+        for(const auto& prim: m.prims){
+            std::vector<float> data; bakePrim(data,m,prim,Mat4::identity());
+            if(data.empty()) continue;
+            GltfGpuGroup gg; gg.g=uploadBatchMesh(data);
+            const GltfMaterial& mat=(prim.material>=0&&prim.material<(int)m.mats.size())?m.mats[prim.material]:GltfMaterial{};
+            gg.tex=gltfTexture(m,mat.baseTex,kv.first);
+            gg.doubleSided=mat.doubleSided;
+            groups.push_back(gg);
+        }
+        if(!groups.empty()) gltfView_[kv.first]=std::move(groups);
+    }
+    gltfVerSeen_=scene.version;
+}
+void Renderer::drawGltfGroup(const Mat4& vp, const Vec3& eye, const GltfGpuGroup& gg){
+    glUseProgram(batchProg_);
+    glUniformMatrix4fv(bVP_,1,GL_FALSE,vp.m);
+    glUniform3f(bLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
+    glUniform3f(bCam_,eye.x,eye.y,eye.z);
+    glUniform3f(bFog_,gFog[0],gFog[1],gFog[2]); glUniform1f(bFogDist_,gFogDist);
+    glUniform3f(bSun_,gSun[0],gSun[1],gSun[2]);
+    glUniform1f(bNight_,gNight); glUniform1f(bNightF_,gNight);
+    glUniform1f(bTime_,gTime); glUniform1f(bRain_,rainF_);
+    float lp[18]={0}; float lw[6]={0,0,0,0,0,0};
+    glUniform3fv(bLampPos_,6,lp); glUniform1fv(bLampW_,6,lw); glUniform1i(bLampN_,0);
+    glUniform1i(bTex_,0);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform1f(bUseTex_, gg.tex?1.0f:0.0f);
+    glBindTexture(GL_TEXTURE_2D, gg.tex);
+    if(gg.doubleSided) glDisable(GL_CULL_FACE); else glEnable(GL_CULL_FACE);
+    glBindVertexArray(gg.g.vao);
+    glDrawArrays(GL_TRIANGLES,0,gg.g.count);
+    glEnable(GL_CULL_FACE);
+}
+void Renderer::drawGltfWorld(const Mat4& vp, const Vec3& eye, const RenderState& st){
+    if(!st.gltf || !st.gltfEnabled || !batchProg_) return;
+    if(gltfVerSeen_!=st.gltf->version) buildGltfGpu(*st.gltf);
+    for(const auto& gg: gltfWorld_) drawGltfGroup(vp,eye,gg);
+}
+bool Renderer::drawGltfViewmodel(const Mat4& vp, const Mat4& gunBase, const RenderState& st){
+    if(!st.gltf || !st.gltfEnabled || !batchProg_) return false;
+    if(gltfVerSeen_!=st.gltf->version) buildGltfGpu(*st.gltf);
+    // weaponIdx: 0 akm 1 m4a1 2 mp5 3 s12k 4 mosin 5 pistol 6 knife
+    static const char* kGunModel[7]={"gun_ak","gun_ak","gun_mp5",nullptr,"gun_sniper","gun_pistol",nullptr};
+    int wi=st.weaponIdx;
+    if(wi<0||wi>6||!kGunModel[wi]) return false;
+    auto it=gltfView_.find(kGunModel[wi]);
+    auto mit=st.gltf->models.find(kGunModel[wi]);
+    if(it==gltfView_.end()||mit==st.gltf->models.end()) return false;
+    const GltfModel& m=mit->second;
+    Vec3 sz{m.aabb.max.x-m.aabb.min.x, m.aabb.max.y-m.aabb.min.y, m.aabb.max.z-m.aabb.min.z};
+    Vec3 ctr{(m.aabb.min.x+m.aabb.max.x)*0.5f,(m.aabb.min.y+m.aabb.max.y)*0.5f,(m.aabb.min.z+m.aabb.max.z)*0.5f};
+    float len=std::max(sz.x,sz.z);
+    if(len<1e-4f) return false;
+    float targetLen = (wi==5)?0.34f:0.9f;
+    float sc=targetLen/len;
+    // Align longest horizontal axis to +Z (viewmodel forward); centre the model.
+    Mat4 orient = (sz.x>sz.z) ? Mat4::rotationY(-1.5708f) : Mat4::identity();
+    Mat4 vm = gunBase * Mat4::translation(0,0,0.12f) * orient * Mat4::scale(sc,sc,sc) * Mat4::translation(-ctr.x,-ctr.y,-ctr.z);
+    Mat4 full = vp * vm;
+    // eye for lighting: use gun position approx (camera eye is fine for spec)
+    Vec3 eye = xformP(gunBase, {0,0,0});
+    for(const auto& gg: it->second) drawGltfGroup(full,eye,gg);
+    return true;
+}
 void Renderer::drawChunkDebug(const Mat4& vp, const RenderState& st){
     // Tier colours: PERMANENT gold, ACTIVE green, SEMI yellow, UNLOADED grey.
     const ChunkManager* mgr = st.demoMode==1 && st.terrain ? &st.terrain->chunks
@@ -884,6 +1057,36 @@ void Renderer::drawChunkDebug(const Mat4& vp, const RenderState& st){
         drawBoxE(vp,Mat4::translation(x0+0.15f,gy,z0+32)*Mat4::scale(0.3f,0.15f,64),col,TEX_NONE,1,0.8f,col);
         drawBoxE(vp,Mat4::translation(x0+63.85f,gy,z0+32)*Mat4::scale(0.3f,0.15f,64),col,TEX_NONE,1,0.8f,col);
     }
+}
+// 0.9.9 FIX (device bug "无法放置和挖掘方块"): this block used to live inside
+// drawDemo(), which render() only calls when demoMode!=0 — so in the arena
+// (demoMode==0) placed blocks were edited/collided but NEVER drawn. It is
+// now its own function called from the arena branch of render().
+void Renderer::drawArenaVoxel(const Mat4& vp, const Vec3& eye, const RenderState& st){
+// 0.9.8 arena placed blocks (demoMode 0): own mesh buffer, rebuilt on edit
+if(st.demoMode==0 && st.arenaVoxel){
+    const VoxelWorld& av=*st.arenaVoxel;
+    if(!arenaVoxelBufBuilt_ || arenaVoxelVerSeen_!=av.version()){
+        if(arenaVoxelBuf_.vbo) glDeleteBuffers(1,&arenaVoxelBuf_.vbo);
+        if(arenaVoxelBuf_.vao) glDeleteVertexArrays(1,&arenaVoxelBuf_.vao);
+        std::vector<float> mesh; av.buildMesh(mesh);
+        arenaVoxelBuf_=uploadBatchMesh(mesh); arenaVoxelBufBuilt_=true; arenaVoxelVerSeen_=av.version();
+    }
+    drawBatchGroup(arenaVoxelBuf_,vp,eye);
+    // highlight targeted block
+    Vec3 e2{st.playerPos.x,st.playerPos.y+st.eyeH,st.playerPos.z};
+    float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
+    Vec3 dir{std::sin(st.camYaw)*cp,sp,std::cos(st.camYaw)*cp};
+    VoxelHit h=av.raycast(e2,dir,6.0f);
+    if(h.hit){
+        float hl[4]={1,1,1,1}; float bx=av.originX()+h.bx, by=h.by, bz=av.originZ()+h.bz;
+        for(int i=0;i<2;i++) for(int j=0;j<2;j++){
+            drawBoxE(vp,Mat4::translation(bx+0.5f,by+i,bz+j)*Mat4::scale(1.04f,0.05f,0.05f),hl,TEX_NONE,1,1.2f,hl);
+            drawBoxE(vp,Mat4::translation(bx+j,by+i,bz+0.5f)*Mat4::scale(0.05f,0.05f,1.04f),hl,TEX_NONE,1,1.2f,hl);
+            drawBoxE(vp,Mat4::translation(bx+i,by+0.5f,bz+j)*Mat4::scale(0.05f,1.04f,0.05f),hl,TEX_NONE,1,1.2f,hl);
+        }
+    }
+}
 }
 void Renderer::drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st){
     if(st.demoMode==1 && st.terrain){
@@ -954,30 +1157,7 @@ void Renderer::drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st){
             }
         }
     }
-    // 0.9.8 arena placed blocks (demoMode 0): own mesh buffer, rebuilt on edit
-    if(st.demoMode==0 && st.arenaVoxel){
-        const VoxelWorld& av=*st.arenaVoxel;
-        if(!arenaVoxelBufBuilt_ || arenaVoxelVerSeen_!=av.version()){
-            if(arenaVoxelBuf_.vbo) glDeleteBuffers(1,&arenaVoxelBuf_.vbo);
-            if(arenaVoxelBuf_.vao) glDeleteVertexArrays(1,&arenaVoxelBuf_.vao);
-            std::vector<float> mesh; av.buildMesh(mesh);
-            arenaVoxelBuf_=uploadBatchMesh(mesh); arenaVoxelBufBuilt_=true; arenaVoxelVerSeen_=av.version();
-        }
-        drawBatchGroup(arenaVoxelBuf_,vp,eye);
-        // highlight targeted block
-        Vec3 e2{st.playerPos.x,st.playerPos.y+st.eyeH,st.playerPos.z};
-        float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
-        Vec3 dir{std::sin(st.camYaw)*cp,sp,std::cos(st.camYaw)*cp};
-        VoxelHit h=av.raycast(e2,dir,6.0f);
-        if(h.hit){
-            float hl[4]={1,1,1,1}; float bx=av.originX()+h.bx, by=h.by, bz=av.originZ()+h.bz;
-            for(int i=0;i<2;i++) for(int j=0;j<2;j++){
-                drawBoxE(vp,Mat4::translation(bx+0.5f,by+i,bz+j)*Mat4::scale(1.04f,0.05f,0.05f),hl,TEX_NONE,1,1.2f,hl);
-                drawBoxE(vp,Mat4::translation(bx+j,by+i,bz+0.5f)*Mat4::scale(0.05f,0.05f,1.04f),hl,TEX_NONE,1,1.2f,hl);
-                drawBoxE(vp,Mat4::translation(bx+i,by+0.5f,bz+j)*Mat4::scale(0.05f,1.04f,0.05f),hl,TEX_NONE,1,1.2f,hl);
-            }
-        }
-    }
+    drawArenaVoxel(vp, eye, st); // 0.9.9: also reachable from arena branch
     if(!st.firstPerson){ // simple TP body so the demo reads in third person
         float body[4]={0.2f,0.35f,0.8f,1}, skin[4]={0.85f,0.62f,0.45f,1};
         Mat4 base=Mat4::translation(st.playerPos)*Mat4::rotationY(st.playerYaw);
@@ -1165,6 +1345,8 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     if(!batchBuilt_ && !batchFailed_) buildBatches(world); // 0.9.1: one-time static batch bake
     if(!batchFailed_ && !batches_.empty()){
         drawBatches(vp, eye); // whole static world in <=TEX_COUNT draw calls (fog handles distance)
+    drawArenaVoxel(vp, eye, st); // 0.9.9: placed blocks visible in arena (was dead code in drawDemo)
+    drawGltfWorld(vp, eye, st); // 0.9.9 glTF props
     } else for (const auto& b : world.boxes) {
         // 0.9 distance culling for 1:1 HK map: skip small boxes >700m away (ground/water/hills are large, always drawn)
         { float dx=b.center.x-eye.x, dy=b.center.y-eye.y, dz=b.center.z-eye.z;
@@ -1380,6 +1562,19 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     for (const auto& v : world.vehicles) drawVehicle(vp, v);
     if (st.npcsEnabled && (world.policeCar.pos.x!=0 || world.policeCar.pos.z!=0)) drawVehicle(vp, world.policeCar);
     if (st.npcsEnabled) for (const auto& p : world.peds) drawPed(vp, p, st.time);
+    for (const auto& m : world.mobs) drawMob(vp, m, st.time); // 0.9.9 flat-world mobs
+    // 0.9.9 LAN: remote players as team-coloured humanoids + floating team marker.
+    // (No text rendering in the GL pipeline; names are shown in the Java HUD list.)
+    if (st.remotes) for (const auto& rp : *st.remotes) {
+        if (rp.dead) continue;
+        Ped pp; pp.pos={rp.x,rp.y,rp.z}; pp.yaw=rp.yaw; pp.alive=true; pp.down=false;
+        pp.walkPhase = st.time*7.0f; pp.hostile=true; pp.team=rp.team; pp.steveStyle=true;
+        if (rp.team==0){ pp.color[0]=0.15f; pp.color[1]=0.55f; pp.color[2]=0.9f; }   // A队 blue
+        else { pp.color[0]=0.9f; pp.color[1]=0.45f; pp.color[2]=0.15f; }            // B队 orange
+        drawPed(vp, pp, st.time);
+        float mk[4]={pp.color[0],pp.color[1],pp.color[2],1};
+        drawBox(vp, Mat4::translation(rp.x, rp.y+2.15f+std::sin(st.time*3.0f)*0.06f, rp.z)*Mat4::rotationY(st.time*1.5f)*Mat4::scale(0.28f,0.28f,0.28f), mk);
+    }
     // loot crates (glowing-ish boxes)
     for (const auto& l : world.loots) {
         if(l.taken) continue;
@@ -1467,7 +1662,14 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
             dvm(gunBase*Mat4::translation(hx,hy,hz)*Mat4::scale(0.075f,0.075f,0.11f), skin);
             dvm(gunBase*Mat4::translation(hx-0.03f,hy-0.14f,hz-0.2f)*Mat4::rotationX(0.55f)*Mat4::scale(0.07f,0.09f,0.4f), sleeve);
         };
-        if (st.phoneOut) { // 0.9.3 phone viewmodel; 0.9.4: held lower + screen shows mini app grid
+        // 0.9.9: glTF gun viewmodel (CC0 Quaternius) when available for this
+        // weapon; procedural gun below stays as fallback. Phone and gun are
+        // mutually exclusive (Engine stows the phone on weapon swap/fire).
+        bool gltfGun = !st.phoneOut && drawGltfViewmodel(vp, gunBase, st);
+        if (gltfGun) {
+            armR(0,-0.08f,-0.05f); armL(0,-0.06f,0.3f); // hands on the glTF gun
+            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; dvm(gunBase*Mat4::translation(0,0.01f,0.62f)*Mat4::scale(0.16f,0.16f,0.16f), fl); }
+        } else if (st.phoneOut) { // 0.9.3 phone viewmodel; 0.9.4: held lower + screen shows mini app grid
             float phB[4]={0.08f,0.08f,0.1f,1}; float scr[4]={0.16f,0.3f,0.55f,1};
             // held low-centre (was floating mid-screen as a cyan board)
             dvm(gunBase*Mat4::translation(0.0f,-0.1f,0.42f)*Mat4::scale(0.1f,0.19f,0.015f), phB);
@@ -1587,6 +1789,14 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     glDisable(GL_BLEND);
     // No eglSwapBuffers: GLSurfaceView swaps after onDrawFrame returns.
 }
+void Renderer::invalidateWorldBatches(){
+    for(auto& g: batches_){ if(g.vbo) glDeleteBuffers(1,&g.vbo); if(g.vao) glDeleteVertexArrays(1,&g.vao); }
+    batches_.clear(); batchBuilt_=false; batchFailed_=false;
+    if(arenaVoxelBuf_.vbo) glDeleteBuffers(1,&arenaVoxelBuf_.vbo);
+    if(arenaVoxelBuf_.vao) glDeleteVertexArrays(1,&arenaVoxelBuf_.vao);
+    arenaVoxelBuf_={}; arenaVoxelBufBuilt_=false; arenaVoxelVerSeen_=-1;
+    gltfVerSeen_=-1; // world instances change with the map -> rebuild glTF GPU groups
+}
 void Renderer::shutdown(){
     ready_=false;
     GLuint progs[]={sceneProg_,blurProg_,glassProg_,blitProg_,skyProg_,batchProg_};
@@ -1603,5 +1813,16 @@ void Renderer::shutdown(){
     sceneTex_=blurTex_=blurTex2_=sceneFbo_=blurFbo_=blurFbo2_=sceneDepth_=msaaFbo_=msaaColor_=msaaDepth_=0;
     cubeVao_=cubeVbo_=quadVao_=quadVbo_=cylVao_=cylVbo_=0; rboxVao_=rboxVbo_=0; rboxCount_=0; // 0.9.7
     for(int i=0;i<TEX_COUNT;i++) tex_[i]=0;
+    // 0.9.9 pre-delivery scan fix: glTF GPU buffers/textures were leaked on
+    // context loss (stale texture ids after re-init). Free them all.
+    for(auto& g: gltfWorld_){ if(g.g.vbo) glDeleteBuffers(1,&g.g.vbo); if(g.g.vao) glDeleteVertexArrays(1,&g.g.vao); }
+    gltfWorld_.clear();
+    for(auto& kv: gltfView_) for(auto& g: kv.second){ if(g.g.vbo) glDeleteBuffers(1,&g.g.vbo); if(g.g.vao) glDeleteVertexArrays(1,&g.g.vao); }
+    gltfView_.clear();
+    for(auto& kv: gltfTexCache_) if(kv.second) glDeleteTextures(1,&kv.second);
+    gltfTexCache_.clear(); gltfVerSeen_=-1;
+    if(arenaVoxelBuf_.vbo) glDeleteBuffers(1,&arenaVoxelBuf_.vbo);
+    if(arenaVoxelBuf_.vao) glDeleteVertexArrays(1,&arenaVoxelBuf_.vao);
+    arenaVoxelBuf_={}; arenaVoxelBufBuilt_=false; arenaVoxelVerSeen_=-1;
 }
 }

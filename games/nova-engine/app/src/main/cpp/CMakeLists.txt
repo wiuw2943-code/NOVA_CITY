@@ -16,8 +16,10 @@ add_library(nova_engine SHARED
     engine/NetInterface.cpp
     engine/Terrain.cpp
     engine/Voxel.cpp
+    engine/GltfLoader.cpp
+    engine/LanNet.cpp
 )
-target_include_directories(nova_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(nova_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/third_party")
 target_compile_options(nova_engine PRIVATE -Wall -Wextra -O2)
 target_link_libraries(nova_engine
     android

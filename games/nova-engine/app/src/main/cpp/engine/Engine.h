@@ -7,6 +7,9 @@
 #include "Physics.h"
 #include "Terrain.h"
 #include "Voxel.h"
+#include "GltfLoader.h"
+#include "LanNet.h"   // 0.9.9 LAN multiplayer
+#include "Crafting.h" // 0.9.9 block crafting
 #include <string>
 #include <vector>
 #include <mutex>
@@ -52,6 +55,25 @@ public:
     // Dormant modules: zero cost while mode==0. Entering a demo saves the HK
     // position; leaving restores it. chunkDebug draws tier-coloured borders.
     void setDemoMode(int mode, bool chunkDebug);
+    // 0.9.9 glTF 2.0: register a model from asset bytes (tinygltf+stb_image).
+    // On success the model joins the registry; the demo rifle also gets world
+    // instances in the arena (with AABB colliders). Failure = logged, ignored.
+    bool loadGltfModel(const std::string& name, const std::vector<uint8_t>& main,
+                       const std::unordered_map<std::string, std::vector<uint8_t>>& aux);
+    // 0.9.9 Minecraft pivot: world + game modes (persisted in save).
+    void setWorldMode(int mode); // 0 = 中央对掏场 arena, 1 = 平地测试 flat test world
+    int worldMode() const { return worldMode_; }
+    void setGameMode(int mode);  // 0 = 生存 survival, 1 = 创造 creative
+    int gameMode() const { return gameMode_; }
+    // 0.9.9 LAN multiplayer （局域网）: host/join/leave/status/discover.
+    bool netHost(const std::string& name);
+    bool netJoin(const std::string& ip, const std::string& name);
+    void netLeave();
+    std::string netStatus() const { return lan_.status(); }
+    bool netActive() const { return lan_.active(); }
+    std::string netDiscover(); // "name|ip|players|worldMode|gameMode" per line
+    std::string netLocalIp() const { return LanSession::localIp(); }
+    void setGltfEnabled(bool on){ gltfEnabled_=on; }
     std::string stateJson();
     std::string exportGameplayJson(); // currency/kills/bag/completed for Java to merge into save
 private:
@@ -69,7 +91,30 @@ private:
     // arena (origin -64,-64, 8x8 chunks), max build height CY=64 blocks=64m.
     // Edits are session-only (not saved) - stated honestly in README/help.
     VoxelWorld arenaVoxel_;
-    int selBlock_{7}; // BLK_PLANK default; backpack UI selects 1..8
+    GltfScene gltf_; bool gltfEnabled_{true}; // 0.9.9 glTF registry + toggle
+    int selBlock_{7}; // BLK_PLANK default; hotbar/backpack UI selects 1..9
+    // 0.9.9 Minecraft pivot state
+    int worldMode_{1};  // 0 arena 中央对掏场， 1 flat 平地测试 (default for 0.9.9 testing)
+    int gameMode_{0};   // 0 survival 生存 (default), 1 creative 创造
+    int blockInv_[INV_SIZE]{}; bool invInit_{false}; // block inventory (survival counts)
+    int chestInv_[INV_SIZE]{}; // 0.9.9 chest storage (single shared chest, documented)
+    int curTool_{0};           // equipped tool item id (0 = hand)
+    int toolDur_[INV_SIZE]{};  // remaining durability per tool id (survival)
+    Enchant ench_[INV_SIZE]{}; // enchantment per tool id (persisted)
+    int xp_{0};                // experience points (level = xpLevel(xp_))
+    float hunger_{100};        // survival hunger 0..100 (creative ignores)
+    float bedX_{0}, bedZ_{0}; bool hasBed_{false}; // bed respawn point (flat)
+    float digFailT_{0};        // HUD hint timer when a block needs a better tool
+    float mobSpawnT_{0};
+    LanSession lan_; std::vector<LanPlayer> remotes_; double netTime_{0};
+    void refreshGltfInstances(); // (re)place glTF demo instances for current world mode
+    void netStep(float dt);      // LAN state sync + event handling
+    void updateMobs(float dt);   // 0.9.9 animals + night hostiles (flat world)
+    void hitMob(Mob& m, float dmg);
+    uint8_t blockAt(float wx, float wy, float wz) const; // voxel block at world pos
+    bool nearBlock(uint8_t t, float r) const;            // crafting table/furnace/enchant proximity
+    int digPower() const;        // pickaxe tier + efficiency of equipped tool
+    void applyWorldMode();       // rebuild world+voxel+spawn for worldMode_
     bool placeQueued_{false}, digQueued_{false};
     int demoMode_{0};            // 0 HK, 1 terrain, 2 voxel
     bool chunkDebug_{false};
@@ -85,6 +130,7 @@ private:
     bool npcsEnabled_{false}; // 0.9.1 default OFF (map testing); settings toggle re-enables
     std::mutex saveMutex_;
     std::string pendingSave_; // applied on GL thread at frame() start
+    int pendingWorldMode_{-1}; // 0.9.9: queued world switch, applied on GL thread in frame()
     void applySaveJsonNow(const std::string& json);
     int winW_{0}, winH_{0};
     float joyX_{0}, joyY_{0};

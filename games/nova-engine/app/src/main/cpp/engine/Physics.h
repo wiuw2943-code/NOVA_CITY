@@ -65,7 +65,7 @@ inline bool bodyOverlaps(const Body& b, const std::vector<AABB>& solids) {
 // most STEP_H above the feet (curb / stair tread / pier deck edge), lift the
 // body onto it if the lifted position is free. Returns true when stepped up.
 inline bool tryStepUp(Body& b, const AABB& s, const std::vector<AABB>& solids) {
-    const float STEP_H = 0.55f;
+    const float STEP_H = 1.02f; // 0.9.9: step onto 1m voxel blocks (was 0.55 curb/stair); taller walls still block
     if (s.max.y - b.pos.y > STEP_H || s.max.y <= b.pos.y) return false;
     if (b.vel.y > 1.0f) return false; // jumping into a ledge stays blocked
     Body probe = b; probe.pos.y = s.max.y + 0.002f; // +2mm: float rounding made the probe box min.y land a hair below the top

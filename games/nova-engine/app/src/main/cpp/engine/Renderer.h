@@ -5,6 +5,8 @@
 #include "Skeleton.h"
 #include "Terrain.h"
 #include "Voxel.h"
+#include "GltfLoader.h"
+#include "LanNet.h" // 0.9.9 LAN remote players
 #include <unordered_map>
 namespace nova {
 struct RenderState {
@@ -49,6 +51,10 @@ struct RenderState {
     const VoxelWorld* voxel{nullptr};
     const VoxelWorld* arenaVoxel{nullptr}; // 0.9.8 arena placed blocks (demoMode 0)
     float playerScale{1.0f}; // 0.9.8 admin 人物大小 (TP body + skeleton scale)
+    const GltfScene* gltf{nullptr}; // 0.9.9 glTF 2.0 models (registry + instances)
+    bool gltfEnabled{true};         // 0.9.9 settings toggle "glTF 模型"
+    const std::vector<LanPlayer>* remotes{nullptr}; // 0.9.9 LAN remote players (drawn as humanoids)
+    bool flatMode{false};           // 0.9.9 flat test world (voxel ground at y=4)
 };
 // Procedural texture ids (generated in C++, no asset files)
 enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_SIGN8=20, TEX_SIGN9=21, TEX_SIGN10=22, TEX_SIGN11=23, TEX_SIGN12=24, TEX_SIGN13=25, TEX_SIGN14=26, TEX_SIGN15=27, TEX_COUNT=28 }; // 0.9: +dirt/tile/8 signs; 0.9.4: 16 Traditional Chinese neon signs (Signs.h, generated)
@@ -60,6 +66,7 @@ public:
     void setSafeMode(bool on); // 0.9.1 crash-loop protection: 256 textures, no MSAA, no 512 upgrade
     void render(const RenderState& st, const World& world, const Skeleton& skel);
     void shutdown();
+    void invalidateWorldBatches(); // 0.9.9: world switch (arena<->flat) forces static batch rebuild
 private:
     int width_{0}, height_{0}; bool ready_{false};
     int qualityTier_{1}; int msaaSamples_{0};
@@ -127,8 +134,22 @@ private:
     void drawBatchGroup(const BatchGroup& g, const Mat4& vp, const Vec3& eye);
     BatchGroup uploadBatchMesh(const std::vector<float>& data);
     void drawDemo(const Mat4& vp, const Vec3& eye, const RenderState& st);
+    void drawArenaVoxel(const Mat4& vp, const Vec3& eye, const RenderState& st); // 0.9.9: extracted from drawDemo (was unreachable in arena mode)
+    // 0.9.9 glTF GPU side: per-instance world-space baked batch meshes grouped
+    // by texture image; per-model viewmodel meshes (model space) for guns.
+    struct GltfGpuGroup { BatchGroup g; GLuint tex{0}; bool doubleSided{false}; };
+    std::vector<GltfGpuGroup> gltfWorld_;
+    std::unordered_map<std::string, std::vector<GltfGpuGroup>> gltfView_;
+    std::unordered_map<std::string, GLuint> gltfTexCache_;
+    int gltfVerSeen_{-1};
+    void buildGltfGpu(const GltfScene& scene);
+    void drawGltfWorld(const Mat4& vp, const Vec3& eye, const RenderState& st);
+    void drawGltfGroup(const Mat4& vp, const Vec3& eye, const GltfGpuGroup& gg);
+    bool drawGltfViewmodel(const Mat4& vp, const Mat4& gunBase, const RenderState& st);
+    GLuint gltfTexture(const GltfModel& m, int imageIdx, const std::string& modelName);
     void drawChunkDebug(const Mat4& vp, const RenderState& st);
     void drawVehicle(const Mat4& vp, const Vehicle& c);
     void drawPed(const Mat4& vp, const Ped& p, float time);
+    void drawMob(const Mat4& vp, const Mob& m, float time); // 0.9.9 blocky animals/hostiles
 };
 }
