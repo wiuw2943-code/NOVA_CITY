@@ -68,7 +68,7 @@ private:
     void uploadSigns();
     void upgradeOneTexture();     // GL thread only, one 512 upgrade per call
     // cached uniform locations (0.9.1: per-box glGetUniformLocation was a first-frame hotspot)
-    GLint uModel_{-1}, uFog_{-1}, uSun_{-1}, uCam_{-1}, uUvScale_{-1}, uEmissive_{-1}, uEmissiveColor_{-1}, uUseTex_{-1}, uTex_{-1};
+    GLint uModel_{-1}, uFog_{-1}, uSun_{-1}, uCam_{-1}, uUvScale_{-1}, uEmissive_{-1}, uEmissiveColor_{-1}, uUseTex_{-1}, uTex_{-1}, uFogDist_{-1};
     GLuint sceneProg_{0}, blurProg_{0}, glassProg_{0}, blitProg_{0}, skyProg_{0};
     // 0.9.1 static batching (own implementation; concept reference: Unity static
     // batching / SRP Batcher grouping by material, Unreal HLOD at coarse level —
@@ -78,15 +78,19 @@ private:
     // uniform. ~2983 draw calls -> <=TEX_COUNT. Falls back to per-box draws on any
     // GL error (batchFailed_).
     GLuint batchProg_{0};
-    GLint bVP_{-1}, bLight_{-1}, bCam_{-1}, bFog_{-1}, bSun_{-1}, bTex_{-1}, bUseTex_{-1}, bNight_{-1};
+    GLint bVP_{-1}, bLight_{-1}, bCam_{-1}, bFog_{-1}, bSun_{-1}, bTex_{-1}, bUseTex_{-1}, bNight_{-1}, bFogDist_{-1};
     GLint bTime_{-1}, bRain_{-1}, bNightF_{-1}, bLampPos_{-1}, bLampN_{-1}; // 0.9.4 materials + dynamic lamps
+    GLint bLampW_{-1}; // 0.9.5 per-lamp fade weights (anti-popping)
+    // 0.9.5 dynamic-lamp slot state: lamps fade in/out instead of popping
+    // when the nearest-6 set changes (device report: light points flicker).
+    int lampSlotIdx_[6]{-1,-1,-1,-1,-1,-1}; float lampSlotW_[6]{0,0,0,0,0,0};
     float rainF_{0}; const World* worldPtr_{nullptr};
     struct BatchGroup { GLuint vao{0}, vbo{0}; int count{0}; int tex{0}; };
     std::vector<BatchGroup> batches_;
     bool batchBuilt_{false}, batchFailed_{false};
     void buildBatches(const World& world); // GL thread, first render()
     void drawBatches(const Mat4& vp, const Vec3& eye);
-    GLuint cubeVao_{0}, cubeVbo_{0}, quadVao_{0}, quadVbo_{0}, cylVao_{0}, cylVbo_{0};
+    GLuint cubeVao_{0}, cubeVbo_{0}, quadVao_{0}, quadVbo_{0}, cylVao_{0}, cylVbo_{0}, sphVao_{0}, sphVbo_{0}; // 0.9.5 sphere primitive
     GLuint sceneFbo_{0}, sceneTex_{0}, sceneDepth_{0};
     GLuint msaaFbo_{0}, msaaColor_{0}, msaaDepth_{0};
     GLuint blurFbo_{0}, blurTex_{0}, blurFbo2_{0}, blurTex2_{0};
@@ -99,6 +103,8 @@ private:
     void drawBoxE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale, float emissive, const float* emColor);
     void drawCyl(const Mat4& vp, const Mat4& model, const float* tint, int tex);
     void drawCylE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float emissive, const float* emColor); // 0.9.3 ellipse pools/shadows
+    void drawSphere(const Mat4& vp, const Mat4& model, const float* tint, int tex); // 0.9.5 rounded geometry
+    void drawSphereE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float emissive, const float* emColor);
     void drawGlass(float x, float y, float w, float h, float r, float g, float b, float a, float t, bool blur);
     void blit(GLuint tex);
     void blurPass(GLuint src, GLuint dstFbo, int w, int h, float dx, float dy);

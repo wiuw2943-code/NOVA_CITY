@@ -25,7 +25,7 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=14;
+    public int saveVersion=15;
     public boolean touchDebug=false; // 0.9.4: on-screen touch pointer debug readout
     // 0.9.3: big-map waypoint (absent in old saves -> no waypoint)
     public double waypointX=0, waypointZ=0; public boolean hasWaypoint=false;
@@ -179,7 +179,7 @@ public class SaveManager {
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=14; // 0.9.4: touchDebug setting added (default off); everything else preserved
+            saveVersion=15; // 0.9.5: no new save fields (lighting/touch/vehicle-collision fixes only); everything preserved
             return true;
         }catch(Exception e){ return false; }
     }

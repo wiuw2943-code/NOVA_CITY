@@ -77,7 +77,8 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         box({tx+0.5f, h+0.5f, tz-0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
         box({tx-0.5f, h+0.5f, tz+0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
         box({tx+0.5f, h+0.5f, tz+0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
-        box({tx, h+1.55f, tz}, {1.5f,1.1f,1.5f}, 0.55f,0.42f,0.3f, false); // tank body
+        { Round tk; tk.kind=1; tk.pos={tx,h+1.55f,tz}; tk.scale={1.5f,1.1f,1.5f};
+          tk.color[0]=0.55f; tk.color[1]=0.42f; tk.color[2]=0.3f; rounds.push_back(tk); } // 0.9.5 round water tank
         boxR({tx, h+2.2f, tz}, {1.3f,0.25f,1.3f}, 0.45f,0.34f,0.24f, 0, 0.785f); // tank cap (diamond)
     }
     if (style==1||style==2) { // antenna mast + crossbars
@@ -92,48 +93,49 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         box({x, h+0.42f, z+d/2+0.14f}, {w+0.5f,0.1f,0.06f}, 1.0f,0.18f,0.53f, false);
         boxes.back().emissive=1.1f; boxes.back().tex=0;
     }
-    // windows: dark glass with light frames on front/back/side walls (0.8: glow warm at night)
-    for (int wi = -1; wi <= 1; wi++) {
-        if (wi == 0) continue;
-        float wx = x + wi * w / 3.2f;
-        winBox(*this, {wx, h * 0.58f, z + d/2 + 0.02f}, {1.15f, 1.15f, 0.08f});
-        winBox(*this, {wx, h * 0.58f, z - d/2 - 0.02f}, {1.15f, 1.15f, 0.08f});
-        box({wx, h * 0.58f + 0.62f, z + d/2 + 0.02f}, {1.3f, 0.1f, 0.1f}, 0.9f, 0.9f, 0.88f, false);
-        // 0.9.3 detail pass (all non-collider, 1:1 metre proportions): full window
-        // frame (sill + sides + center mullion), AC outdoor unit under one window
-        box({wx, h * 0.58f - 0.62f, z + d/2 + 0.03f}, {1.3f, 0.09f, 0.12f}, 0.88f, 0.88f, 0.86f, false); // sill
-        box({wx - 0.62f, h * 0.58f, z + d/2 + 0.02f}, {0.09f, 1.25f, 0.1f}, 0.88f, 0.88f, 0.86f, false);
-        box({wx + 0.62f, h * 0.58f, z + d/2 + 0.02f}, {0.09f, 1.25f, 0.1f}, 0.88f, 0.88f, 0.86f, false);
-        box({wx, h * 0.58f, z + d/2 + 0.03f}, {0.06f, 1.15f, 0.09f}, 0.82f, 0.82f, 0.8f, false); // mullion
-        if (wi == 1) { // AC unit (0.8x0.55x0.3m typical split-system outdoor box) + fan grille
-            box({wx, h * 0.58f - 1.05f, z + d/2 + 0.22f}, {0.85f, 0.58f, 0.32f}, 0.78f, 0.8f, 0.82f, false);
-            box({wx, h * 0.58f - 1.05f, z + d/2 + 0.39f}, {0.6f, 0.4f, 0.02f}, 0.3f, 0.32f, 0.35f, false);
-        }
-    }
-    winBox(*this, {x - w/2 - 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f});
-    winBox(*this, {x + w/2 + 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f});
-    // 0.7 style extras (all non-collider)
-    if (h >= 5.5f) { // second-floor windows for taller buildings
-        for (int wi = -1; wi <= 1; wi++) {
-            float wx = x + wi * w / 3.2f;
-            winBox(*this, {wx, h * 0.82f, z + d/2 + 0.02f}, {1.05f, 1.05f, 0.08f});
-            winBox(*this, {wx, h * 0.82f, z - d/2 - 0.02f}, {1.05f, 1.05f, 0.08f});
+    // windows: full floor/column grid (0.9.5 detail pass). Facade items sit
+    // OUTSIDE the wall face (front wall outer surface is at +0.15): the old
+    // +0.02 offsets embedded windows/frames inside the 0.3-thick walls, so
+    // buildings read as plain beige boxes and intersecting faces shimmered.
+    {
+        int cols = std::max(2, (int)(w/2.6f));
+        for (float fy=3.4f; fy<h-0.9f; fy+=2.9f) {
+            for (int ci=0; ci<cols; ci++) {
+                float wx = x - w/2 + (ci+0.5f)*(w/cols);
+                winBox(*this, {wx, fy, z + d/2 + 0.20f}, {1.15f,1.3f,0.08f});
+                winBox(*this, {wx, fy, z - d/2 - 0.20f}, {1.15f,1.3f,0.08f});
+                box({wx, fy-0.7f, z+d/2+0.21f}, {1.3f,0.09f,0.12f}, 0.88f,0.88f,0.86f,false); // sill
+                box({wx, fy+0.7f, z+d/2+0.21f}, {1.3f,0.09f,0.12f}, 0.88f,0.88f,0.86f,false); // lintel
+                box({wx, fy, z+d/2+0.21f}, {0.06f,1.3f,0.09f}, 0.82f,0.82f,0.8f,false);      // mullion
+                if ((ci+((int)fy))%2==0) { // AC outdoor unit under alternate windows
+                    box({wx, fy-1.1f, z+d/2+0.34f}, {0.85f,0.58f,0.32f}, 0.78f,0.8f,0.82f,false);
+                    box({wx, fy-1.1f, z+d/2+0.51f}, {0.6f,0.4f,0.02f}, 0.3f,0.32f,0.35f,false);
+                }
+            }
+            winBox(*this, {x-w/2-0.20f, fy, z}, {0.08f,1.3f,1.15f});
+            winBox(*this, {x+w/2+0.20f, fy, z}, {0.08f,1.3f,1.15f});
         }
     }
     if (style==1 || style==5) { // storefront: big glass panels + NEON sign band (0.8 Vice City)
-        box({x - w/4, 1.15f, z + d/2 + 0.03f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        box({x - w/4, 1.15f, z + d/2 + 0.21f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
         boxes.back().emissiveNight=0.55f; // shop interior light at night
-        box({x + w/4, 1.15f, z + d/2 + 0.03f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        box({x + w/4, 1.15f, z + d/2 + 0.21f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
         boxes.back().emissiveNight=0.55f;
         float sc[3] = {1.0f,0.18f,0.53f}; // neon pink
         if (style==5) { sc[0]=0.0f; sc[1]=0.9f; sc[2]=1.0f; } // neon cyan
-        box({x, 3.05f, z + d/2 + 0.08f}, {w*0.85f, 0.65f, 0.14f}, sc[0], sc[1], sc[2], false); // sign band
+        box({x, 3.05f, z + d/2 + 0.24f}, {w*0.85f, 0.65f, 0.14f}, sc[0], sc[1], sc[2], false); // sign band
         boxes.back().emissive=1.35f; boxes.back().tex=0;
         // vertical neon strips flanking the storefront
-        box({x - w*0.44f, 1.9f, z + d/2 + 0.06f}, {0.12f, 3.4f, 0.1f}, sc[0], sc[1], sc[2], false);
+        box({x - w*0.44f, 1.9f, z + d/2 + 0.22f}, {0.12f, 3.4f, 0.1f}, sc[0], sc[1], sc[2], false);
         boxes.back().emissive=1.2f; boxes.back().tex=0;
-        box({x + w*0.44f, 1.9f, z + d/2 + 0.06f}, {0.12f, 3.4f, 0.1f}, sc[0], sc[1], sc[2], false);
+        box({x + w*0.44f, 1.9f, z + d/2 + 0.22f}, {0.12f, 3.4f, 0.1f}, sc[0], sc[1], sc[2], false);
         boxes.back().emissive=1.2f; boxes.back().tex=0;
+    }
+    if (style!=1 && style!=5) { // 0.9.5: ground-floor shopfront glass on every style (HK tong-lau streets)
+        box({x - w/4, 1.15f, z + d/2 + 0.21f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        boxes.back().emissiveNight=0.4f;
+        box({x + w/4, 1.15f, z + d/2 + 0.21f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        boxes.back().emissiveNight=0.4f;
     }
     if (style==2) { // apartment balconies
         for (int wi = -1; wi <= 1; wi += 2) {
@@ -164,10 +166,15 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         box({x + w/3, h + 1.05f, z - d/5}, {0.3f, 0.1f, 0.3f}, 0.45f, 0.47f, 0.5f, false);          // pipe cap
     }
     box({x + w/2 + 0.12f, h/2, z - d/4}, {0.12f, h, 0.12f}, 0.6f, 0.62f, 0.65f, false); // downpipe
+    // 0.9.5 rounded front corners (visual cylinders; colliders unchanged)
+    for (int cs=-1; cs<=1; cs+=2) {
+        Round rc; rc.kind=1; rc.pos={x+cs*w/2, h/2, z+d/2}; rc.scale={0.7f,h,0.7f};
+        rc.color[0]=r*0.92f; rc.color[1]=g*0.92f; rc.color[2]=b*0.92f; rounds.push_back(rc);
+    }
     if (style==3) { // warehouse: roller door + vents
-        box({x, 1.3f, z + d/2 + 0.04f}, {3.4f, 2.6f, 0.08f}, 0.55f, 0.57f, 0.6f, false);
-        box({x - w/3, h - 0.8f, z + d/2 + 0.04f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
-        box({x + w/3, h - 0.8f, z + d/2 + 0.04f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
+        box({x, 1.3f, z + d/2 + 0.20f}, {3.4f, 2.6f, 0.08f}, 0.55f, 0.57f, 0.6f, false);
+        box({x - w/3, h - 0.8f, z + d/2 + 0.20f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
+        box({x + w/3, h - 0.8f, z + d/2 + 0.20f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
     }
     if (style==4) { // suburban porch + garage
         box({x, 2.9f, z + d/2 + 0.8f}, {3.2f, 0.12f, 1.7f}, 0.45f, 0.3f, 0.18f, false); // porch roof
@@ -176,15 +183,13 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         box({x + w/2 + 1.6f, 1.1f, z}, {3.0f, 2.2f, d*0.6f}, r*0.9f, g*0.9f, b*0.9f, false); // garage (visual)
     }
     // door frame + sign board above door + step (0.8: sign glows)
-    box({x, 2.45f, z + d/2 + 0.06f}, {1.7f, 0.5f, 0.12f}, 0.95f, 0.75f, 0.25f, false);
+    box({x, 2.45f, z + d/2 + 0.22f}, {1.7f, 0.5f, 0.12f}, 0.95f, 0.75f, 0.25f, false);
     boxes.back().emissive=0.65f; boxes.back().tex=0;
     // 0.6 detail: cornice strip, base trim, door awning (GTA-style storefronts)
     box({x, h - 0.12f, z + d/2 + 0.1f}, {w + 0.4f, 0.22f, 0.3f}, 0.92f, 0.9f, 0.85f, false);
     box({x, h - 0.12f, z - d/2 - 0.1f}, {w + 0.4f, 0.22f, 0.3f}, 0.92f, 0.9f, 0.85f, false);
-    box({x, 0.28f, z + d/2 + 0.05f}, {w, 0.55f, 0.12f}, r*0.7f, g*0.7f, b*0.7f, false);
+    box({x, 0.28f, z + d/2 + 0.20f}, {w, 0.55f, 0.12f}, r*0.7f, g*0.7f, b*0.7f, false);
     boxR({x, 2.75f, z + d/2 + 0.55f}, {2.6f, 0.08f, 1.1f}, 0.75f, 0.25f, 0.2f, -0.35f, 0);
-    winBox(*this, {x - w/2 - 0.05f, h*0.32f, z}, {0.1f, 0.9f, 0.9f});
-    winBox(*this, {x + w/2 + 0.05f, h*0.32f, z}, {0.1f, 0.9f, 0.9f});
     box({x, 0.08f, z + d/2 + 0.5f}, {1.8f, 0.16f, 0.9f}, 0.6f, 0.58f, 0.55f, false);
     // interior counter + shelves
     box({x, 0.55f, z - d/2 + 1.3f}, {w * 0.55f, 1.1f, 0.7f}, 0.35f, 0.28f, 0.2f);
@@ -209,7 +214,7 @@ void World::build() {
     // colliders, no interiors) to be filled district-by-district in later versions.
     // Landmark-inspired shapes are original stylized interpretations, not copies.
     boxes.clear(); doors.clear(); vehicles.clear(); peds.clear(); loots.clear(); shops.clear(); lamps.clear(); trafficLights.clear();
-    gulls.clear(); tosses.clear(); props.clear(); particles.clear(); decals.clear();
+    gulls.clear(); tosses.clear(); props.clear(); particles.clear(); decals.clear(); rounds.clear();
     // 0.9.3: seagull flocks circling over Victoria Harbour (few, distance-culled in Renderer)
     { const float gc[5][4]={{-60,-120,70,30},{120,80,55,24},{-260,200,80,34},{240,-260,65,28},{0,0,90,38}};
       for(int i=0;i<10;i++){ Gull g; g.center={gc[i%5][0]+(i/5)*30.0f, 0, gc[i%5][1]+(i/5)*-40.0f};
@@ -217,7 +222,7 @@ void World::build() {
           g.phase=i*0.83f; g.speed=0.16f+(i%4)*0.03f; gulls.push_back(g); } }
     auto sign=[&](float x,float y,float z,float w,float h,int id,float rotY=0.0f){
         StaticBox sb; sb.center={x,y,z}; sb.size={w,h,0.12f}; sb.color[0]=1;sb.color[1]=1;sb.color[2]=1;sb.color[3]=1;
-        sb.collider=false; sb.tex=12+id; sb.uvScale=1.0f; sb.emissive=1.25f; sb.rotY=rotY; boxes.push_back(sb);
+        sb.collider=false; sb.tex=12+id; sb.uvScale=1.0f; sb.emissive=1.0f; // 0.9.5: shader multiplies emissive by sign texture (was blown white) sb.rotY=rotY; boxes.push_back(sb);
     };
     // ---- ground / water ----
     box({0,-0.1f,1050}, {3000,0.2f,1100}, 0.16f,0.3f,0.14f, false);   // HK Island land z 500..1600
@@ -276,7 +281,11 @@ void World::build() {
     for(float x=-240;x<=240;x+=40){ lamps.push_back({x,4.5f,-534}); lamps.push_back({x,4.5f,534});
         box({x,2.2f,-534}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({x,4.5f,-534}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false);
         box({x,2.2f,534}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({x,4.5f,534}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false); }
-    for(float z=-640;z<=-560;z+=40){ lamps.push_back({-8,4.5f,z}); lamps.push_back({8,4.5f,z+600}); }
+    // 0.9.5: removed duplicate Nathan Rd lamps at x=+-8 (they overlapped the
+    // +-8.5 row added later: double pools/cones flickering over each other).
+    // Bridge lamps (x=8, z=-40..40) kept, now with poles.
+    for(float z=-40;z<=40;z+=40){ lamps.push_back({8,4.5f,z});
+        box({8,2.2f,z}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({8,4.5f,z}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false); }
     // ===== DETAILED DISTRICT: Tsim Sha Tsui (Kowloon south tip) =====
     // Clock Tower (stylized original: slender shaft + clock faces + pyramid cap)
     box({60,11,-528}, {3.2f,22,3.2f}, 0.78f,0.62f,0.45f);
@@ -455,13 +464,18 @@ void World::build() {
         box({x,h/2,z}, {0.28f,h,0.28f}, 0.45f,0.36f,0.26f); // trunk (collider)
         for(int i=0;i<6;i++){ float a=i*1.047f;
             boxR({x+std::sin(a)*1.1f,h+0.15f,z+std::cos(a)*1.1f}, {0.5f,0.06f,2.4f}, 0.16f,0.42f,0.2f, 0.35f, a); }
-        box({x,h+0.1f,z}, {0.5f,0.35f,0.5f}, 0.4f,0.3f,0.18f, false); // crown
+        { Round cr; cr.kind=0; cr.pos={x,h+0.1f,z}; cr.scale={0.75f,0.5f,0.75f};
+          cr.color[0]=0.4f; cr.color[1]=0.3f; cr.color[2]=0.18f; rounds.push_back(cr); } // 0.9.5 round crown
     };
     auto banyan=[&](float x,float z,float s){
         box({x,1.4f*s,z}, {0.5f*s,2.8f*s,0.5f*s}, 0.4f,0.3f,0.2f); // trunk (collider)
-        box({x,3.4f*s,z}, {3.6f*s,1.6f*s,3.6f*s}, 0.15f,0.4f,0.18f, false);
-        box({x+1.2f*s,2.9f*s,z+0.8f*s}, {2.2f*s,1.2f*s,2.2f*s}, 0.18f,0.45f,0.2f, false);
-        box({x-1.1f*s,3.0f*s,z-0.9f*s}, {2.0f*s,1.1f*s,2.0f*s}, 0.13f,0.38f,0.16f, false);
+        // 0.9.5: round sphere canopies (were boxes)
+        auto canopy=[&](float cx,float cy,float cz,float sc,float r,float g,float b){
+            Round rd; rd.kind=0; rd.pos={cx,cy,cz}; rd.scale={sc,sc*0.55f,sc};
+            rd.color[0]=r; rd.color[1]=g; rd.color[2]=b; rounds.push_back(rd); };
+        canopy(x,3.4f*s,z,3.8f*s,0.15f,0.4f,0.18f);
+        canopy(x+1.2f*s,2.9f*s,z+0.8f*s,2.4f*s,0.18f,0.45f,0.2f);
+        canopy(x-1.1f*s,3.0f*s,z-0.9f*s,2.2f*s,0.13f,0.38f,0.16f);
     };
     auto pine=[&](float x,float z,float h){
         box({x,0.9f,z}, {0.3f,1.8f,0.3f}, 0.38f,0.28f,0.18f); // trunk (collider)
@@ -469,8 +483,11 @@ void World::build() {
         boxR({x,1.8f+h*0.75f,z}, {1.2f,h*0.55f,1.2f}, 0.12f,0.36f,0.18f, 0, 0.785f);
     };
     auto bush=[&](float x,float z,float s){
-        box({x,0.35f*s,z}, {1.1f*s,0.7f*s,1.1f*s}, 0.16f,0.4f,0.2f, false);
-        box({x+0.4f*s,0.5f*s,z+0.3f*s}, {0.7f*s,0.5f*s,0.7f*s}, 0.2f,0.46f,0.22f, false);
+        // 0.9.5: round bushes (squashed spheres)
+        { Round b1; b1.kind=0; b1.pos={x,0.4f*s,z}; b1.scale={1.15f*s,0.75f*s,1.15f*s};
+          b1.color[0]=0.16f; b1.color[1]=0.4f; b1.color[2]=0.2f; rounds.push_back(b1);
+          Round b2; b2.kind=0; b2.pos={x+0.4f*s,0.55f*s,z+0.3f*s}; b2.scale={0.75f*s,0.55f*s,0.75f*s};
+          b2.color[0]=0.2f; b2.color[1]=0.46f; b2.color[2]=0.22f; rounds.push_back(b2); }
     };
     // palm rows on both promenades (keep the bridge corridor |x|<10 clear)
     for(float x=-320;x<=320;x+=32){ if(std::abs(x)<10) continue; palm(x+(rnd()-0.5f)*6,-516,4.5f+rnd()*1.5f); palm(x+(rnd()-0.5f)*6,516,4.5f+rnd()*1.5f); }
@@ -561,8 +578,8 @@ void World::build() {
             // classic HK perpendicular signboards over the pavement
             sign(-9.2f, 5.2f, z, 1.1f, 3.4f, ri%16, 1.5708f);
             sign( 9.2f, 5.6f, z-8, 1.1f, 3.4f, (ri+2)%16, 1.5708f);
-            sign(-10.4f, 3.4f, z, 6.5f, 1.4f, (ri+1)%16, 1.5708f); // shopfront band
-            sign( 10.4f, 3.4f, z-8, 6.5f, 1.4f, (ri+4)%16, 1.5708f);
+            sign(-10.1f, 3.4f, z, 6.5f, 1.4f, (ri+1)%16, 1.5708f); // 0.9.5: 0.19m gap from wall face (was z-fighting) // shopfront band
+            sign( 10.1f, 3.4f, z-8, 6.5f, 1.4f, (ri+4)%16, 1.5708f);
         }
         // Mong Kok E-W street (z=-850): rows north+south of the road
         for (float x=-135; x<=135; x+=18) {
@@ -610,11 +627,38 @@ void World::build() {
             box({8.5f,2.2f,z-21},{0.18f,4.4f,0.18f},0.3f,0.3f,0.32f); box({8.5f,4.5f,z-21},{0.5f,0.25f,0.5f},1.0f,0.95f,0.7f,false);
         }
     }
+    // 0.9.5 sidewalks + centre dashes + bollards/hydrants (detail pass:
+    // grass strips beside city streets become pavement; visual rounds only)
+    {
+        auto sidewalk=[&](float cx,float cz,float w,float d){ box({cx,0.05f,cz},{w,0.1f,d},0.62f,0.62f,0.6f,false); };
+        sidewalk(-8.6f,-650,3.0f,230); sidewalk(8.6f,-650,3.0f,230);          // Nathan Road
+        box({0,0.01f,-850}, {420,0.04f,14}, 0.12f,0.12f,0.13f, false);        // Mong Kok E-W road (was grass)
+        sidewalk(0,-858.6f,420,3.0f); sidewalk(0,-841.4f,420,3.0f);           // Mong Kok sidewalks
+        sidewalk(0,553.5f,420,3.0f); sidewalk(0,-553.5f,420,3.0f);            // harbour shore roads
+        auto dash=[&](float cx,float cz,bool alongZ){
+            if(alongZ) box({cx,0.06f,cz},{0.18f,0.02f,2.2f},0.9f,0.85f,0.6f,false);
+            else box({cx,0.06f,cz},{2.2f,0.02f,0.18f},0.9f,0.85f,0.6f,false); };
+        for(float z=-548; z>=-752; z-=6) dash(0,z,true);                      // Nathan centre line
+        for(float x=-200; x<=200; x+=6){ dash(x,-850,false); dash(x,545,false); dash(x,-545,false); }
+        auto bollard=[&](float x,float z){
+            Round bo; bo.kind=1; bo.pos={x,0.38f,z}; bo.scale={0.24f,0.76f,0.24f};
+            bo.color[0]=0.3f; bo.color[1]=0.3f; bo.color[2]=0.33f; rounds.push_back(bo);
+            Round cap; cap.kind=0; cap.pos={x,0.78f,z}; cap.scale={0.26f,0.18f,0.26f};
+            cap.color[0]=0.85f; cap.color[1]=0.8f; cap.color[2]=0.3f; rounds.push_back(cap); };
+        for(float z=-560; z>=-740; z-=12){ bollard(-7.4f,z); bollard(7.4f,z-6); }
+        for(float x=-180; x<=180; x+=24){ bollard(x,-842.5f); bollard(x+12,-857.5f); }
+        auto hydrant=[&](float x,float z){
+            Round hy; hy.kind=1; hy.pos={x,0.35f,z}; hy.scale={0.32f,0.7f,0.32f};
+            hy.color[0]=0.8f; hy.color[1]=0.15f; hy.color[2]=0.12f; rounds.push_back(hy);
+            Round tp; tp.kind=0; tp.pos={x,0.74f,z}; tp.scale={0.34f,0.26f,0.34f};
+            tp.color[0]=0.85f; tp.color[1]=0.7f; tp.color[2]=0.2f; rounds.push_back(tp); };
+        hydrant(-9.5f,-600); hydrant(9.5f,-690); hydrant(-40,-843); hydrant(80,-857); hydrant(-60,552); hydrant(60,-552);
+    }
     // 0.9.4 sidewalk vending machines (glowing front) + road barriers
     {
         auto vending=[&](float x,float z,float rotY){
             box({x,0.95f,z},{1.1f,1.9f,0.75f},0.75f,0.15f,0.15f); boxes.back().rotY=rotY;
-            box({x,1.05f,z},{0.85f,1.3f,0.78f},0.75f,0.9f,1.0f,false); boxes.back().rotY=rotY; boxes.back().emissive=0.85f; boxes.back().tex=0;
+            box({x,1.05f,z},{0.85f,1.3f,0.88f},0.75f,0.9f,1.0f,false); // 0.9.5: proud of body faces (was 0.015m -> flicker) boxes.back().rotY=rotY; boxes.back().emissive=0.85f; boxes.back().tex=0;
         };
         vending(-9,-588,1.5708f); vending(9,-660,1.5708f); vending(-9,-716,1.5708f);
         vending(-60,-556,0); vending(120,-556,0); vending(-30,556,3.14159f); vending(60,-838,3.14159f); vending(-80,-838,3.14159f);
@@ -828,6 +872,44 @@ void World::update(float dt) {
         else { if(v.pos.x>1450||v.pos.x<-1450||v.pos.z>1650||v.pos.z<-1550) v.yaw += 3.14159f;
                v.pos.x=clampf(v.pos.x,-1470,1470); v.pos.z=clampf(v.pos.z,-1570,1670); }
         v.wheelRot += v.speed*dt*2.5f;
+        // 0.9.5 traffic stops instead of passing through parked/player cars:
+        // if the scripted move overlaps another vehicle, back out and dwell.
+        if(v.speed>0){
+            AABB tb=v.box();
+            for(size_t j=0;j<vehicles.size();j++){
+                if(j==i) continue;
+                if(!tb.overlaps(vehicles[j].box())) continue;
+                v.pos.x-=std::sin(v.yaw)*v.speed*dt; v.pos.z-=std::cos(v.yaw)*v.speed*dt;
+                v.dwellT=std::max(v.dwellT,1.0f); v.speed=0;
+                break;
+            }
+        }
+    }
+    // 0.9.5 pushed parked cars: a vehicle shoved by a collision keeps its
+    // imparted velocity, rolls with friction, spins out, and stops against
+    // statics (simple push-out, restitution). Traffic/driven cars excluded.
+    {
+        auto cols = colliders(false);
+        for (size_t i=0;i<vehicles.size();i++){
+            auto& v=vehicles[i];
+            if(v.traffic || (int)i==drivingIdx) continue;
+            float sp=std::sqrt(v.vel.x*v.vel.x+v.vel.z*v.vel.z);
+            if(sp<0.05f && std::abs(v.yawVel)<0.02f){ v.vel={0,0,0}; v.yawVel=0; continue; }
+            v.pos.x+=v.vel.x*dt; v.pos.z+=v.vel.z*dt; v.yaw+=v.yawVel*dt;
+            float fr=std::exp(-1.1f*dt); v.vel.x*=fr; v.vel.z*=fr; v.yawVel*=std::exp(-1.6f*dt);
+            v.wheelRot += v.fwdSpeed()*dt*2.5f;
+            for(auto& s: cols){
+                AABB b=v.box(); if(!b.overlaps(s)) continue;
+                float px1=b.max.x-s.min.x, px2=s.max.x-b.min.x;
+                float pz1=b.max.z-s.min.z, pz2=s.max.z-b.min.z;
+                float m=std::min(std::min(px1,px2),std::min(pz1,pz2));
+                Vec3 nrm{0,0,0};
+                if(m==px1){ v.pos.x-=px1; nrm={-1,0,0}; } else if(m==px2){ v.pos.x+=px2; nrm={1,0,0}; }
+                else if(m==pz1){ v.pos.z-=pz1; nrm={0,0,-1}; } else { v.pos.z+=pz2; nrm={0,0,1}; }
+                float vn=v.vel.x*nrm.x+v.vel.z*nrm.z;
+                if(vn<0){ v.vel.x-=nrm.x*vn*1.25f; v.vel.z-=nrm.z*vn*1.25f; }
+            }
+        }
     }
 }
 std::vector<AABB> World::colliders(bool includeCar) const {

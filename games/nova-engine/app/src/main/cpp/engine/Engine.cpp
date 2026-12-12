@@ -631,13 +631,68 @@ void Engine::step(float dt){
                         float side = f.x*nrm.z - f.z*nrm.x; // cross Y component
                         car->yawVel += side * impact * 0.06f;
                         car->suspYV += impact*0.12f; // suspension jolt
-                        if(impact>4){ car->hp=std::max(0.0f,car->hp-impact*1.2f); soundEvent_="crash";
+                        if(impact>4){ car->hp=std::max(0.0f,car->hp-impact*1.2f); soundEvent_="crash"; crashVol_=std::min(1.0f,0.25f+impact*0.06f);
                             if(qualityTier_>0) for(int di=0;di<6&&(int)world_.particles.size()<300;di++){
                                 Particle db; db.kind=2; db.life=0.8f;
                                 db.pos={car->pos.x,0.6f,car->pos.z};
                                 db.vel={(rnd()-0.5f)*4.0f, rnd()*3.0f, (rnd()-0.5f)*4.0f};
                                 world_.particles.push_back(db); } }
                         car->speed = car->fwdSpeed();
+                    }
+                }
+                // 0.9.5 vehicle-vs-vehicle collision. Root cause of "cars pass
+                // through each other": the driven car only tested statics
+                // (colliders(false) excludes every vehicle). Now test the
+                // yaw-AABB of every other vehicle each substep (no tunneling),
+                // separate along the smallest penetration axis split by
+                // inverse mass, exchange momentum along the normal with
+                // restitution, spin from off-centre hits, damage both cars,
+                // and scale the crash sound by impact speed.
+                for (auto& ov : world_.vehicles) {
+                    if (&ov == car) continue;
+                    AABB a = car->box(), b = ov.box();
+                    if (!a.overlaps(b)) continue;
+                    float px1=a.max.x-b.min.x, px2=b.max.x-a.min.x;
+                    float pz1=a.max.z-b.min.z, pz2=b.max.z-a.min.z;
+                    float m=std::min(std::min(px1,px2),std::min(pz1,pz2));
+                    Vec3 nrm{0,0,0}; float pen=m;
+                    if(m==px1) nrm={-1,0,0}; else if(m==px2) nrm={1,0,0};
+                    else if(m==pz1) nrm={0,0,-1}; else nrm={0,0,1};
+                    float m1=car->massKg();
+                    float m2=ov.massKg()*(ov.traffic?4.0f:1.0f); // scripted traffic: heavy
+                    float tot=m1+m2;
+                    car->pos.x += nrm.x*pen*(m2/tot); car->pos.z += nrm.z*pen*(m2/tot);
+                    ov.pos.x  -= nrm.x*pen*(m1/tot); ov.pos.z  -= nrm.z*pen*(m1/tot);
+                    // other car's velocity: traffic moves scripted, parked use vel
+                    Vec3 ovVel = ov.traffic ? Vec3{std::sin(ov.yaw)*ov.speed,0,std::cos(ov.yaw)*ov.speed} : ov.vel;
+                    float vrel = (car->vel.x-ovVel.x)*nrm.x + (car->vel.z-ovVel.z)*nrm.z;
+                    if (vrel < 0) {
+                        float e=0.25f;
+                        float jimp = -(1.0f+e)*vrel/(1.0f/m1+1.0f/m2);
+                        car->vel.x += nrm.x*jimp/m1; car->vel.z += nrm.z*jimp/m1;
+                        if (!ov.traffic) { ov.vel.x -= nrm.x*jimp/m2; ov.vel.z -= nrm.z*jimp/m2; }
+                        else ov.dwellT = std::max(ov.dwellT, 1.2f); // traffic stops after a hit
+                        float impact=-vrel;
+                        // spin from the lateral offset of the two centres
+                        // (off-centre T-bone spins both cars; dead-centre doesn't)
+                        Vec3 rel{car->pos.x-ov.pos.x,0,car->pos.z-ov.pos.z};
+                        float off = rel.x*nrm.z - rel.z*nrm.x;
+                        car->yawVel += off*impact*0.06f;
+                        ov.yawVel  -= off*impact*0.06f*(m1/m2);
+                        car->suspYV += impact*0.1f; ov.suspYV += impact*0.08f;
+                        if (impact>2.5f) {
+                            car->hp=std::max(0.0f,car->hp-impact*1.1f);
+                            ov.hp=std::max(0.0f,ov.hp-impact*1.1f);
+                            soundEvent_="crash";
+                            crashVol_=std::min(1.0f,0.25f+impact*0.06f);
+                            if(qualityTier_>0) for(int di=0;di<6&&(int)world_.particles.size()<300;di++){
+                                Particle db; db.kind=2; db.life=0.8f;
+                                db.pos={(car->pos.x+ov.pos.x)*0.5f,0.6f,(car->pos.z+ov.pos.z)*0.5f};
+                                db.vel={(rnd()-0.5f)*4.0f, rnd()*3.0f, (rnd()-0.5f)*4.0f};
+                                world_.particles.push_back(db); }
+                        }
+                        car->speed = car->fwdSpeed();
+                        ov.speed = ov.fwdSpeed();
                     }
                 }
             }
@@ -940,7 +995,7 @@ std::string Engine::stateJson(){
     // 0.9.3: bridge detection for driving audio, phone/waypoint state for HUD
     addi("onBridge",(world_.driving()&&std::abs(player_.pos.x)<12.0f&&std::abs(player_.pos.z)<500.0f)?1:0);
     addi("phoneOut",phoneOut_?1:0); addi("wpOn",wpOn_?1:0); addf("wpX",wpX_); addf("wpZ",wpZ_);
-    addf("dayTime",dayTime_); addi("rain",rain_?1:0);
+    addf("dayTime",dayTime_); addi("rain",rain_?1:0); addf("crashVol",crashVol_);
     { const Vehicle* cc=world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr; addf("carHp",cc?cc->hp:100); }
     o+="\"shop\":\""+pendingShop_+"\","; pendingShop_="";
     o+="\"sound\":\""+soundEvent_+"\","; soundEvent_="";

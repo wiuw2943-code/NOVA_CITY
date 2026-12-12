@@ -48,6 +48,16 @@ struct Vehicle {
     // 0.9.3 collision boxes per type, rotated by yaw (old fixed axis-aligned
     // {1.0,0.6,2.1} box was wrong for bus/tram/ferry/moto and ignored heading,
     // so the player could clip through long vehicles parked sideways).
+    // 0.9.5 mass per type for vehicle-vehicle momentum exchange.
+    float massKg() const {
+        if(type=="bus") return 9000.0f;
+        if(type=="tram") return 14000.0f;
+        if(type=="ferry") return 30000.0f;
+        if(type=="moto") return 180.0f;
+        if(type=="pickup") return 1900.0f;
+        if(type=="suv") return 1700.0f;
+        return 1200.0f; // sedan/taxi/police
+    }
     Vec3 halfExtents() const {
         if(type=="bus") return {1.3f,1.8f,5.3f};
         if(type=="tram") return {1.2f,1.8f,4.6f};
@@ -110,6 +120,10 @@ struct Toss { Vec3 pos, vel; bool active{false}; float spin{0}; Loot loot; };
 // 3 water splash. Gravity + ground bounce handled in World::update.
 struct Particle { Vec3 pos, vel; float life{0}; int kind{0}; float spin{0}; };
 struct Decal { Vec3 pos; float life{0}; float size{1}; int kind{0}; float yaw{0}; }; // 0 blood, 1 tire skid (0.9.4)
+// 0.9.5 rounded static geometry (visual only; colliders stay AABB boxes).
+// kind 0 = sphere, 1 = cylinder (Y axis). Drawn per-frame with distance
+// culling by Renderer (low segment counts, Kirin 985 safe).
+struct Round { Vec3 pos; Vec3 scale{1,1,1}; float color[4]{1,1,1,1}; int kind{0}; float emissive{0}; };
 class World {
 public:
     void build();
@@ -128,6 +142,7 @@ public:
     std::vector<Particle> particles; // 0.9.3 blood spray (capped, quality-gated spawns)
     std::vector<Decal> decals;       // 0.9.3 fading ground blood decals
     std::vector<Prop> props;         // 0.9.4 dynamic props (pushable street furniture)
+    std::vector<Round> rounds;       // 0.9.5 rounded static geometry (visual only)
     // 0.9.4 water: harbour (z -500..500) + south sea (z>1600). Shore wading only;
     // seawalls still block deep-water entry (documented honestly in README).
     static constexpr float WATER_Y = 0.05f;

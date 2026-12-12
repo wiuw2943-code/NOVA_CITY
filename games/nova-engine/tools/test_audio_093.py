@@ -74,7 +74,8 @@ def gen_gull():
 SOUNDS = {
     "shot (noise .13s)":   gen_noise(0.13, 0.9, 1800),
     "horn (tone 420)":     gen_tone(0.35, 420, 0.6),
-    "crash (noise .3s)":   gen_noise(0.3, 0.8, 300),
+    "crash (noise .35s, 0.9.5 less boomy)": gen_noise(0.35, 0.55, 1100),
+    "thunder (noise 1.4s)": gen_noise(1.4, 0.8, 140),
     "swing (noise .09s)":  gen_noise(0.09, 0.35, 900),
     "busted (tone 660)":   gen_tone(0.4, 660, 0.5),
     "engine loop":         gen_engine(),

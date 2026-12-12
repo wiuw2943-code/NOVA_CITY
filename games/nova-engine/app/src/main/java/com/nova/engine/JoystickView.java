@@ -24,6 +24,8 @@ public class JoystickView extends View {
     private int joyId=-1;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     public JoystickView(Context c){ super(c); }
+    /** 0.9.5: exposed for the touch-debug readout (which pointer walks). */
+    public int joyPointerId(){ return joyId; }
     @Override protected void onDraw(Canvas cv){
         super.onDraw(cv);
         float cx=getWidth()/2f, cy=getHeight()/2f, R=Math.min(getWidth(),getHeight())/2f-4;
@@ -41,12 +43,30 @@ public class JoystickView extends View {
             return true;
         }
         if(act==MotionEvent.ACTION_POINTER_DOWN){
-            // A second finger landed on the joystick: do NOT consume it.
-            // It belongs to look/buttons (handled at Activity level).
-            return false;
+            // 0.9.5 device repro (mirror of the 0.9.3 bug): look finger goes
+            // down FIRST (pointer 0, on empty screen), then the joystick
+            // finger lands here as POINTER_DOWN. Returning false meant this
+            // view never became a touch target for that pointer, so its
+            // MOVEs never arrived and the player could not walk while
+            // looking. Claim the pointer when the joystick is free; only
+            // refuse extra fingers while we already own one.
+            if(joyId>=0) return false;
+            int i=e.getActionIndex();
+            joyId=e.getPointerId(i);
+            update(e,i,cx,cy,R);
+            return true;
         }
         if(act==MotionEvent.ACTION_MOVE){
-            if(joyId<0) return false;
+            if(joyId<0){
+                // Self-heal (same idea as the 0.9.4 look adoption): if a
+                // pointer is currently inside the joystick bounds, adopt it
+                // so a missed DOWN/POINTER_DOWN can never wedge movement.
+                for(int k=0;k<e.getPointerCount();k++){
+                    float px=e.getX(k), py=e.getY(k);
+                    if(px>=0&&px<=getWidth()&&py>=0&&py<=getHeight()){ joyId=e.getPointerId(k); break; }
+                }
+                if(joyId<0) return false;
+            }
             int i=e.findPointerIndex(joyId);
             if(i<0) return false;
             update(e,i,cx,cy,R);

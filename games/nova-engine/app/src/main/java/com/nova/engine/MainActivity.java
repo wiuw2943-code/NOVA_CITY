@@ -64,8 +64,8 @@ public class MainActivity extends Activity {
     private String lastWid="";
     private android.media.SoundPool soundPool; private int sndShot=0,sndHorn=0,sndCrash=0,sndSwing=0,sndBusted=0;
     // 0.9.3 ambient/driving audio (loops + one-shots)
-    private int sndEngine=0,sndRoad=0,sndWind=0,sndCity=0,sndSea=0,sndJoint=0,sndGull=0,sndStep=0,sndDoor=0,sndLand=0,sndSplash=0;
-    private int strEngine=0,strRoad=0,strWind=0,strCity=0,strSea=0;
+    private int sndEngine=0,sndRoad=0,sndWind=0,sndCity=0,sndSea=0,sndJoint=0,sndGull=0,sndStep=0,sndDoor=0,sndLand=0,sndSplash=0,sndRain=0,sndThunder=0;
+    private int strEngine=0,strRoad=0,strWind=0,strCity=0,strSea=0,strRain=0; private long nextThunderMs=0; private float lastCrashVol=0.6f;
     private float lastJointZ=0; private long lastStepMs=0;
     private ProgressBar loadBar;
     private MinimapView minimap;
@@ -111,10 +111,39 @@ public class MainActivity extends Activity {
         {"m6","护送乘客","护送跟随你的乘客到中环便利店（黄点）","联络人·老周","4500"},
         {"m7","限时送药","240 秒内把药品送到尖沙咀药房（黄点）","医生·艾薇塔","6000"}};
 
+    /** 0.9.5 iOS-26-style liquid glass (Java Views cannot do true backdrop
+     *  blur cheaply, so this is a layered fake: translucent vertical gradient
+     *  + bright rim stroke + top specular highlight; the in-game GL glass
+     *  keeps the real FBO blur/refraction). Static drawables only. */
     private GradientDrawable glass(int alpha,int stroke){
-        GradientDrawable d=new GradientDrawable();
-        d.setColor(Color.argb(Math.min(255,alpha+70),16,24,34)); d.setCornerRadius(36);
-        d.setStroke(2,Color.argb(stroke,255,255,255)); return d;
+        int topA=Math.min(255,alpha+55), botA=Math.min(255,alpha+15);
+        GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{Color.argb(topA,196,214,236), Color.argb(botA,52,72,104)});
+        d.setCornerRadius(36);
+        d.setStroke(2,Color.argb(Math.min(255,stroke+40),255,255,255)); return d;
+    }
+    /** Layered liquid glass: gradient body + rim light + top specular band. */
+    private android.graphics.drawable.LayerDrawable liquidGlass(int alpha,int radius){
+        GradientDrawable body=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{Color.argb(Math.min(255,alpha+60),205,222,242), Color.argb(Math.min(255,alpha+18),56,78,112)});
+        body.setCornerRadius(radius);
+        GradientDrawable rim=new GradientDrawable();
+        rim.setColor(Color.TRANSPARENT); rim.setCornerRadius(radius);
+        rim.setStroke(2,Color.argb(190,255,255,255));
+        GradientDrawable spec=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{Color.argb(110,255,255,255), Color.argb(0,255,255,255)});
+        spec.setCornerRadius(radius);
+        android.graphics.drawable.LayerDrawable l=new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[]{body,spec,rim});
+        l.setLayerInset(1,3,3,3,Math.max(6,radius)); // specular only near top edge
+        return l;
+    }
+    /** Liquid-glass button: normal / pressed (brighter) states. */
+    private StateListDrawable liquidBtnBg(int radius){
+        StateListDrawable s=new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_pressed},liquidGlass(150,radius));
+        s.addState(new int[]{},liquidGlass(70,radius));
+        return s;
     }
     /** 0.8: neon menu button background (pressed/focused = pink glow stroke). */
     private StateListDrawable neonBtnBg(){
@@ -159,7 +188,7 @@ public class MainActivity extends Activity {
         b.setMinWidth(0); b.setMinHeight(0); b.setMinimumWidth(0); b.setMinimumHeight(0);
         b.setSingleLine(true); b.setEllipsize(null); // 0.7: never truncate labels to 1 char
         b.setIncludeFontPadding(false); b.setPadding(6,2,6,2);
-        b.setBackground(glass(55,110)); b.setAllCaps(false); return b;
+        b.setBackground(liquidBtnBg(36)); b.setAllCaps(false); return b;
     }
     private TextView mkText(String t,int size,int color){
         TextView v=new TextView(this); v.setText(t); v.setTextSize(size); v.setTextColor(color); return v;
@@ -378,10 +407,14 @@ public class MainActivity extends Activity {
             if(e.getPointerId(i)==lookId) adoptLook(e,i);
         }
         if(save!=null&&save.touchDebug){
-            StringBuilder sb=new StringBuilder("触控调试 lookId=").append(lookId).append(" 指针:");
-            for(int k=0;k<e.getPointerCount();k++)
-                sb.append(" [id").append(e.getPointerId(k)).append(onControlRaw(e.getRawX(k),e.getRawY(k))?" 控制":" 视角")
+            int joyId=joystick!=null?joystick.joyPointerId():-1;
+            StringBuilder sb=new StringBuilder("触控调试 视角id=").append(lookId).append(" 摇杆id=").append(joyId).append(" 指针:");
+            for(int k=0;k<e.getPointerCount();k++){
+                int pid=e.getPointerId(k);
+                String role=pid==lookId?"视角":(pid==joyId?"摇杆":(onControlRaw(e.getRawX(k),e.getRawY(k))?"控制":"空闲"));
+                sb.append(" [id").append(pid).append(" ").append(role)
                   .append(" ").append((int)e.getRawX(k)).append(",").append((int)e.getRawY(k)).append("]");
+            }
             touchDebugStr=sb.toString();
             if(hudTouch!=null) hudTouch.setText(touchDebugStr);
         }
@@ -448,10 +481,12 @@ public class MainActivity extends Activity {
         hudStatusRow.addView(chipBleed); hudStatusRow.addView(chipFracture); hudStatusRow.addView(chipPain);
         hud.addView(hudStatusRow,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,150));
         hudClock=mkText("",13,Color.WHITE); hudClock.setBackground(glass(60,100)); hudClock.setPadding(12,6,12,6);
-        hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,58,0,0));
+        // 0.9.5: clock moved under the minimap (was top-centre at y=58, where
+        // it overlapped the 暂停/背包 buttons in the device screenshot).
+        hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,238,0,0));
         hudWp=mkText("",13,Color.rgb(120,230,255)); hudWp.setBackground(glass(60,100)); hudWp.setPadding(12,6,12,6);
         hudWp.setVisibility(View.GONE);
-        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,252,0,0)); // 0.9.4: under minimap, away from top-centre buttons
+        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,276,0,0)); // under minimap+clock, away from top-centre buttons
         minimap.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showBigMap(); } }); // 0.9.3 tap minimap = big map
         hudFps=mkText("",12,Color.rgb(160,255,160));
         hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,16,0,0));
@@ -494,8 +529,21 @@ public class MainActivity extends Activity {
     private void addTouchBtn(final String id,String label,int sizeDp,int bgColor){
         int size=(int)dp(sizeDp); // 0.7: dp -> px so buttons are finger-sized on JER-AN20
         Button b=mkBtn(label,14);
-        if(bgColor!=0){ GradientDrawable d=new GradientDrawable(); d.setColor(bgColor); d.setCornerRadius(999); d.setStroke(2,Color.argb(140,255,255,255)); b.setBackground(d); }
-        else { GradientDrawable d=glass(55,110); d.setCornerRadius(999); b.setBackground(d); }
+        if(bgColor!=0){ // tinted liquid glass: colour body + rim + specular
+            GradientDrawable body=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{bgColor, bgColor}); body.setCornerRadius(999);
+            GradientDrawable rim=new GradientDrawable(); rim.setColor(Color.TRANSPARENT);
+            rim.setCornerRadius(999); rim.setStroke(2,Color.argb(200,255,255,255));
+            GradientDrawable spec=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(120,255,255,255),Color.argb(0,255,255,255)}); spec.setCornerRadius(999);
+            android.graphics.drawable.LayerDrawable l=new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{body,spec,rim});
+            l.setLayerInset(1,3,3,3,999);
+            StateListDrawable st=new StateListDrawable();
+            st.addState(new int[]{android.R.attr.state_pressed},liquidGlass(150,999));
+            st.addState(new int[]{},l); b.setBackground(st);
+        }
+        else b.setBackground(liquidBtnBg(999));
         b.setTag(id);
         b.setOnTouchListener(new View.OnTouchListener(){
             public boolean onTouch(View v,MotionEvent e){
@@ -504,6 +552,7 @@ public class MainActivity extends Activity {
                 boolean down=e.getActionMasked()==MotionEvent.ACTION_DOWN||e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN;
                 boolean up=e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_POINTER_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL;
                 if(!down&&!up) return true;
+                v.setScaleX(down?0.93f:1.0f); v.setScaleY(down?0.93f:1.0f); // 0.9.5 liquid-glass press feel
                 if(id.equals("btnFire")) NativeBridge.nativeSetBtn("fire",down);
                 else if(id.equals("btnGas")) NativeBridge.nativeSetBtn("gas",down);
                 else if(id.equals("btnBrake")||id.equals("btnReverse")) NativeBridge.nativeSetBtn("brake",down);
@@ -662,6 +711,7 @@ public class MainActivity extends Activity {
                         hudStars.setText(s.optInt("wanted")>0?stars.toString():"");
                         if(s.optInt("driving")==1) hudSpeed.setText(Math.round(s.optDouble("speed"))+" km/h · 车况 "+Math.round(s.optDouble("carHp",100))+"%");
                         String shop=s.optString("shop",""); if(shop.length()>0) showShop(shop);
+                        lastCrashVol=(float)s.optDouble("crashVol",lastCrashVol);
                         String snd=s.optString("sound",""); if(snd.length()>0) playSound(snd);
                         updateAudio(s); // 0.9.3 ambient/driving loops
                         // 0.9.3 waypoint distance/direction hint
@@ -814,8 +864,9 @@ public class MainActivity extends Activity {
     private GridLayout buildGrid(java.util.List<SaveManager.Item> items,int cols,int rows,final boolean warehouse){
         GridLayout gl=new GridLayout(this); gl.setColumnCount(cols); gl.setRowCount(rows);
         for(int r=0;r<rows;r++) for(int c=0;c<cols;c++){
-            View cell=new View(this); GradientDrawable d=new GradientDrawable(); d.setColor(Color.argb(40,255,255,255)); d.setCornerRadius(10);
-            d.setStroke(1,Color.argb(60,255,255,255)); cell.setBackground(d);
+            View cell=new View(this); GradientDrawable d=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(58,210,226,245),Color.argb(30,90,115,150)}); d.setCornerRadius(12);
+            d.setStroke(1,Color.argb(120,255,255,255)); cell.setBackground(d); // 0.9.5 glass cell
             GridLayout.LayoutParams p=new GridLayout.LayoutParams(GridLayout.spec(r),GridLayout.spec(c));
             p.width=86; p.height=86; p.setMargins(3,3,3,3); gl.addView(cell,p);
         }
@@ -1140,7 +1191,7 @@ public class MainActivity extends Activity {
             soundPool=new android.media.SoundPool.Builder().setMaxStreams(10).build();
             sndShot=soundPool.load(writeWav("shot.wav",genNoise(0.13,0.9,1800)),1);
             sndHorn=soundPool.load(writeWav("horn.wav",genTone(0.35,420,0.6)),1);
-            sndCrash=soundPool.load(writeWav("crash.wav",genNoise(0.3,0.8,300)),1);
+            sndCrash=soundPool.load(writeWav("crash.wav",genNoise(0.35,0.55,1100)),1); // 0.9.5 less boomy
             sndSwing=soundPool.load(writeWav("swing.wav",genNoise(0.09,0.35,900)),1);
             sndBusted=soundPool.load(writeWav("busted.wav",genTone(0.4,660,0.5)),1);
             // 0.9.3: ambient + driving loops and one-shots (all procedural, RMS-checked host-side)
@@ -1155,6 +1206,8 @@ public class MainActivity extends Activity {
             sndDoor=soundPool.load(writeWav("door.wav",genThump()),1);
             sndLand=soundPool.load(writeWav("land.wav",genThump()),1);   // 0.9.4 landing thump
             sndSplash=soundPool.load(writeWav("splash.wav",genNoise(0.18,0.55,500)),1); // 0.9.4 shore splash
+            sndRain=soundPool.load(writeWav("rain.wav",genLoopNoise(2.5,0.5,1600)),1);   // 0.9.5 rain patter loop
+            sndThunder=soundPool.load(writeWav("thunder.wav",genNoise(1.4,0.8,140)),1);  // 0.9.5 distant thunder rumble
         }catch(Exception ignored){}
     }
     /** Looped filtered noise (seamless-ish: crossfaded ends). */
@@ -1224,10 +1277,20 @@ public class MainActivity extends Activity {
         boolean onBridge=s.optInt("onBridge")==1;
         // city ambience always in game (quiet), sea near harbour
         if(strCity==0) strCity=startLoop(sndCity,vol*0.35f); else setLoopVol(strCity,vol*0.35f,1.0f);
+        // 0.9.5 rain patter loop + occasional delayed thunder while raining
+        boolean raining=s.optInt("rain")==1;
+        lastCrashVol=(float)s.optDouble("crashVol",0.6);
+        float rainV=raining?vol*0.55f:0f;
+        if(strRain==0&&rainV>0) strRain=startLoop(sndRain,rainV); else setLoopVol(strRain,rainV,1.0f);
+        if(raining&&sndThunder!=0){
+            long nowMs=System.currentTimeMillis();
+            if(nextThunderMs==0) nextThunderMs=nowMs+4000+(long)(Math.random()*8000);
+            if(nowMs>=nextThunderMs){ soundPool.play(sndThunder,vol*0.8f,vol*0.8f,1,0,1.0f); nextThunderMs=nowMs+9000+(long)(Math.random()*14000); }
+        } else nextThunderMs=0;
         float seaV=(float)(Math.abs(pz)<700?vol*0.5f:0f);
         if(strSea==0&&seaV>0) strSea=startLoop(sndSea,seaV); else setLoopVol(strSea,seaV,1.0f);
         if(driving){
-            float engV=vol*(0.35f+0.4f*(float)Math.min(1.0,spdKmh/120.0));
+            float engV=vol*(0.20f+0.28f*(float)Math.min(1.0,spdKmh/120.0)); // 0.9.5 quieter engine
             float rate=0.8f+(float)Math.min(1.2,spdKmh/90.0); // pitch rises with speed
             if(strEngine==0) strEngine=startLoop(sndEngine,engV); else setLoopVol(strEngine,engV,rate);
             float roadV=vol*(float)Math.min(0.8,spdKmh/150.0);
@@ -1279,7 +1342,9 @@ public class MainActivity extends Activity {
     private void playSound(String s){
         if(soundPool==null) return;
         int id=s.equals("shot")?sndShot:s.equals("horn")?sndHorn:s.equals("crash")?sndCrash:s.equals("swing")?sndSwing:s.equals("busted")?sndBusted:s.equals("gull")?sndGull:s.equals("door")?sndDoor:s.equals("land")?sndLand:s.equals("splash")?sndSplash:0;
-        if(id!=0) soundPool.play(id,save.vol,save.vol,1,0,1.0f);
+        float pv=save.vol;
+        if(s.equals("crash")) pv=save.vol*Math.max(0.15f,Math.min(1.0f,lastCrashVol)); // 0.9.5 impact-scaled
+        if(id!=0) soundPool.play(id,pv,pv,1,0,1.0f);
     }
 
     // ---------- shops / garage / phone (GTA) ----------
@@ -1436,7 +1501,14 @@ public class MainActivity extends Activity {
                 TextView icon=mkText(a[1],26,Color.WHITE); icon.setGravity(Gravity.CENTER);
                 GradientDrawable gd=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                     new int[]{Color.parseColor(a[2]),Color.argb(255,30,30,60)});
-                gd.setCornerRadius(28); icon.setBackground(gd);
+                gd.setCornerRadius(28);
+                GradientDrawable rim2=new GradientDrawable(); rim2.setColor(Color.TRANSPARENT);
+                rim2.setCornerRadius(28); rim2.setStroke(2,Color.argb(170,255,255,255));
+                GradientDrawable spec2=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.argb(130,255,255,255),Color.argb(0,255,255,255)}); spec2.setCornerRadius(28);
+                android.graphics.drawable.LayerDrawable tile=new android.graphics.drawable.LayerDrawable(
+                    new android.graphics.drawable.Drawable[]{gd,spec2,rim2});
+                tile.setLayerInset(1,2,2,2,55); icon.setBackground(tile); // 0.9.5 glossy glass tile
                 cell.addView(icon,new LinearLayout.LayoutParams(110,110));
                 TextView lb=mkText(a[0],13,Color.WHITE); lb.setGravity(Gravity.CENTER); cell.addView(lb);
                 cell.setPadding(10,10,10,10);
