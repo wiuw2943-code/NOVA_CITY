@@ -1,9 +1,10 @@
 // Host tests for 0.8.1 (run: g++ -std=c++17 -I app/src/main/cpp/engine tools/test_physics.cpp -o /tmp/test_physics && /tmp/test_physics)
 // 1) Anti-tunneling: fast body into thin wall must NOT pass through (substepped stepBody).
 // 2) Movement formula (Engine::step): forward/right dots = +1.0 at 5 yaws (0.4 fix regression).
-// 3) Gyro pitch sign (Engine::gyro 0.8.1): pitchRate=-gy; with JER-AN20 convention
-//    (tilt-top-away/look-up produces gy<0 in landscape mapping used by 0.6 code path),
-//    fpPitch must INCREASE (look up); yaw formula unchanged.
+// 3) Gyro signs (Engine::gyro 0.8.1 pitch, 0.9.2 yaw): pitchRate=-gy, yawRate=-gx;
+//    with JER-AN20 convention (tilt-top-away/look-up produces gy<0), fpPitch must
+//    INCREASE (look up); turning phone LEFT produces gx>0, camYaw must INCREASE
+//    (look left). Both verified inverted on device before their fixes.
 #include "Physics.h"
 #include "World.h"
 #include <cstdio>
@@ -62,9 +63,13 @@ int main(){
         CHECK(fpPitch>0, "gyro tilt-up (gy<0) now increases fpPitch (look up)");
         float gy2=+1.0f; float pitchRate2=-gy2; float fp2=0; fp2 += pitchRate2*dt*s;
         CHECK(fp2<0, "gyro tilt-down (gy>0) decreases fpPitch (look down)");
-        // yaw unchanged: camYaw -= gx*dt*s
-        float camYaw=0; camYaw -= 1.0f*dt*s;
-        CHECK(camYaw<0, "gyro yaw formula unchanged (gx>0 -> camYaw decreases = look right)");
+        // yaw 0.9.2: yawRate=-gx; camYaw -= yawRate*dt*s => camYaw += gx*dt*s.
+        // JER-AN20: turning phone LEFT gives gx>0; old code decreased camYaw (look
+        // right) = reported inversion. Now camYaw must INCREASE (look left).
+        float camYaw=0; float yawRate=-1.0f; camYaw -= yawRate*dt*s;
+        CHECK(camYaw>0, "gyro turn-left (gx>0) now increases camYaw (look left)");
+        float camYaw2=0; float yawRate2=+1.0f; camYaw2 -= yawRate2*dt*s;
+        CHECK(camYaw2<0, "gyro turn-right (gx<0) decreases camYaw (look right)");
         // TP camPitch: camPitch -= pitchRate*dt*s ; tilt up (gy<0,pitchRate>0) -> camPitch decreases
         // (camera lowers toward horizon = looking up in TP orbit convention, matches touch look: drag up dy<0 -> camPitch += dy*... decreases)
         float camPitch=0.35f; camPitch -= pitchRate*dt*s;

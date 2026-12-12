@@ -53,7 +53,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.1"; public static final int VERSION_CODE=11;
+    public static final String VERSION="0.9.2"; public static final int VERSION_CODE=12;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;

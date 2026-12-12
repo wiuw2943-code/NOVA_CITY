@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.9.2（陀螺仪左右方向修正）
+- **陀螺仪 yaw 修正**：JER-AN20 真机反馈陀螺仪左右反了（往左转视角往右走）。`Engine::gyro` 里 yawRate 符号翻转（`yawRate=-gx`），默认方向改对；**上下（pitch）不动**，保持 0.8.1 的修正（pitchRate=-gy，自那以后无上下投诉）。陀螺仪驾驶转向用的是 gz 轴（屏幕法线），不受本次改动影响（用户从未反馈转向反）。
+- 「陀螺仪方向反转」开关语义不变：从修正后的默认方向再翻转双轴。存档迁移 saveVersion 11→12：12 之前的存档若开着 gyroInvert（旧版绕过反转的办法）自动重置为关，避免双重反转；0.9.2 自己写的 v12 存档里手动开的保持不变。货币/仓库/药品/设置/布局全部保留，覆盖安装即可，**不要清应用数据**。
+- 主机测试更新：test_physics + test_09 的陀螺仪符号检查改为 yaw 新符号（左转→camYaw 增大=看左、右转→减小=看右）+ pitch 回归（抬头/低头方向不变），全部通过；新增迁移镜像测试 `tools/test_migration_092.py` 全过（v10/v11 的 gyroInvert 重置、v12 保留、其余字段保留）。
+- 验证：双 ABI 编译零警告；badging com.nova.engine v12/0.9.2、label NOVA CITY；apksigner v2/v3 通过，证书与旧版一致（c09f7394…）可覆盖安装；`libc++_shared.so` 双 ABI 齐全，NEEDED 依赖闭合检查通过（只有系统库+包内 libc++）；dex 无 WebView/Three.js。**未真机测试**——请在 JER-AN20 上验证：陀螺仪往左转视角是否往左、往右是否往右，上下保持正确。
+
 ## 0.9.1（紧急修复：0.9.0 装上就闪退 + NPC 默认关 + 启动保护）
 - **闪退根因（已实锤）**：0.9.0 的 APK 打包时漏了 `libc++_shared.so`（双 ABI 都漏）。libnova_engine.so 依赖它，`System.loadLibrary("nova_engine")` 每次启动都失败（dlopen: library "libc++_shared.so" not found）→「屢次停止執行」。0.8.1 的 APK 里有这个文件，所以 0.8.1 正常。0.9.1 补回双 ABI 的 libc++_shared.so，并新增构建后自动检查：每个 .so 的 NEEDED 依赖必须在 APK 内或为系统库，缺一个就报错（本次验证通过）。
 - 启动加固（顺带修掉几个隐患）：贴图启动先生成 256（快、稳，0.8.1 同款），512 细贴图在第 30 帧后逐帧升级（一帧一张，GL 报错就停在 256 不再升级）；画质切换改为记录请求、在 GL 线程帧首应用（旧版在 UI 线程直接删/重建 19 张贴图和 FBO，与 GL 线程竞态）；存档应用改为排队到 GL 线程帧内执行（旧版 UI 线程直接改世界数据，与渲染/物理竞态）；EGL 上下文丢失（切后台回来）后完整重建 GL 资源（旧版复用失效句柄）；Java 侧原生库加载失败不再崩溃（NativeBridge.LOADED 守卫），启动各阶段打日志 tag `NOVA_ENGINE`（onCreate→onSurfaceCreated→nativeInit→world built→textures→FBO→first frame），还崩的话抓 logcat 就能定位。

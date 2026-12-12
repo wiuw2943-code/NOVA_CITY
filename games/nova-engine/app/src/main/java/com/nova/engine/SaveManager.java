@@ -25,7 +25,7 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=11;
+    public int saveVersion=12;
     public long currency=20000;
     public List<Item> warehouse=new ArrayList<>();
     public List<String> ownedWeapons=new ArrayList<>();
@@ -160,12 +160,19 @@ public class SaveManager {
             // Everything else (currency/warehouse/meds/settings/layout) is preserved.
             int incomingVersion=o.optInt("saveVersion",0);
             if(incomingVersion<10) gyroInvert=false;
+            // 0.9.2 migration (11 -> 12): gyro YAW sign was flipped in the engine
+            // (JER-AN20 report: turn left made the view go right). The corrected
+            // default needs gyroInvert OFF, so any pre-12 save that had gyroInvert
+            // ON (as a workaround for the old inverted yaw) is reset to OFF here;
+            // the toggle still works afterwards as an extra flip of both axes from
+            // the corrected default. Everything else is preserved.
+            if(incomingVersion<12) gyroInvert=false;
             // 0.9 migration (10 -> 11): the world is now a 1:1-scale Hong Kong map, so
             // positions from the old 140m district are meaningless (many land in the
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=11;
+            saveVersion=12;
             return true;
         }catch(Exception e){ return false; }
     }

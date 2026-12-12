@@ -117,6 +117,12 @@ void Engine::setJoy(float x,float y){
 // axis, so steering direction is unaffected by this fix. gyroInvert now flips both
 // axes FROM the corrected default; 0.8 saves with gyroInvert=ON are reset to OFF on
 // migration (saveVersion 10) because the default is now correct.
+// 0.9.2 FIX (JER-AN20 real-device report): yaw LEFT/RIGHT was INVERTED (turn left ->
+// view went right). Yaw sign flipped below (yawRate = -gx); pitch untouched (0.8.1
+// fix stands, no pitch complaint since). Gyro steering still uses gz, NOT the yaw
+// axis, so steering direction is unaffected by this fix too (user never reported
+// steering reversed). gyroInvert flips both axes FROM the corrected default; saves
+// before saveVersion 12 with gyroInvert=ON are reset to OFF on migration.
 void Engine::gyro(float wx,float wy,float wz,float dt){
     if(dt<=0||dt>0.2f) return;
     // low-pass smoothing + deadzone (rad/s)
@@ -130,7 +136,7 @@ void Engine::gyro(float wx,float wy,float wz,float dt){
     if(gyroMode_==2 && !ads_) return;
     if(world_.driving()) return; // aiming gyro does not rotate chase cam; steering handled in step()
     float s=(ads_?gyroSensAds_:gyroSens_)*(gyroInvert_?-1:1);
-    float yawRate=gx, pitchRate=-gy; // 0.8.1: pitch sign flipped (JER-AN20 verified inverted); yaw kept
+    float yawRate=-gx, pitchRate=-gy; // 0.8.1: pitch flipped; 0.9.2: yaw flipped (JER-AN20 verified both inverted)
     camYaw_ -= yawRate*dt*s;
     if(firstPerson_){
         fpPitch_ += pitchRate*dt*s*(invertY_?-1:1);
