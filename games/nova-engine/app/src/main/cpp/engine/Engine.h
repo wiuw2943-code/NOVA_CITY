@@ -6,6 +6,7 @@
 #include "Physics.h"
 #include <string>
 #include <vector>
+#include <mutex>
 namespace nova {
 // Merged game core (NOVA C++ engine + extraction_game first-person gameplay).
 // Java layer owns EGL (GLSurfaceView), menus/text/save UI; this class owns 3D + gameplay.
@@ -30,7 +31,9 @@ public:
     void gyro(float wx,float wy,float wz,float dt); // rad/s device coords, landscape-mapped in Engine
     void gyroCalibrate(); // 0.7: zero smoothed gyro + steering (Java also zeroes sensor bias)
     void resetPosition(); // 0.7: teleport to safe spawn (设置/暂停「重置位置」)
-    void applySaveJson(const std::string& json);
+    void applySaveJson(const std::string& json); // 0.9.1: queued, applied on GL thread in frame()
+    void setSafeMode(bool on); // 0.9.1 crash-loop protection (Java launch flag)
+    void setNpcsEnabled(bool on); // 0.9.1: pedestrians/police/hostiles, default OFF for map testing
     void startMission(const std::string& id);
     std::string stateJson();
     std::string exportGameplayJson(); // currency/kills/bag/completed for Java to merge into save
@@ -41,6 +44,11 @@ private:
     Skeleton skeleton_;
     Body player_;
     bool initialized_{false};
+    bool safeMode_{false};
+    bool npcsEnabled_{false}; // 0.9.1 default OFF (map testing); settings toggle re-enables
+    std::mutex saveMutex_;
+    std::string pendingSave_; // applied on GL thread at frame() start
+    void applySaveJsonNow(const std::string& json);
     int winW_{0}, winH_{0};
     float joyX_{0}, joyY_{0};
     float camYaw_{0}, camPitch_{0.35f}, fpPitch_{0};

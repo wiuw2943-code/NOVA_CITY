@@ -1,1 +1,1 @@
-{"apkUrl":"https://example.com/nova/NOVA_ENGINE_0.9-debug.apk","changelog":"NOVA CITY 0.9.0 香港地图：1:1 米制维多利亚港（1000 米宽）+ 香港岛/九龙，尖沙咀+中环/湾仔+旺角+深水埗详细区，其余简化体块后续逐区填充；地标风格化（中环高塔/三角支撑塔/尖沙咀钟楼/山顶/狮子山/叮叮车/双层巴士/渡轮/中文霓虹招牌）；512 细贴图；0.8.1 存档自动保留，旧位置重映射到尖沙咀海滨。","version":"0.9.0","versionCode":10}
+{"apkUrl":"https://example.com/nova/NOVA_ENGINE_0.9.1-debug.apk","changelog":"NOVA CITY 0.9.1 紧急修复：0.9.0 打包漏了 libc++_shared.so 导致装上就闪退，本版补回并加启动保护（贴图先 256、512 逐帧升级；崩溃后下次启动自动安全模式）；行人/警察/敌对 NPC 默认关闭（设置里可开），专心测香港地图；静态建筑合并绘制提速；0.8.1/0.9.0 存档自动保留。","version":"0.9.1","versionCode":11}

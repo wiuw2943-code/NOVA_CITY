@@ -40,6 +40,8 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -51,7 +53,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.0"; public static final int VERSION_CODE=10;
+    public static final String VERSION="0.9.1"; public static final int VERSION_CODE=11;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
@@ -67,6 +69,12 @@ public class MainActivity extends Activity {
     private final Map<String,Button> touchBtns=new HashMap<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
     private boolean inGame=false, paused=false;
+    // 0.9.1 crash-loop protection: a "launching.flag" file is written in onCreate and
+    // deleted after 90 successfully rendered frames (or onDestroy). If it still exists
+    // at the next onCreate, the previous launch died early -> safe mode for this
+    // session only (smooth tier, 256 textures, no MSAA, no glass blur); the saved
+    // quality setting is NOT overwritten.
+    private boolean safeMode=false; private int goodFrames=0; private File launchFlag=null;
     private String editSel=null;
     private JSONObject layoutObj=null;
     private volatile JSONObject lastState=null;
@@ -166,13 +174,19 @@ public class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean f){ super.onWindowFocusChanged(f); if(f) hideBars(); }
 
     private void pushSettingsToNative(){
+        if(!NativeBridge.LOADED) return;
+        String effQuality = safeMode ? "smooth" : save.quality; // 0.9.1 safe mode (session-only)
+        boolean effGlass = save.glassBlur && !safeMode;
+        try{ NativeBridge.nativeSetSafeMode(safeMode); }catch(Throwable ignored){}
+        try{ NativeBridge.nativeSetNpcsEnabled(save.npcsEnabled); }catch(Throwable ignored){}
         NativeBridge.nativeSetSettingsEx(save.sens, save.sensAds, save.gyroSens, save.gyroSensAds,
             save.joySens, save.joyDeadzone, hasGyro?save.gyroMode:0, save.gyroSteer, save.gyroInvert,
-            save.invertY, save.invertMove, save.quality, save.glassBlur, save.firstPerson);
+            save.invertY, save.invertMove, effQuality, effGlass, save.firstPerson);
         if(joystick!=null){ joystick.sens=save.joySens; joystick.deadzone=save.joyDeadzone; }
     }
     private void pushSaveToNative(){
-        try{ NativeBridge.nativeApplySave(save.exportText()); }catch(Exception ignored){}
+        if(!NativeBridge.LOADED) return;
+        try{ NativeBridge.nativeApplySave(save.exportText()); }catch(Throwable ignored){}
         pushSettingsToNative();
     }
     /** Merge native gameplay export (currency/kills/bag/missions) into Java save. */
@@ -201,6 +215,16 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState){
         super.onCreate(savedInstanceState);
+        // 0.9.1: launch-flag crash-loop detection (see field comment). Stage logs use
+        // tag NOVA_ENGINE so a logcat capture shows exactly how far startup got.
+        try{
+            launchFlag=new File(getFilesDir(),"launching.flag");
+            if(launchFlag.exists()){ safeMode=true;
+                android.util.Log.w("NOVA_ENGINE","previous launch never reached stable frames -> SAFE MODE this session"); }
+            new FileOutputStream(launchFlag).close();
+        }catch(Exception e){ android.util.Log.e("NOVA_ENGINE","launch flag error",e); }
+        android.util.Log.i("NOVA_ENGINE","onCreate v"+VERSION+" safeMode="+safeMode+" nativeLoaded="+NativeBridge.LOADED);
+        if(safeMode) ui.post(() -> toast("检测到上次启动异常，已进入安全模式（流畅画质）。稳定后下次启动自动恢复。"));
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -218,25 +242,39 @@ public class MainActivity extends Activity {
         glView.setEGLContextClientVersion(3);
         glView.setRenderer(new GLSurfaceView.Renderer(){
             public void onSurfaceCreated(GL10 gl,EGLConfig cfg){
-                int w=glView.getWidth(), h=glView.getHeight();
-                NativeBridge.nativeInit(w>0?w:2340,h>0?h:1080);
-                pushSaveToNative();
-                lastFrameNs=System.nanoTime();
+                try{
+                    android.util.Log.i("NOVA_ENGINE","onSurfaceCreated safeMode="+safeMode);
+                    if(!NativeBridge.LOADED){ android.util.Log.e("NOVA_ENGINE","native lib not loaded, skip init"); return; }
+                    NativeBridge.nativeSetSafeMode(safeMode);
+                    NativeBridge.nativeSetNpcsEnabled(save.npcsEnabled);
+                    int w=glView.getWidth(), h=glView.getHeight();
+                    boolean ok=NativeBridge.nativeInit(w>0?w:2340,h>0?h:1080);
+                    android.util.Log.i("NOVA_ENGINE","nativeInit ok="+ok);
+                    pushSaveToNative();
+                    lastFrameNs=System.nanoTime();
+                }catch(Throwable t){ android.util.Log.e("NOVA_ENGINE","onSurfaceCreated failed",t); }
             }
-            public void onSurfaceChanged(GL10 gl,int w,int h){ NativeBridge.nativeResize(w,h); }
+            public void onSurfaceChanged(GL10 gl,int w,int h){ if(NativeBridge.LOADED) try{ NativeBridge.nativeResize(w,h); }catch(Throwable ignored){} }
             public void onDrawFrame(GL10 gl){
-                long now=System.nanoTime();
-                float dt=lastFrameNs==0?0.016f:(now-lastFrameNs)/1e9f;
-                lastFrameNs=now;
-                if(inGame&&!paused){
-                    NativeBridge.nativeSetJoy(joystick!=null?joystick.dx:0, joystick!=null?joystick.dy:0);
-                    // 0.7: gyro ADDS to touch look (both feed camYaw/fpPitch in C++), never blocks it
-                    if(hasGyro&&save.gyroMode!=0) NativeBridge.nativeGyro(gyroX-gyroBiasX,gyroY-gyroBiasY,gyroZ-gyroBiasZ,dt);
-                    NativeBridge.nativeFrame(dt);
-                } else {
-                    // still render home background scene slowly? keep last frame: render with tiny dt paused by not stepping:
-                    NativeBridge.nativeFrame(0.0f);
-                }
+                if(!NativeBridge.LOADED) return;
+                try{
+                    long now=System.nanoTime();
+                    float dt=lastFrameNs==0?0.016f:(now-lastFrameNs)/1e9f;
+                    lastFrameNs=now;
+                    if(inGame&&!paused){
+                        NativeBridge.nativeSetJoy(joystick!=null?joystick.dx:0, joystick!=null?joystick.dy:0);
+                        // 0.7: gyro ADDS to touch look (both feed camYaw/fpPitch in C++), never blocks it
+                        if(hasGyro&&save.gyroMode!=0) NativeBridge.nativeGyro(gyroX-gyroBiasX,gyroY-gyroBiasY,gyroZ-gyroBiasZ,dt);
+                        NativeBridge.nativeFrame(dt);
+                    } else {
+                        // still render home background scene slowly? keep last frame: render with tiny dt paused by not stepping:
+                        NativeBridge.nativeFrame(0.0f);
+                    }
+                    // 0.9.1: after 90 clean frames the launch counts as stable -> clear flag
+                    if(goodFrames<90){ goodFrames++; if(goodFrames==90){
+                        try{ if(launchFlag!=null) launchFlag.delete(); }catch(Exception ignored){}
+                        android.util.Log.i("NOVA_ENGINE","stable: launch flag cleared"); } }
+                }catch(Throwable t){ android.util.Log.e("NOVA_ENGINE","onDrawFrame failed",t); }
             }
         });
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
@@ -274,6 +312,10 @@ public class MainActivity extends Activity {
         showHome();
         ui.post(hudLoop);
         checkUpdate(false);
+    }
+    @Override protected void onDestroy(){
+        try{ if(launchFlag!=null) launchFlag.delete(); }catch(Exception ignored){}
+        super.onDestroy();
     }
     @Override protected void onPause(){ super.onPause(); glView.onPause();
         if(sensorMgr!=null) sensorMgr.unregisterListener(gyroListener);
@@ -915,6 +957,7 @@ public class MainActivity extends Activity {
         final CheckBox invMCb=new CheckBox(this); invMCb.setText("移动方向反转（默认关，已修复前进/横移）"); invMCb.setTextColor(Color.WHITE); invMCb.setChecked(save.invertMove); subBody.addView(invMCb);
         final CheckBox fpCb=new CheckBox(this); fpCb.setText("第一人称（关=第三人称骨骼角色）"); fpCb.setTextColor(Color.WHITE); fpCb.setChecked(save.firstPerson); subBody.addView(fpCb);
         final CheckBox glassCb=new CheckBox(this); glassCb.setText("液态玻璃真模糊+折射（关=假玻璃省电）"); glassCb.setTextColor(Color.WHITE); glassCb.setChecked(save.glassBlur); subBody.addView(glassCb);
+        final CheckBox npcCb=new CheckBox(this); npcCb.setText("行人/NPC（测试版默认关，测地图时关着更流畅）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.1
         subBody.addView(rowText("更新服务器地址（version.json）"));
         final EditText urlEt=new EditText(this); urlEt.setText(save.updateUrl); urlEt.setTextColor(Color.WHITE); subBody.addView(urlEt);
         Button saveBtn=rowBtn("保存设置");
@@ -922,6 +965,7 @@ public class MainActivity extends Activity {
             save.showFps=fpsCb.isChecked(); save.invertY=invYCb.isChecked(); save.invertMove=invMCb.isChecked();
             save.firstPerson=fpCb.isChecked(); save.glassBlur=glassCb.isChecked();
             save.gyroSteer=gyroSteerCb.isChecked(); save.gyroInvert=gyroInvCb.isChecked();
+            save.npcsEnabled=npcCb.isChecked(); // 0.9.1
             String u=urlEt.getText().toString().trim(); if(u.length()>0) save.updateUrl=u;
             save.save(); pushSettingsToNative(); toast("设置已保存"); } });
         subBody.addView(saveBtn);

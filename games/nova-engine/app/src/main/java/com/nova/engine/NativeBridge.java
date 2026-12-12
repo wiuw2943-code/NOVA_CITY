@@ -3,7 +3,18 @@ package com.nova.engine;
 /** JNI bridge to the NOVA C++ engine (libnova_engine.so, OpenGL ES 3.0).
  *  Java owns EGL via GLSurfaceView + all text UI; C++ owns 3D rendering + gameplay. */
 public class NativeBridge {
-    static { System.loadLibrary("nova_engine"); }
+    /** 0.9.1: guard the native load. 0.9.0 shipped without libc++_shared.so, so the
+     *  static initializer threw UnsatisfiedLinkError on every launch (「屢次停止執行」).
+     *  The packaging is fixed, but if the library ever fails to load again the app now
+     *  shows a message instead of crash-looping; MainActivity checks LOADED before
+     *  every native call site on the startup path. */
+    public static final boolean LOADED;
+    static {
+        boolean ok=false;
+        try{ System.loadLibrary("nova_engine"); ok=true; }
+        catch(Throwable t){ android.util.Log.e("NOVA_ENGINE","loadLibrary failed",t); }
+        LOADED=ok;
+    }
     public static native boolean nativeInit(int w, int h);
     public static native void nativeResize(int w, int h);
     public static native void nativeFrame(float dt);
@@ -23,4 +34,7 @@ public class NativeBridge {
     public static native String nativeStateJson();
     public static native String nativeExportJson();
     public static native void nativeStartMission(String id);
+    // 0.9.1: crash-loop safe mode (256 textures, no MSAA, smooth tier) + NPC toggle (default OFF)
+    public static native void nativeSetSafeMode(boolean on);
+    public static native void nativeSetNpcsEnabled(boolean on);
 }

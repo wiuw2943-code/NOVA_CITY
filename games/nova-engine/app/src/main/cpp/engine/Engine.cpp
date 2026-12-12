@@ -45,8 +45,10 @@ static std::string jesc(const std::string& s){
 
 bool Engine::initGL(int w,int h){
     winW_=w; winH_=h;
+    NOVA_LOGI("Engine::initGL begin %dx%d initialized=%d safeMode=%d npcs=%d", w, h, initialized_?1:0, safeMode_?1:0, npcsEnabled_?1:0);
     if(!initialized_){
         world_.build(); skeleton_.buildHumanoid();
+        NOVA_LOGI("world built: %zu boxes %zu doors %zu vehicles", world_.boxes.size(), world_.doors.size(), world_.vehicles.size());
         placePlayer({SPAWN_X,0,SPAWN_Z}); // 0.7: validated open spawn (host test asserts no collider overlap)
         // 0.9 HK mission targets: m1 SSP garage, m2 Central store, m3 collect, m4 timed to Wan Chai clinic,
         // m5 TST police, m6 escort to Central store, m7 timed meds to TST pharmacy
@@ -205,7 +207,26 @@ void Engine::setSettingsEx(float sens,float sensAds,float gyroSens,float gyroSen
     gyroMode_=gyroMode; gyroSteer_=gyroSteer; gyroInvert_=gyroInvert;
     setSettings(sens,invertY,invertMove,quality,glassBlur,firstPerson);
 }
+void Engine::setSafeMode(bool on){
+    safeMode_=on;
+    renderer_.setSafeMode(on);
+    if(on) glassBlur_=false;
+    NOVA_LOGI("safeMode=%d", on?1:0);
+}
+void Engine::setNpcsEnabled(bool on){
+    npcsEnabled_=on;
+    NOVA_LOGI("npcsEnabled=%d", on?1:0);
+}
 void Engine::applySaveJson(const std::string& j){
+    // 0.9.1: queue only. Java calls this from BOTH the GL thread (onSurfaceCreated)
+    // and the UI thread (enterWorld, settings, shop buys). Applying inline mutated
+    // world_.vehicles (push_back) and player state while the GL thread was stepping/
+    // rendering -> use-after-free risk. The actual apply runs in frame() (GL thread).
+    if(j.empty()) return;
+    std::lock_guard<std::mutex> lk(saveMutex_);
+    pendingSave_=j;
+}
+void Engine::applySaveJsonNow(const std::string& j){
     if(j.empty()) return;
     currency_=jlong(j,"currency",currency_);
     if(jhas(j,"koen")) currency_=jlong(j,"koen",currency_);
@@ -273,6 +294,7 @@ void Engine::applySaveJson(const std::string& j){
         joyDeadzone_=clampf((float)jdouble(sub,"joyDeadzone",joyDeadzone_),0.0f,0.45f);
         gyroMode_=(int)jlong(sub,"gyroMode",gyroMode_); gyroSteer_=jbool(sub,"gyroSteer",gyroSteer_);
         gyroInvert_=jbool(sub,"gyroInvert",gyroInvert_);
+        if(jhas(sub,"npcsEnabled")) npcsEnabled_=jbool(sub,"npcsEnabled",npcsEnabled_); // 0.9.1, default OFF
         qualityTier_ = quality_=="smooth"?0:(quality_=="hd"?2:1); renderer_.setQuality(qualityTier_);
     }
     if(jhas(j,"firstPerson")) firstPerson_=jbool(j,"firstPerson",firstPerson_);
@@ -541,8 +563,13 @@ void Engine::step(float dt){
         }
     }
     actPressed_ = false;
-    updatePeds(dt);
-    updatePolice(dt);
+    // 0.9.1: NPCs (pedestrians, hostiles, police) are OFF by default for map testing.
+    // Wanted stars may still accumulate from vehicle hits but no police spawns/chases
+    // while disabled; re-enable via settings toggle 行人/NPC.
+    if(npcsEnabled_){
+        updatePeds(dt);
+        updatePolice(dt);
+    }
     updateMission(dt);
     animTime_ += dt;
     float speed01 = world_.driving() ? 0 : clampf(std::sqrt(player_.vel.x*player_.vel.x+player_.vel.z*player_.vel.z)/5.2f,0,1);
@@ -550,6 +577,11 @@ void Engine::step(float dt){
 }
 void Engine::frame(float dt){
     if(!initialized_) return;
+    { // 0.9.1: apply queued save on the GL thread (see applySaveJson)
+        std::string pending;
+        { std::lock_guard<std::mutex> lk(saveMutex_); pending.swap(pendingSave_); }
+        if(!pending.empty()) applySaveJsonNow(pending);
+    }
     dt=std::min(dt,0.05f);
     if(dt>0.0001f) fpsSmooth_ = fpsSmooth_*0.95f + (1.0f/dt)*0.05f;
     time_+=dt;
@@ -562,6 +594,7 @@ void Engine::frame(float dt){
     st.btnJump=btnJump_; st.btnAct=btnAct_; st.fps=fpsSmooth_; st.glassBlur=glassBlur_;
     st.dmgFlash=dmgFlash_; st.hitmark=hitmark_;
     st.dayTime=dayTime_; st.rain=rain_ && quality_!="smooth"; st.qualityTier=qualityTier_;
+    st.npcsEnabled=npcsEnabled_;
     st.weaponIdx=0; { const char* ids[7]={"akm","m4a1","mp5","s12k","mosin","pistol","knife"};
         for(int i=0;i<7;i++) if(slots_[slot_]==ids[i]) st.weaponIdx=i; }
     st.outfit[0]=outfit_[0]; st.outfit[1]=outfit_[1]; st.outfit[2]=outfit_[2];

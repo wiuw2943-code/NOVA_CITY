@@ -24,6 +24,7 @@ struct RenderState {
     float dayTime{10}; bool rain{false}; int weaponIdx{1};
     float outfit[3]{0.12f,0.62f,0.78f}; float carHp{100};
     int qualityTier{1}; // 0 smooth, 1 balanced, 2 hd (0.6)
+    bool npcsEnabled{false}; // 0.9.1: pedestrians/police/hostiles off by default (map testing)
 };
 // Procedural texture ids (generated in C++, no asset files)
 enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_COUNT=20 }; // 0.9: +dirt/tile/8 Chinese neon signs (Signs.h, generated)
@@ -31,13 +32,44 @@ class Renderer {
 public:
     bool initGL(int width, int height);
     void resize(int width, int height);
-    void setQuality(int tier); // recreates FBOs if MSAA/sample count changes
+    void setQuality(int tier); // 0.9.1: record-only, applied on GL thread in render()
+    void setSafeMode(bool on); // 0.9.1 crash-loop protection: 256 textures, no MSAA, no 512 upgrade
     void render(const RenderState& st, const World& world, const Skeleton& skel);
     void shutdown();
 private:
     int width_{0}, height_{0}; bool ready_{false};
     int qualityTier_{1}; int msaaSamples_{0};
+    // 0.9.1 startup safety: textures always start at 256 (fast, proven); 512 upgrade is
+    // progressive (one texture per frame after frame 30) and aborts on any GL error.
+    bool safeMode_{false};
+    int texSize_{256};            // current procedural texture resolution
+    int pendingTier_{-1};         // -1 = none; set by setQuality(), applied in render()
+    int frameCount_{0};
+    int upgradeIdx_{0};           // next texture id to upgrade to 512; >TEX_TILE = done
+    bool upgradeFailed_{false};
+    int effectiveTier() const { return safeMode_ ? 0 : qualityTier_; }
+    void applyPendingQuality();   // GL thread only
+    void makeTexture(int id, int S);
+    void makeAllTextures(int S);
+    void uploadSigns();
+    void upgradeOneTexture();     // GL thread only, one 512 upgrade per call
+    // cached uniform locations (0.9.1: per-box glGetUniformLocation was a first-frame hotspot)
+    GLint uModel_{-1}, uFog_{-1}, uSun_{-1}, uCam_{-1}, uUvScale_{-1}, uEmissive_{-1}, uEmissiveColor_{-1}, uUseTex_{-1}, uTex_{-1};
     GLuint sceneProg_{0}, blurProg_{0}, glassProg_{0}, blitProg_{0}, skyProg_{0};
+    // 0.9.1 static batching (own implementation; concept reference: Unity static
+    // batching / SRP Batcher grouping by material, Unreal HLOD at coarse level —
+    // public documentation concepts only, no engine source used). All static world
+    // boxes are baked once into merged meshes grouped by texture id, with per-box
+    // tint/uvScale/emissive baked into vertex attributes; the night factor stays a
+    // uniform. ~2983 draw calls -> <=TEX_COUNT. Falls back to per-box draws on any
+    // GL error (batchFailed_).
+    GLuint batchProg_{0};
+    GLint bVP_{-1}, bLight_{-1}, bCam_{-1}, bFog_{-1}, bSun_{-1}, bTex_{-1}, bUseTex_{-1}, bNight_{-1};
+    struct BatchGroup { GLuint vao{0}, vbo{0}; int count{0}; int tex{0}; };
+    std::vector<BatchGroup> batches_;
+    bool batchBuilt_{false}, batchFailed_{false};
+    void buildBatches(const World& world); // GL thread, first render()
+    void drawBatches(const Mat4& vp, const Vec3& eye);
     GLuint cubeVao_{0}, cubeVbo_{0}, quadVao_{0}, quadVbo_{0}, cylVao_{0}, cylVbo_{0};
     GLuint sceneFbo_{0}, sceneTex_{0}, sceneDepth_{0};
     GLuint msaaFbo_{0}, msaaColor_{0}, msaaDepth_{0};
@@ -46,7 +78,6 @@ private:
     int blurW_{0}, blurH_{0};
     GLint uMvp_{-1}, uTint_{-1}, uLight_{-1};
     bool makeFbos();
-    void makeTextures();
     void drawBox(const Mat4& vp, const Mat4& model, const float* tint);
     void drawBoxTex(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale);
     void drawBoxE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale, float emissive, const float* emColor);

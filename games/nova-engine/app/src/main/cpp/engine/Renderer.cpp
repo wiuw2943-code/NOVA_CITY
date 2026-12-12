@@ -11,6 +11,11 @@ static GLuint program(const char* vs,const char* fs){GLuint a=compile(GL_VERTEX_
 
 static const char* sceneVS="#version 300 es\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv; uniform mat4 uMVP; uniform mat4 uModel; uniform float uUvScale; out vec3 vNorm; out vec3 vWorld; out vec2 vUv; void main(){vNorm=mat3(uModel)*aNorm; vec4 w=uModel*vec4(aPos,1.0); vWorld=w.xyz; vUv=aUv*uUvScale; gl_Position=uMVP*vec4(aPos,1.0);}";
 static const char* sceneFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; uniform vec4 uTint; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; uniform float uEmissive; uniform vec3 uEmissiveColor; out vec4 frag; void main(){vec3 n=normalize(vNorm); vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 V=normalize(uCam-vWorld); vec3 H=normalize(L+V); float spec=pow(max(dot(n,H),0.0),28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=uTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/900.0,0.05,1.0); vec3 c=base*(uSun*(0.34+0.62*d)+vec3(0.10,0.12,0.16)*hemi)+vec3(spec)*uSun; c+=uEmissiveColor*uEmissive; c=mix(uFog,c,fog); frag=vec4(c,uTint.a);}";
+// 0.9.1 static-batch shaders: same lighting as sceneFS, but per-box data (tint,
+// emissive const+night, emissive color, pre-scaled UV) comes from vertex attributes
+// baked at build time; uNight scales the night-emissive part per frame.
+static const char* batchVS="#version 300 es\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv; layout(location=3) in vec4 aTint; layout(location=4) in vec2 aEmissive; layout(location=5) in vec3 aEmColor; uniform mat4 uVP; uniform float uNight; out vec3 vNorm; out vec3 vWorld; out vec2 vUv; out vec4 vTint; out float vEmissive; out vec3 vEmColor; void main(){vNorm=aNorm; vWorld=aPos; vUv=aUv; vTint=aTint; vEmissive=aEmissive.x+aEmissive.y*uNight; vEmColor=aEmColor; gl_Position=uVP*vec4(aPos,1.0);}";
+static const char* batchFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; in vec4 vTint; in float vEmissive; in vec3 vEmColor; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; out vec4 frag; void main(){vec3 n=normalize(vNorm); vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 V=normalize(uCam-vWorld); vec3 H=normalize(L+V); float spec=pow(max(dot(n,H),0.0),28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=vTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/900.0,0.05,1.0); vec3 c=base*(uSun*(0.34+0.62*d)+vec3(0.10,0.12,0.16)*hemi)+vec3(spec)*uSun; c+=vEmColor*vEmissive; c=mix(uFog,c,fog); frag=vec4(c,vTint.a);}";
 static const char* quadVS="#version 300 es\nlayout(location=0) in vec2 aPos; out vec2 uv; void main(){uv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0);}";
 static const char* blurFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; uniform vec2 uDir; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb*0.227; c+=texture(uTex,uv+uDir*1.3846).rgb*0.316; c+=texture(uTex,uv-uDir*1.3846).rgb*0.316; c+=texture(uTex,uv+uDir*3.2308).rgb*0.070; c+=texture(uTex,uv-uDir*3.2308).rgb*0.070; frag=vec4(c,1.0);}";
 static const char* blitFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb; float d=distance(uv,vec2(0.5)); c*=1.0-0.28*smoothstep(0.45,0.95,d); frag=vec4(c,1.0);}"; // subtle vignette (0.6)
@@ -52,14 +57,38 @@ static void buildCube(){
 }
 static const float quadData[]={-1,-1, 1,-1, -1,1, 1,-1, 1,1, -1,1};
 
+void Renderer::setSafeMode(bool on){
+    safeMode_ = on;
+    if(on){ pendingTier_ = 0; } // force smooth on next GL-thread apply
+    LOGE("safeMode=%d", on?1:0);
+}
 void Renderer::setQuality(int tier){
-    int want = tier==2?4:(tier==1?2:0); // MSAA samples: hd 4x, balanced 2x, smooth off
-    if(want==msaaSamples_ && tier==qualityTier_) { qualityTier_=tier; return; }
-    qualityTier_=tier; msaaSamples_=want;
-    if(ready_){ // 0.9: texture resolution follows tier (smooth 256, balanced/hd 512)
-        glDeleteTextures(TEX_COUNT,tex_); for(int i=0;i<TEX_COUNT;i++) tex_[i]=0; makeTextures();
+    // 0.9.1: RECORD ONLY. All GL work (texture/FBO recreation) happens in
+    // applyPendingQuality() on the GL thread at the start of render(). The old code
+    // deleted/regenerated 19 textures + FBOs inline, and Java calls this from the UI
+    // thread (settings sliders / enterWorld) -> GL calls racing the GL thread.
+    if(tier<0) tier=0; if(tier>2) tier=2;
+    pendingTier_ = tier;
+}
+void Renderer::applyPendingQuality(){
+    if(!ready_) return;
+    int wantTier = pendingTier_>=0 ? pendingTier_ : qualityTier_;
+    pendingTier_ = -1;
+    if(safeMode_) wantTier = 0;
+    int wantMsaa = safeMode_ ? 0 : (wantTier==2?4:(wantTier==1?2:0));
+    bool tierChanged = wantTier != qualityTier_;
+    bool msaaChanged = wantMsaa != msaaSamples_;
+    if(!tierChanged && !msaaChanged) return;
+    qualityTier_ = wantTier; msaaSamples_ = wantMsaa;
+    LOGE("applyQuality tier=%d msaa=%d texSize=%d", qualityTier_, msaaSamples_, texSize_);
+    // Texture size follows tier, but only ever DOWNGRADE inline (512->256 regen is the
+    // safe direction); upgrades to 512 go through the progressive path in render().
+    int wantSize = effectiveTier()==0 ? 256 : 512;
+    if(wantSize < texSize_){
+        makeAllTextures(256);
+        texSize_ = 256; upgradeIdx_ = 1; upgradeFailed_ = false;
     }
-    if(ready_ && width_>0 && height_>0){
+    if(width_>0 && height_>0){
         GLuint texs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,texs);
         GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);
         GLuint rbs[]={sceneDepth_,msaaColor_,msaaDepth_}; glDeleteRenderbuffers(3,rbs);
@@ -67,6 +96,7 @@ void Renderer::setQuality(int tier){
         makeFbos();
     }
 }
+
 bool Renderer::makeFbos(){
     auto mkTex=[&](int w,int h,GLuint& tex,GLuint& fbo){
         glGenTextures(1,&tex); glBindTexture(GL_TEXTURE_2D,tex);
@@ -101,52 +131,63 @@ bool Renderer::makeFbos(){
     return true;
 }
 
-void Renderer::makeTextures(){
-    // 0.9 finer procedural textures: 512x512 on balanced/hd, 256 on smooth (Kirin 985 perf).
-    // Detail: asphalt cracks/patches, concrete stains+formwork, brick mortar variation,
-    // plaster peeling, roof tile rows, wood grain, metal rust streaks, grass/dirt variation,
-    // HK tong-lau small-tile facade. Fake AO darkening baked at pattern edges.
-    const int S = qualityTier_==0 ? 256 : 512; static unsigned char px[512*512*4];
+// 0.9.1: procedural texture pixel generation, parameterized by size. Startup always
+// generates 256 (fast, proven in 0.8.1); 512 is a progressive per-frame upgrade.
+static void genPixels(int id, int S, unsigned char* px){
     const float K = S/256.0f; // pattern scale so features keep real-world size at 512
-    unsigned rng=987654321u; auto rnd=[&](){ rng=rng*1664525u+1013904223u; return (rng>>8)/16777216.0f; };
+    unsigned rng=987654321u + (unsigned)id*7919u; auto rnd=[&](){ rng=rng*1664525u+1013904223u; return (rng>>8)/16777216.0f; };
     auto noise2=[&](int x,int y,float sc){ float v=std::sin(x*0.11f*sc)*std::cos(y*0.13f*sc)+std::sin((x+y)*0.05f*sc); return 0.5f+0.25f*v; };
-    for(int id=1;id<=TEX_TILE;id++){
-        for(int y=0;y<S;y++) for(int x=0;x<S;x++){
-            float r=0.8f,g=0.8f,b=0.8f; float n=noise2(x,y,1.0f)*0.5f+rnd()*0.5f;
-            switch(id){
-                case TEX_ASPHALT: { float v=0.32f+n*0.18f; r=g=b=v; int m=(int)(64*K); if((x%m)<2||(y%m)<2){r=g=b=v*0.7f;} float cr=std::sin(x*0.35f/K+std::sin(y*0.11f/K)*4.0f); if(std::abs(cr)<0.06f){r*=0.55f;g*=0.55f;b*=0.55f;} if(((x/(int)(128*K))+(y/(int)(128*K)))%3==0){r*=1.08f;g*=1.08f;b*=1.08f;} break; }
-                case TEX_CONCRETE: { float v=0.72f+n*0.2f; r=v; g=v*0.99f; b=v*0.96f; int m=(int)(85*K); if((x%m)<2||(y%m)<2){r*=0.72f;g*=0.72f;b*=0.72f;} float st=noise2(x,y,0.35f); if(st>0.78f){r*=0.82f;g*=0.8f;b*=0.76f;} int fw=(int)(43*K); if((y%fw)<1){r*=0.88f;g*=0.88f;b*=0.88f;} break; }
-                case TEX_BRICK: { int bh=(int)(21*K), bw=(int)(64*K); int row=y/bh; int off=(row%2)*(bw/2); bool mortar=((y%bh)<3)||(((x+off)%bw)<3); if(mortar){float mv=0.74f+n*0.1f; r=mv;g=mv*0.96f;b=mv*0.9f;} else {float hv=std::sin(row*37.7f+((x+off)/bw)*17.3f)*437.0f; float bv=0.85f+0.3f*(hv-std::floor(hv)); r=(0.62f+n*0.25f)*bv; g=(0.32f+n*0.12f)*bv; b=(0.24f+n*0.1f)*bv; if((y%bh)==3){r*=0.8f;g*=0.8f;b*=0.8f;}} break; }
-                case TEX_PLASTER: { float v=0.82f+n*0.16f; r=v; g=v*0.97f; b=v*0.9f; if(rnd()<0.004f){r*=0.7f;g*=0.7f;b*=0.7f;} float peel=noise2(x,y,0.5f); if(peel>0.8f){r*=0.78f;g*=0.72f;b*=0.62f;} float drip=std::sin(x*0.9f/K); if(drip>0.97f){r*=0.85f;g*=0.85f;b*=0.82f;} break; }
-                case TEX_ROOF: { int rh=(int)(28*K), rw=(int)(42*K); int ty=y/rh; bool line=(y%rh)<3; float v=0.5f+n*0.25f; r=v; g=v*0.55f; b=v*0.42f; if(line){r*=0.55f;g*=0.55f;b*=0.55f;} if(((x+ty*(rw/3))%rw)<2){r*=0.78f;g*=0.78f;b*=0.78f;} float arc=std::sin((x%rw)/(float)rw*3.14159f); r*=0.9f+0.15f*arc; g*=0.9f+0.15f*arc; b*=0.9f+0.15f*arc; break; }
-                case TEX_GRASS: { r=0.3f+n*0.25f; g=0.62f+n*0.3f; b=0.24f+n*0.18f; float blade=std::sin(x*2.2f/K+y*1.7f/K); if(blade>0.8f){g*=1.12f;} float patch=noise2(x,y,0.3f); if(patch<0.3f){r*=1.15f;g*=0.9f;b*=0.9f;} break; }
-                case TEX_WOOD: { float grain=0.5f+0.5f*std::sin(y*0.55f/K+std::sin(x*0.05f/K)*3.0f); r=0.55f+grain*0.25f; g=0.38f+grain*0.16f; b=0.22f+grain*0.1f; int ph=(int)(64*K); if((y%ph)<3){r*=0.6f;g*=0.6f;b*=0.6f;} float knot=noise2(x,y,0.8f); if(knot>0.86f){r*=0.7f;g*=0.65f;b*=0.6f;} break; }
-                case TEX_METAL: { float v=0.62f+n*0.22f; r=v*0.95f; g=v; b=v*1.05f; int m=(int)(52*K); if((x%m)<2){r*=0.7f;g*=0.7f;b*=0.7f;} if((x%m)==m/2&&(y%m)==m/2){r=g=b=0.35f;} float rust=noise2(x,y,0.45f); if(rust>0.8f){r=r*0.6f+0.35f; g*=0.55f; b*=0.45f;} float streak=std::sin(x*1.3f/K); if(streak>0.96f){r*=1.05f;g*=0.8f;b*=0.7f;} break; }
-                case TEX_SAND: { r=0.86f+n*0.12f; g=0.76f+n*0.1f; b=0.55f+n*0.08f; if(rnd()<0.01f){r*=0.85f;g*=0.85f;b*=0.85f;} break; }
-                case TEX_DIRT: { r=0.45f+n*0.2f; g=0.34f+n*0.15f; b=0.22f+n*0.1f; float clod=noise2(x,y,0.9f); if(clod>0.75f){r*=0.8f;g*=0.78f;b*=0.75f;} if(rnd()<0.008f){r*=1.2f;g*=1.15f;b*=1.1f;} break; }
-                case TEX_TILE: { int tw=(int)(26*K), th=(int)(26*K); bool grout=((x%tw)<2)||((y%th)<2); if(grout){r=0.72f;g=0.74f;b=0.72f;} else {float hv=std::sin((x/tw)*12.9f+(y/th)*78.2f)*437.0f; float tv=0.88f+0.14f*(hv-std::floor(hv)); r=0.82f*tv; g=0.88f*tv; b=0.86f*tv; float sheen=std::sin((x+y)*0.08f/K); r*=0.96f+0.06f*sheen; g*=0.96f+0.06f*sheen; b*=0.96f+0.06f*sheen;} break; }
-                default: break;
-            }
-            int o=(y*S+x)*4; auto cl=[](float v){ return (unsigned char)std::max(0.0f,std::min(255.0f,v*255)); };
-            px[o]=cl(r); px[o+1]=cl(g); px[o+2]=cl(b); px[o+3]=255;
+    for(int y=0;y<S;y++) for(int x=0;x<S;x++){
+        float r=0.8f,g=0.8f,b=0.8f; float n=noise2(x,y,1.0f)*0.5f+rnd()*0.5f;
+        switch(id){
+            case TEX_ASPHALT: { float v=0.32f+n*0.18f; r=g=b=v; int m=(int)(64*K); if((x%m)<2||(y%m)<2){r=g=b=v*0.7f;} float cr=std::sin(x*0.35f/K+std::sin(y*0.11f/K)*4.0f); if(std::abs(cr)<0.06f){r*=0.55f;g*=0.55f;b*=0.55f;} if(((x/(int)(128*K))+(y/(int)(128*K)))%3==0){r*=1.08f;g*=1.08f;b*=1.08f;} break; }
+            case TEX_CONCRETE: { float v=0.72f+n*0.2f; r=v; g=v*0.99f; b=v*0.96f; int m=(int)(85*K); if((x%m)<2||(y%m)<2){r*=0.72f;g*=0.72f;b*=0.72f;} float st=noise2(x,y,0.35f); if(st>0.78f){r*=0.82f;g*=0.8f;b*=0.76f;} int fw=(int)(43*K); if((y%fw)<1){r*=0.88f;g*=0.88f;b*=0.88f;} break; }
+            case TEX_BRICK: { int bh=(int)(21*K), bw=(int)(64*K); int row=y/bh; int off=(row%2)*(bw/2); bool mortar=((y%bh)<3)||(((x+off)%bw)<3); if(mortar){float mv=0.74f+n*0.1f; r=mv;g=mv*0.96f;b=mv*0.9f;} else {float hv=std::sin(row*37.7f+((x+off)/bw)*17.3f)*437.0f; float bv=0.85f+0.3f*(hv-std::floor(hv)); r=(0.62f+n*0.25f)*bv; g=(0.32f+n*0.12f)*bv; b=(0.24f+n*0.1f)*bv; if((y%bh)==3){r*=0.8f;g*=0.8f;b*=0.8f;}} break; }
+            case TEX_PLASTER: { float v=0.82f+n*0.16f; r=v; g=v*0.97f; b=v*0.9f; if(rnd()<0.004f){r*=0.7f;g*=0.7f;b*=0.7f;} float peel=noise2(x,y,0.5f); if(peel>0.8f){r*=0.78f;g*=0.72f;b*=0.62f;} float drip=std::sin(x*0.9f/K); if(drip>0.97f){r*=0.85f;g*=0.85f;b*=0.82f;} break; }
+            case TEX_ROOF: { int rh=(int)(28*K), rw=(int)(42*K); int ty=y/rh; bool line=(y%rh)<3; float v=0.5f+n*0.25f; r=v; g=v*0.55f; b=v*0.42f; if(line){r*=0.55f;g*=0.55f;b*=0.55f;} if(((x+ty*(rw/3))%rw)<2){r*=0.78f;g*=0.78f;b*=0.78f;} float arc=std::sin((x%rw)/(float)rw*3.14159f); r*=0.9f+0.15f*arc; g*=0.9f+0.15f*arc; b*=0.9f+0.15f*arc; break; }
+            case TEX_GRASS: { r=0.3f+n*0.25f; g=0.62f+n*0.3f; b=0.24f+n*0.18f; float blade=std::sin(x*2.2f/K+y*1.7f/K); if(blade>0.8f){g*=1.12f;} float patch=noise2(x,y,0.3f); if(patch<0.3f){r*=1.15f;g*=0.9f;b*=0.9f;} break; }
+            case TEX_WOOD: { float grain=0.5f+0.5f*std::sin(y*0.55f/K+std::sin(x*0.05f/K)*3.0f); r=0.55f+grain*0.25f; g=0.38f+grain*0.16f; b=0.22f+grain*0.1f; int ph=(int)(64*K); if((y%ph)<3){r*=0.6f;g*=0.6f;b*=0.6f;} float knot=noise2(x,y,0.8f); if(knot>0.86f){r*=0.7f;g*=0.65f;b*=0.6f;} break; }
+            case TEX_METAL: { float v=0.62f+n*0.22f; r=v*0.95f; g=v; b=v*1.05f; int m=(int)(52*K); if((x%m)<2){r*=0.7f;g*=0.7f;b*=0.7f;} if((x%m)==m/2&&(y%m)==m/2){r=g=b=0.35f;} float rust=noise2(x,y,0.45f); if(rust>0.8f){r=r*0.6f+0.35f; g*=0.55f; b*=0.45f;} float streak=std::sin(x*1.3f/K); if(streak>0.96f){r*=1.05f;g*=0.8f;b*=0.7f;} break; }
+            case TEX_SAND: { r=0.86f+n*0.12f; g=0.76f+n*0.1f; b=0.55f+n*0.08f; if(rnd()<0.01f){r*=0.85f;g*=0.85f;b*=0.85f;} break; }
+            case TEX_DIRT: { r=0.45f+n*0.2f; g=0.34f+n*0.15f; b=0.22f+n*0.1f; float clod=noise2(x,y,0.9f); if(clod>0.75f){r*=0.8f;g*=0.78f;b*=0.75f;} if(rnd()<0.008f){r*=1.2f;g*=1.15f;b*=1.1f;} break; }
+            case TEX_TILE: { int tw=(int)(26*K), th=(int)(26*K); bool grout=((x%tw)<2)||((y%th)<2); if(grout){r=0.72f;g=0.74f;b=0.72f;} else {float hv=std::sin((x/tw)*12.9f+(y/th)*78.2f)*437.0f; float tv=0.88f+0.14f*(hv-std::floor(hv)); r=0.82f*tv; g=0.88f*tv; b=0.86f*tv; float sheen=std::sin((x+y)*0.08f/K); r*=0.96f+0.06f*sheen; g*=0.96f+0.06f*sheen; b*=0.96f+0.06f*sheen;} break; }
+            default: break;
         }
-        glGenTextures(1,&tex_[id]); glBindTexture(GL_TEXTURE_2D,tex_[id]);
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,S,S,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
-        // anisotropy if available
-        const char* ext=(const char*)glGetString(GL_EXTENSIONS);
-        if(ext && std::strstr(ext,"texture_filter_anisotropic")){
-            GLfloat maxA=1; glGetFloatv(0x84FF,&maxA); // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
-            glTexParameterf(GL_TEXTURE_2D,0x84FE,std::min(8.0f,maxA)); // GL_TEXTURE_MAX_ANISOTROPY_EXT
-        }
+        int o=(y*S+x)*4; auto cl=[](float v){ return (unsigned char)std::max(0.0f,std::min(255.0f,v*255)); };
+        px[o]=cl(r); px[o+1]=cl(g); px[o+2]=cl(b); px[o+3]=255;
     }
+}
+void Renderer::makeTexture(int id, int S){
+    if(id<=TEX_NONE||id>=TEX_COUNT) return;
+    static unsigned char px[512*512*4];
+    genPixels(id, S, px);
+    if(tex_[id]){ glDeleteTextures(1,&tex_[id]); tex_[id]=0; }
+    glGenTextures(1,&tex_[id]); glBindTexture(GL_TEXTURE_2D,tex_[id]);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,S,S,0,GL_RGBA,GL_UNSIGNED_BYTE,px);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    // anisotropy if available (GLES3: glGetString(GL_EXTENSIONS) may return null -> guarded)
+    const char* ext=(const char*)glGetString(GL_EXTENSIONS);
+    if(ext && std::strstr(ext,"texture_filter_anisotropic")){
+        GLfloat maxA=1; glGetFloatv(0x84FF,&maxA); // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
+        glTexParameterf(GL_TEXTURE_2D,0x84FE,std::min(8.0f,maxA)); // GL_TEXTURE_MAX_ANISOTROPY_EXT
+    }
+    GLenum err=glGetError();
+    if(err!=GL_NO_ERROR) LOGE("makeTexture id=%d S=%d glError=0x%x", id, S, err);
+}
+void Renderer::makeAllTextures(int S){
+    for(int id=1;id<=TEX_TILE;id++) makeTexture(id, S);
+    LOGE("textures generated size=%d count=%d", S, (int)TEX_TILE);
+}
+void Renderer::uploadSigns(){
     // 0.9 Chinese neon sign textures (generated header, original text rendering)
     for(int i=0;i<SIGN_COUNT;i++){
         int id=TEX_SIGN0+i;
+        if(id>=TEX_COUNT) break;
+        if(tex_[id]){ glDeleteTextures(1,&tex_[id]); tex_[id]=0; }
         glGenTextures(1,&tex_[id]); glBindTexture(GL_TEXTURE_2D,tex_[id]);
         glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,SIGN_W,SIGN_H,0,GL_RGBA,GL_UNSIGNED_BYTE,SIGN_DATA[i]);
         glGenerateMipmap(GL_TEXTURE_2D);
@@ -155,15 +196,55 @@ void Renderer::makeTextures(){
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
+    GLenum err=glGetError();
+    if(err!=GL_NO_ERROR) LOGE("uploadSigns glError=0x%x", err);
 }
+void Renderer::upgradeOneTexture(){
+    // Progressive 256 -> 512 upgrade (balanced/hd, never in safe mode). One texture
+    // per frame so startup never blocks; any GL error aborts the upgrade permanently.
+    if(safeMode_ || upgradeFailed_ || effectiveTier()==0 || texSize_>=512) return;
+    if(upgradeIdx_<=0) upgradeIdx_=1;
+    if(upgradeIdx_>TEX_TILE){ texSize_=512; LOGE("512 texture upgrade complete"); return; }
+    int id=upgradeIdx_++;
+    makeTexture(id, 512);
+    if(glGetError()!=GL_NO_ERROR){ upgradeFailed_=true; LOGE("512 upgrade aborted at id=%d, keeping 256 for the rest", id); }
+}
+
 bool Renderer::initGL(int width, int height){
     // GLSurfaceView (Java) owns EGL context in merged build; context is current here.
-    if(ready_) { resize(width,height); return true; }
+    // 0.9.1: nativeInit is called from onSurfaceCreated, which fires for EVERY new
+    // EGL context (including after context loss on pause). The old early-return
+    // (ready_ -> resize) kept stale GL handles from a dead context. Always do a full
+    // GL init here; handles are simply reset (no glDelete on a dead context).
+    LOGE("initGL begin %dx%d safeMode=%d", width, height, safeMode_?1:0);
+    sceneProg_=blurProg_=glassProg_=blitProg_=skyProg_=batchProg_=0;
+    batches_.clear(); batchBuilt_=false; batchFailed_=false;
+    cubeVao_=cubeVbo_=quadVao_=quadVbo_=cylVao_=cylVbo_=0;
+    sceneFbo_=sceneTex_=sceneDepth_=msaaFbo_=msaaColor_=msaaDepth_=0;
+    blurFbo_=blurTex_=blurFbo2_=blurTex2_=0;
+    for(int i=0;i<TEX_COUNT;i++) tex_[i]=0;
+    ready_=false; frameCount_=0; upgradeIdx_=1; upgradeFailed_=false; texSize_=256;
+    msaaSamples_ = safeMode_ ? 0 : (qualityTier_==2?4:(qualityTier_==1?2:0));
     sceneProg_=program(sceneVS,sceneFS); blurProg_=program(quadVS,blurFS);
     glassProg_=program(quadVS,glassFS); blitProg_=program(quadVS,blitFS); skyProg_=program(quadVS,skyFS);
-    if(!sceneProg_||!blurProg_||!glassProg_||!blitProg_||!skyProg_){return false;}
+    batchProg_=program(batchVS,batchFS);
+    if(!batchProg_){ batchFailed_=true; LOGE("batch program failed, per-box fallback"); }
+    if(!sceneProg_||!blurProg_||!glassProg_||!blitProg_||!skyProg_){ LOGE("initGL shader program failed"); return false; }
+    LOGE("initGL programs ok");
     uMvp_=glGetUniformLocation(sceneProg_,"uMVP"); uTint_=glGetUniformLocation(sceneProg_,"uTint"); uLight_=glGetUniformLocation(sceneProg_,"uLight");
-    buildCube(); buildCyl(); makeTextures();
+    uModel_=glGetUniformLocation(sceneProg_,"uModel"); uFog_=glGetUniformLocation(sceneProg_,"uFog");
+    uSun_=glGetUniformLocation(sceneProg_,"uSun"); uCam_=glGetUniformLocation(sceneProg_,"uCam");
+    uUvScale_=glGetUniformLocation(sceneProg_,"uUvScale"); uEmissive_=glGetUniformLocation(sceneProg_,"uEmissive");
+    uEmissiveColor_=glGetUniformLocation(sceneProg_,"uEmissiveColor"); uUseTex_=glGetUniformLocation(sceneProg_,"uUseTex");
+    uTex_=glGetUniformLocation(sceneProg_,"uTex");
+    if(batchProg_){ bVP_=glGetUniformLocation(batchProg_,"uVP"); bLight_=glGetUniformLocation(batchProg_,"uLight");
+        bCam_=glGetUniformLocation(batchProg_,"uCam"); bFog_=glGetUniformLocation(batchProg_,"uFog");
+        bSun_=glGetUniformLocation(batchProg_,"uSun"); bTex_=glGetUniformLocation(batchProg_,"uTex");
+        bUseTex_=glGetUniformLocation(batchProg_,"uUseTex"); bNight_=glGetUniformLocation(batchProg_,"uNight"); }
+    buildCube(); buildCyl();
+    makeAllTextures(256); // 0.9.1: startup-safe size; 512 upgrades progressively in render()
+    uploadSigns();
+    LOGE("initGL textures ok (256)");
     glGenVertexArrays(1,&cubeVao_); glBindVertexArray(cubeVao_);
     glGenBuffers(1,&cubeVbo_); glBindBuffer(GL_ARRAY_BUFFER,cubeVbo_);
     glBufferData(GL_ARRAY_BUFFER,sizeof(cubeData),cubeData,GL_STATIC_DRAW);
@@ -181,10 +262,13 @@ bool Renderer::initGL(int width, int height){
     glBufferData(GL_ARRAY_BUFFER,sizeof(quadData),quadData,GL_STATIC_DRAW);
     glEnableVertexAttribArray(0); glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,0,nullptr);
     width_=width; height_=height;
-    if(width_>0&&height_>0&&!makeFbos()){return false;}
+    if(width_>0&&height_>0&&!makeFbos()){ LOGE("initGL FBO failed"); return false; }
+    LOGE("initGL FBO ok msaa=%d", msaaSamples_);
     glViewport(0,0,width_,height_); glEnable(GL_DEPTH_TEST);
-    ready_=true; return true;
+    ready_=true; LOGE("initGL ready");
+    return true;
 }
+
 void Renderer::resize(int w,int h){
     if(w==width_&&h==height_) return; width_=w; height_=h;
     if(!ready_) return;
@@ -204,18 +288,18 @@ void Renderer::drawBoxE(const Mat4& vp, const Mat4& model, const float* tint, in
     Mat4 mvp = vp * model;
     glUseProgram(sceneProg_);
     glUniformMatrix4fv(uMvp_,1,GL_FALSE,mvp.m);
-    glUniformMatrix4fv(glGetUniformLocation(sceneProg_,"uModel"),1,GL_FALSE,model.m);
+    glUniformMatrix4fv(uModel_,1,GL_FALSE,model.m);
     glUniform4fv(uTint_,1,tint);
     glUniform3f(uLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
-    glUniform3f(glGetUniformLocation(sceneProg_,"uFog"),gFog[0],gFog[1],gFog[2]);
-    glUniform3f(glGetUniformLocation(sceneProg_,"uSun"),gSun[0],gSun[1],gSun[2]);
-    glUniform1f(glGetUniformLocation(sceneProg_,"uUvScale"),uvScale);
-    glUniform1f(glGetUniformLocation(sceneProg_,"uEmissive"),emissive);
-    glUniform3f(glGetUniformLocation(sceneProg_,"uEmissiveColor"),emColor[0],emColor[1],emColor[2]);
+    glUniform3f(uFog_,gFog[0],gFog[1],gFog[2]);
+    glUniform3f(uSun_,gSun[0],gSun[1],gSun[2]);
+    glUniform1f(uUvScale_,uvScale);
+    glUniform1f(uEmissive_,emissive);
+    glUniform3f(uEmissiveColor_,emColor[0],emColor[1],emColor[2]);
     bool useTex = tex>TEX_NONE && tex<TEX_COUNT && tex_[tex]!=0;
-    glUniform1f(glGetUniformLocation(sceneProg_,"uUseTex"),useTex?1.0f:0.0f);
+    glUniform1f(uUseTex_,useTex?1.0f:0.0f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,useTex?tex_[tex]:0);
-    glUniform1i(glGetUniformLocation(sceneProg_,"uTex"),0);
+    glUniform1i(uTex_,0);
     glBindVertexArray(cubeVao_);
     glDrawArrays(GL_TRIANGLES,0,36);
 }
@@ -223,17 +307,17 @@ void Renderer::drawCyl(const Mat4& vp, const Mat4& model, const float* tint, int
     Mat4 mvp = vp * model;
     glUseProgram(sceneProg_);
     glUniformMatrix4fv(uMvp_,1,GL_FALSE,mvp.m);
-    glUniformMatrix4fv(glGetUniformLocation(sceneProg_,"uModel"),1,GL_FALSE,model.m);
+    glUniformMatrix4fv(uModel_,1,GL_FALSE,model.m);
     glUniform4fv(uTint_,1,tint);
     glUniform3f(uLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
-    glUniform3f(glGetUniformLocation(sceneProg_,"uFog"),gFog[0],gFog[1],gFog[2]);
-    glUniform3f(glGetUniformLocation(sceneProg_,"uSun"),gSun[0],gSun[1],gSun[2]);
-    glUniform1f(glGetUniformLocation(sceneProg_,"uUvScale"),1.0f);
-    glUniform1f(glGetUniformLocation(sceneProg_,"uEmissive"),0.0f);
+    glUniform3f(uFog_,gFog[0],gFog[1],gFog[2]);
+    glUniform3f(uSun_,gSun[0],gSun[1],gSun[2]);
+    glUniform1f(uUvScale_,1.0f);
+    glUniform1f(uEmissive_,0.0f);
     bool useTex = tex>TEX_NONE && tex<TEX_COUNT && tex_[tex]!=0;
-    glUniform1f(glGetUniformLocation(sceneProg_,"uUseTex"),useTex?1.0f:0.0f);
+    glUniform1f(uUseTex_,useTex?1.0f:0.0f);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,useTex?tex_[tex]:0);
-    glUniform1i(glGetUniformLocation(sceneProg_,"uTex"),0);
+    glUniform1i(uTex_,0);
     glBindVertexArray(cylVao_);
     glDrawArrays(GL_TRIANGLES,0,12*12);
 }
@@ -431,8 +515,84 @@ void Renderer::drawPed(const Mat4& vp, const Ped& p, float time){
         float band[4]={0.85f,0.15f,0.15f,1}; drawBox(vp, base*Mat4::translation(0,1.72f+bob,0.1f)*Mat4::scale(0.38f,0.09f,0.3f), band); } // red bandana
     (void)time;
 }
+void Renderer::buildBatches(const World& world){
+    // 0.9.1 static batching: bake every static box into merged meshes grouped by
+    // texture id (own implementation; concept: group-by-material batching as in
+    // Unity's static batching / SRP Batcher documentation). Per-box tint, UV scale
+    // and emissive (constant + night-scaled) are baked into vertex attributes; the
+    // night factor itself stays a per-frame uniform (uNight). Any GL error sets
+    // batchFailed_ and render() falls back to the per-box loop.
+    batchBuilt_=true;
+    if(!batchProg_){ batchFailed_=true; return; }
+    std::vector<float> data[TEX_COUNT];
+    static const float warm[3]={1.0f,0.78f,0.42f};
+    for(const auto& b: world.boxes){
+        int tex = (b.tex>TEX_NONE && b.tex<TEX_COUNT) ? b.tex : TEX_NONE;
+        Mat4 model = Mat4::translation(b.center)*Mat4::rotationY(b.rotY)*Mat4::rotationX(b.rotX)*Mat4::scale(b.size.x,b.size.y,b.size.z);
+        const float* emCol = (b.emissive>0.0f) ? b.color : warm;
+        auto& out = data[tex];
+        for(int i=0;i<36;i++){
+            const float* cv = &cubeData[i*8];
+            float x=cv[0],y=cv[1],z=cv[2];
+            float wx = model.m[0]*x + model.m[4]*y + model.m[8]*z + model.m[12];
+            float wy = model.m[1]*x + model.m[5]*y + model.m[9]*z + model.m[13];
+            float wz = model.m[2]*x + model.m[6]*y + model.m[10]*z + model.m[14];
+            float nx=cv[3],ny=cv[4],nz=cv[5];
+            float wnx = model.m[0]*nx + model.m[4]*ny + model.m[8]*nz;
+            float wny = model.m[1]*nx + model.m[5]*ny + model.m[9]*nz;
+            float wnz = model.m[2]*nx + model.m[6]*ny + model.m[10]*nz;
+            out.push_back(wx); out.push_back(wy); out.push_back(wz);
+            out.push_back(wnx); out.push_back(wny); out.push_back(wnz);
+            out.push_back(cv[6]*b.uvScale); out.push_back(cv[7]*b.uvScale);
+            out.push_back(b.color[0]); out.push_back(b.color[1]); out.push_back(b.color[2]); out.push_back(b.color[3]);
+            out.push_back(b.emissive); out.push_back(b.emissiveNight);
+            out.push_back(emCol[0]); out.push_back(emCol[1]); out.push_back(emCol[2]);
+        }
+    }
+    batches_.clear();
+    for(int t=0;t<TEX_COUNT;t++){
+        if(data[t].empty()) continue;
+        BatchGroup g; g.tex=t; g.count=(int)(data[t].size()/17);
+        glGenVertexArrays(1,&g.vao); glBindVertexArray(g.vao);
+        glGenBuffers(1,&g.vbo); glBindBuffer(GL_ARRAY_BUFFER,g.vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(data[t].size()*sizeof(float)), data[t].data(), GL_STATIC_DRAW);
+        const GLsizei stride = 17*sizeof(float);
+        glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,(void*)0);
+        glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,(void*)(3*sizeof(float)));
+        glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,(void*)(6*sizeof(float)));
+        glEnableVertexAttribArray(3); glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,stride,(void*)(8*sizeof(float)));
+        glEnableVertexAttribArray(4); glVertexAttribPointer(4,2,GL_FLOAT,GL_FALSE,stride,(void*)(12*sizeof(float)));
+        glEnableVertexAttribArray(5); glVertexAttribPointer(5,3,GL_FLOAT,GL_FALSE,stride,(void*)(14*sizeof(float)));
+        batches_.push_back(g);
+    }
+    GLenum err=glGetError();
+    if(err!=GL_NO_ERROR || batches_.empty()){ batchFailed_=true; LOGE("batch build failed err=0x%x, per-box fallback", err); batches_.clear(); return; }
+    LOGE("static batches built: %zu groups, %zu boxes", batches_.size(), world.boxes.size());
+}
+void Renderer::drawBatches(const Mat4& vp, const Vec3& eye){
+    glUseProgram(batchProg_);
+    glUniformMatrix4fv(bVP_,1,GL_FALSE,vp.m);
+    glUniform3f(bLight_,gSunDir[0],gSunDir[1],gSunDir[2]);
+    glUniform3f(bCam_,eye.x,eye.y,eye.z);
+    glUniform3f(bFog_,gFog[0],gFog[1],gFog[2]);
+    glUniform3f(bSun_,gSun[0],gSun[1],gSun[2]);
+    glUniform1f(bNight_,gNight);
+    glUniform1i(bTex_,0);
+    glActiveTexture(GL_TEXTURE0);
+    for(const auto& g: batches_){
+        bool useTex = g.tex>TEX_NONE && g.tex<TEX_COUNT && tex_[g.tex]!=0;
+        glUniform1f(bUseTex_,useTex?1.0f:0.0f);
+        glBindTexture(GL_TEXTURE_2D,useTex?tex_[g.tex]:0);
+        glBindVertexArray(g.vao);
+        glDrawArrays(GL_TRIANGLES,0,g.count);
+    }
+}
 void Renderer::render(const RenderState& st, const World& world, const Skeleton& skel){
     if(!ready_) return;
+    applyPendingQuality(); // 0.9.1: GL-thread application of setQuality() requests
+    frameCount_++;
+    if(frameCount_==1) LOGE("first frame");
+    if(frameCount_>30) upgradeOneTexture(); // progressive 512 upgrade, 1/frame
     gTime=st.time;
     if(width_<=0||height_<=0) return;
     if(!sceneFbo_) { if(!makeFbos()) return; }
@@ -538,8 +698,11 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         }
     }
     Mat4 vp = proj * lookAt(eye,target,{0,1,0});
-    glUseProgram(sceneProg_); glUniform3f(glGetUniformLocation(sceneProg_,"uCam"),eye.x,eye.y,eye.z);
-    for (const auto& b : world.boxes) {
+    glUseProgram(sceneProg_); glUniform3f(uCam_,eye.x,eye.y,eye.z);
+    if(!batchBuilt_ && !batchFailed_) buildBatches(world); // 0.9.1: one-time static batch bake
+    if(!batchFailed_ && !batches_.empty()){
+        drawBatches(vp, eye); // whole static world in <=TEX_COUNT draw calls (fog handles distance)
+    } else for (const auto& b : world.boxes) {
         // 0.9 distance culling for 1:1 HK map: skip small boxes >700m away (ground/water/hills are large, always drawn)
         { float dx=b.center.x-eye.x, dy=b.center.y-eye.y, dz=b.center.z-eye.z;
           float d2=dx*dx+dy*dy+dz*dz;
@@ -556,7 +719,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         float sh[4]={0.02f,0.02f,0.03f,1};
         for (const auto& v : world.vehicles)
             drawBox(vp, Mat4::translation(v.pos.x,0.03f,v.pos.z)*Mat4::rotationY(v.yaw)*Mat4::scale(2.2f,0.02f,4.8f), sh);
-        for (const auto& pd : world.peds) if(pd.alive||pd.down)
+        if(st.npcsEnabled) for (const auto& pd : world.peds) if(pd.alive||pd.down)
             drawBox(vp, Mat4::translation(pd.pos.x,0.03f,pd.pos.z)*Mat4::scale(0.9f,0.02f,0.9f), sh);
         if(!st.driving) drawBox(vp, Mat4::translation(st.playerPos.x,0.03f,st.playerPos.z)*Mat4::scale(0.9f,0.02f,0.9f), sh);
     }
@@ -590,8 +753,8 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         drawBox(vp, m, tint);
     }
     for (const auto& v : world.vehicles) drawVehicle(vp, v);
-    if (world.policeCar.pos.x!=0 || world.policeCar.pos.z!=0) drawVehicle(vp, world.policeCar);
-    for (const auto& p : world.peds) drawPed(vp, p, st.time);
+    if (st.npcsEnabled && (world.policeCar.pos.x!=0 || world.policeCar.pos.z!=0)) drawVehicle(vp, world.policeCar);
+    if (st.npcsEnabled) for (const auto& p : world.peds) drawPed(vp, p, st.time);
     // loot crates (glowing-ish boxes)
     for (const auto& l : world.loots) {
         if(l.taken) continue;
@@ -730,8 +893,10 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
 }
 void Renderer::shutdown(){
     ready_=false;
-    GLuint progs[]={sceneProg_,blurProg_,glassProg_,blitProg_,skyProg_};
-    for(int i=0;i<5;i++) if(progs[i]) glDeleteProgram(progs[i]);
+    GLuint progs[]={sceneProg_,blurProg_,glassProg_,blitProg_,skyProg_,batchProg_};
+    for(int i=0;i<6;i++) if(progs[i]) glDeleteProgram(progs[i]);
+    for(auto& g: batches_){ if(g.vbo) glDeleteBuffers(1,&g.vbo); if(g.vao) glDeleteVertexArrays(1,&g.vao); }
+    batches_.clear(); batchBuilt_=false;
     GLuint texs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,texs);
     glDeleteTextures(TEX_COUNT,tex_);
     GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);

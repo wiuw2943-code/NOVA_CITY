@@ -57,4 +57,10 @@ JNIEXPORT jstring JNICALL Java_com_nova_engine_NativeBridge_nativeExportJson(JNI
 JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeStartMission(JNIEnv* env, jobject, jstring id){
     g_engine.startMission(j2s(env,id));
 }
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetSafeMode(JNIEnv*, jobject, jboolean on){
+    g_engine.setSafeMode(on==JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetNpcsEnabled(JNIEnv*, jobject, jboolean on){
+    g_engine.setNpcsEnabled(on==JNI_TRUE);
+}
 } // extern C

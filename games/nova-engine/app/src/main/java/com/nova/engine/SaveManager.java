@@ -49,6 +49,10 @@ public class SaveManager {
     public boolean gyroSteer=false, gyroInvert=false;
     public boolean showFps=false, invertY=false, invertMove=false;
     public boolean firstPerson=true, glassBlur=true;
+    // 0.9.1: pedestrians/police/hostiles OFF by default while the HK map is being
+    // tested (user request); settings toggle 行人/NPC re-enables. Old saves get the
+    // default via optBoolean below; everything else in the save is untouched.
+    public boolean npcsEnabled=false;
     public String updateUrl="https://example.com/nova/version.json";
     public String buttonLayoutJson=""; // serialized layout, "" = default
 
@@ -87,6 +91,7 @@ public class SaveManager {
             se.put("sensAds",sensAds); se.put("gyroSens",gyroSens); se.put("gyroSensAds",gyroSensAds);
             se.put("joySens",joySens); se.put("joyDeadzone",joyDeadzone); se.put("gyroMode",gyroMode);
             se.put("gyroSteer",gyroSteer); se.put("gyroInvert",gyroInvert);
+            se.put("npcsEnabled",npcsEnabled); // 0.9.1
             o.put("settings",se);
             FileOutputStream fos=new FileOutputStream(file); fos.write(o.toString().getBytes("UTF-8")); fos.close();
         }catch(Exception ignored){}
@@ -139,6 +144,7 @@ public class SaveManager {
                 gyroSensAds=(float)se.optDouble("gyroSensAds",gyroSensAds); joySens=(float)se.optDouble("joySens",joySens);
                 joyDeadzone=(float)se.optDouble("joyDeadzone",joyDeadzone); gyroMode=se.optInt("gyroMode",gyroMode);
                 gyroSteer=se.optBoolean("gyroSteer",gyroSteer); gyroInvert=se.optBoolean("gyroInvert",gyroInvert);
+                npcsEnabled=se.optBoolean("npcsEnabled",npcsEnabled); // 0.9.1, absent in old saves -> stays false
                 if(se.has("buttonLayoutJson")) buttonLayoutJson=se.optString("buttonLayoutJson","");
                 else if(se.has("buttonLayout")&&!se.isNull("buttonLayout")) buttonLayoutJson=se.getJSONObject("buttonLayout").toString(); // web layout import
             }
