@@ -99,6 +99,7 @@ private:
     void buildBatches(const World& world); // GL thread, first render()
     void drawBatches(const Mat4& vp, const Vec3& eye);
     GLuint cubeVao_{0}, cubeVbo_{0}, quadVao_{0}, quadVbo_{0}, cylVao_{0}, cylVbo_{0}, sphVao_{0}, sphVbo_{0}; // 0.9.5 sphere primitive
+    GLuint rboxVao_{0}, rboxVbo_{0}; int rboxCount_{0}; // 0.9.7 rounded/beveled box primitive (user: 方块变圆、边缘圆角)
     GLuint sceneFbo_{0}, sceneTex_{0}, sceneDepth_{0};
     GLuint msaaFbo_{0}, msaaColor_{0}, msaaDepth_{0};
     GLuint blurFbo_{0}, blurTex_{0}, blurFbo2_{0}, blurTex2_{0};

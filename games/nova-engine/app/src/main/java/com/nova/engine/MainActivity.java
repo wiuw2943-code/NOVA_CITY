@@ -53,7 +53,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.6"; public static final int VERSION_CODE=16;
+    public static final String VERSION="0.9.7"; public static final int VERSION_CODE=17;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
@@ -1154,7 +1154,7 @@ public class MainActivity extends Activity {
         final CheckBox npcCb=new CheckBox(this); npcCb.setText("行人/NPC（测试版默认关，测地图时关着更流畅）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.1
         final CheckBox touchCb=new CheckBox(this); touchCb.setText("触控调试（显示指针ID/区域，截图反馈用）"); touchCb.setTextColor(Color.WHITE); touchCb.setChecked(save.touchDebug); subBody.addView(touchCb); // 0.9.4
         // 0.9.6 CGTE engine demo section (dormant modules, default off)
-        subBody.addView(rowText("CGTE Engine 0.9.6 · 引擎演示（通用模块，默认关）"));
+        subBody.addView(rowText("CGTE Engine 0.9.7 · 引擎演示（通用模块，默认关）"));
         final CheckBox terCb=new CheckBox(this); terCb.setText("程序地形测试（种子地形岛，区块流式加载）"); terCb.setTextColor(Color.WHITE); terCb.setChecked(save.demoTerrain); subBody.addView(terCb);
         final CheckBox voxCb=new CheckBox(this); voxCb.setText("方块测试（开火键挖方块，互动键放方块）"); voxCb.setTextColor(Color.WHITE); voxCb.setChecked(save.demoVoxel); subBody.addView(voxCb);
         final CheckBox dbgCb=new CheckBox(this); dbgCb.setText("区块调试显示（金=永久/绿=活跃/黄=半刷新/灰=卸载）"); dbgCb.setTextColor(Color.WHITE); dbgCb.setChecked(save.chunkDebug); subBody.addView(dbgCb);

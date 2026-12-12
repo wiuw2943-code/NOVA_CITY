@@ -1,1 +1,1 @@
-{"apkUrl": "https://example.com/nova/NOVA_ENGINE_0.9.6-debug.apk", "changelog": "CGTE Engine 0.9.6（原 NOVA ENGINE，MIT 开源）：引擎扩展版——程序地形生成（种子地形岛，设置里开「程序地形测试」）、区块分级刷新（永久/活跃/半刷新/卸载，离开停、回来重启，调试显示看颜色）、方块系统（「方块测试」开火挖方块、互动放方块）。香港游戏本体不变，覆盖安装存档自动保留。", "version": "0.9.6", "versionCode": 16}
+{"apkUrl": "https://example.com/nova/NOVA_ENGINE_0.9.7-debug.apk", "changelog": "CGTE Engine 0.9.7（原 NOVA ENGINE，MIT 开源）：圆角版——方块边缘变圆（建筑/车辆/道具圆角网格，碰撞不变）、绘画感手绘贴图与细腻细节、人物改成真实比例（约7.5头身，圆润四肢）、街灯减少、蔚蓝天空（默认上午）。覆盖安装存档自动保留。", "version": "0.9.7", "versionCode": 17}

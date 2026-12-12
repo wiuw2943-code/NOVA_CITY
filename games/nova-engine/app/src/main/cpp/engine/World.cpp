@@ -278,7 +278,7 @@ void World::build() {
     trafficLights.push_back({8,0,-538}); trafficLights.push_back({-8,0,538});
     trafficLights.push_back({8,0,-842}); trafficLights.push_back({-592,0,-842});
     // lamps along detailed roads
-    for(float x=-240;x<=240;x+=40){ lamps.push_back({x,4.5f,-534}); lamps.push_back({x,4.5f,534});
+    for(float x=-240;x<=240;x+=80){ lamps.push_back({x,4.5f,-534}); lamps.push_back({x,4.5f,534}); // 0.9.7: lamp spacing doubled (fewer street lights)
         box({x,2.2f,-534}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({x,4.5f,-534}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false);
         box({x,2.2f,534}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({x,4.5f,534}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false); }
     // 0.9.5: removed duplicate Nathan Rd lamps at x=+-8 (they overlapped the
@@ -502,6 +502,17 @@ void World::build() {
     for(int i=0;i<24;i++){ float x=-200+rnd()*400; bush(x, -570-rnd()*90, 0.7f+rnd()*0.5f); }
     for(int i=0;i<120;i++){ float x=-500+rnd()*1000, z=(rnd()<0.5f? -520-rnd()*140 : 520+rnd()*140);
         box({x,0.22f,z}, {0.5f,0.45f,0.5f}, 0.2f,0.48f,0.22f, false); } // grass tufts (no collider)
+    // 0.9.7 wilderness-survival style natural detail (style concepts only, from
+    // open-source survival/open-world games: rounded rocks, soft vegetation,
+    // painterly outdoor forms; all original procedural boxes -> rounded in the
+    // 0.9.7 batch bake). Visual only (no colliders), kept off roads/doors.
+    for(int i=0;i<26;i++){ float x=40+rnd()*420, z=880+rnd()*300; float s=0.6f+rnd()*1.6f; // Peak slopes
+        box({x,s*0.28f,z}, {s,s*0.55f,s*0.8f}, 0.52f,0.52f,0.5f, false); }
+    for(int i=0;i<20;i++){ float x=360+rnd()*320, z=-1460+rnd()*220; float s=0.6f+rnd()*1.5f; // Lion Rock foot
+        box({x,s*0.28f,z}, {s,s*0.55f,s*0.8f}, 0.5f,0.5f,0.48f, false); }
+    for(int i=0;i<18;i++){ float x=-520+rnd()*1040, z=(i%2? -560-rnd()*30 : 560+rnd()*30); float s=0.4f+rnd()*0.7f; // harbour-edge rocks
+        box({x,s*0.25f,z}, {s,s*0.5f,s*0.75f}, 0.55f,0.54f,0.5f, false); }
+    for(int i=0;i<24;i++){ float x=60+rnd()*380, z=900+rnd()*260; bush(x,z,0.9f+rnd()*0.7f); } // Peak shrubs
     for(float x=-300;x<=300;x+=50){ // promenade planters with shrubs (bridge corridor clear)
         if(std::abs(x)<10) continue;
         box({x,0.3f,-530}, {2.2f,0.6f,1.0f}, 0.55f,0.5f,0.45f); bush(x,-530,1.1f);
@@ -624,7 +635,7 @@ void World::build() {
         addCar(120,540.5f,1.5708f,"pickup","皮卡",0.25f,0.45f,0.7f,40);
         addCar(-45,-845.5f,1.5708f,"taxi","的士",0.78f,0.07f,0.07f,46);
         // extra lamps on Nathan Road so the spawn street reads lit at night
-        for (float z=-570; z>=-740; z-=42) {
+        for (float z=-570; z>=-740; z-=84) { // 0.9.7: Nathan Rd lamps halved (fewer street lights)
             lamps.push_back({-8.5f,4.5f,z}); lamps.push_back({8.5f,4.5f,z-21});
             box({-8.5f,2.2f,z},{0.18f,4.4f,0.18f},0.3f,0.3f,0.32f); box({-8.5f,4.5f,z},{0.5f,0.25f,0.5f},1.0f,0.95f,0.7f,false);
             box({8.5f,2.2f,z-21},{0.18f,4.4f,0.18f},0.3f,0.3f,0.32f); box({8.5f,4.5f,z-21},{0.5f,0.25f,0.5f},1.0f,0.95f,0.7f,false);

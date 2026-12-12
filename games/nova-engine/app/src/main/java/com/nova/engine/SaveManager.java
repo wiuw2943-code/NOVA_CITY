@@ -25,7 +25,7 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=16;
+    public int saveVersion=17;
     public boolean touchDebug=false; // 0.9.4: on-screen touch pointer debug readout
     // 0.9.6 CGTE engine demos (dormant modules; absent in old saves -> all off)
     public boolean demoTerrain=false, demoVoxel=false, chunkDebug=false;
@@ -183,7 +183,7 @@ public class SaveManager {
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=16; // 0.9.6 CGTE: demo toggles added (default off); everything else preserved
+            saveVersion=17; // 0.9.7: visual-only update (rounded/painterly/proportions/sky/lamps); no new fields, everything preserved
             return true;
         }catch(Exception e){ return false; }
     }

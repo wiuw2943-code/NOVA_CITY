@@ -106,7 +106,7 @@ private:
     float missionTimer_{0}; int collectCount_{0};
     int promptCode_{0}; // 0 none 1 door-open 2 door-close 3 car 4 loot 5 driving
     float policeCd_{0};
-    float dayTime_{18.0f}; bool rain_{false}; float weatherT_{90}; // 0.8: sunset default (cover-matching golden hour)
+    float dayTime_{10.0f}; bool rain_{false}; float weatherT_{90}; // 0.9.7: azure morning default (user: 真正天空的蔚蓝色； cover art unchanged)
     std::string pendingShop_; std::string soundEvent_;
     float crashVol_{0.6f}; // 0.9.5 crash loudness 0..1 from impact speed (Java scales sndCrash)
     float outfit_[3]{0.12f,0.62f,0.78f}; int carColorIdx_{-1}; int carUpgrade_{0};

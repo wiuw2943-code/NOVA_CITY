@@ -33,7 +33,7 @@ private:
     std::vector<Bone> bones_;
     float blend_{0};      // 0 idle .. 1 locomotion
     float airBlend_{0};   // 0 ground .. 1 airborne
-    float pelvisY_{0.95f}; // 0.9.4 smoothed pelvis height by stance
+    float pelvisY_{0.97f}; // 0.9.4 smoothed pelvis height by stance (0.9.7: 0.97 for realistic proportions)
     float stanceBlend_{0}; // 0 stand .. 1 stance pose
     int idx(const char* n) const;
     void setRot(const char* n, float rx, float ry, float rz);
