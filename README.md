@@ -9,7 +9,8 @@
 | `games/extraction-web/` | 《撤离行动 / EXTRACTION》网页版 | HTML/JS + Three.js，第一人称搜打撤，安卓 WebView 外壳 |
 | `games/extraction-native-java/` | 《撤离行动》原生 Java 版 | Java + OpenGL ES 2.0 自写引擎，GTA 式开放世界街区 |
 | `games/nova-engine/` | NOVA ENGINE | C++17 + NDK + OpenGL ES 3.0 原生引擎（渲染/物理/骨骼动画/液态玻璃 UI），含 0.2 原始工程存档 |
-| `games/nova-os-phone/` | NOVA OS 手机 | HTML/CSS/JS 仿桌面系统，安卓 WebView 外壳 |
+| `games/wei-gang-feng-yun/` | 《维港风云》1.0.0 | CGTE 引擎正式版游戏，香港开放世界+剧情多结局 |
+| `games/nova-os-phone/` | NOVA OS 手机 0.1.8 | HTML/CSS/JS 内置小系统，安卓 WebView 外壳，液态玻璃+组件中心+自绘 SVG 图标 |
 
 每个子目录内有中文 README，含玩法、版本历史和构建方法。
 
@@ -23,7 +24,7 @@
 
 - 程序化纹理/音效均由代码生成，无第三方素材；`three.min.js` 为 Three.js（MIT，https://threejs.org）
 - 适配参考机：华为 Nova 7 Pro（麒麟 985，1080×2340）
-- 这是 2026 年 11 月的源码快照，后续版本（游戏 1.0.0、NOVA OS 0.1.8 等）未包含在内
+- 版本按从老到新逐个提交：引擎 0.7→0.9.9、游戏《维港风云》1.0.0、手机 NOVA OS 0.1.6→0.1.8；0.9.9.1 无源码备份包跳过（其修复已含在 1.0.0）
 
 ## 许可证
 
