@@ -4,7 +4,7 @@ android {
     namespace 'com.nova.os'
     compileSdk 34
     buildToolsVersion '34.0.0'
-    defaultConfig { applicationId 'com.nova.os'; minSdk 23; targetSdk 33; versionCode 7; versionName '0.1.6' }
+    defaultConfig { applicationId 'com.nova.os'; minSdk 23; targetSdk 33; versionCode 8; versionName '0.1.7' }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
