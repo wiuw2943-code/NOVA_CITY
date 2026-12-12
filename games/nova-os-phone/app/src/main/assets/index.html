@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#080d20">
-<title>NOVA OS 0.1.5 · 通知与媒体增强版</title>
+<title>NOVA OS 0.1.6 · 通知与媒体增强版</title>
 <style>
 :root{
   --bg:#080d20;--glass:rgba(20,29,60,.72);--line:rgba(164,190,255,.22);
@@ -86,10 +86,40 @@ button:active{transform:scale(.97);background:rgba(255,255,255,.12)}
 }
 .app span:last-child{font-size:12px;color:#edf0ff;white-space:nowrap}
 .dock{
-  position:sticky;bottom:2px;margin:24px auto 0;max-width:420px;
-  background:rgba(17,24,49,.72);border:1px solid var(--line);
-  border-radius:25px;padding:13px 18px;display:flex;justify-content:space-around;
+  position:sticky;bottom:2px;margin:14px auto 0;max-width:420px;z-index:5;
+  border-radius:28px;padding:13px 18px;display:flex;justify-content:space-around;
+  /* 液态玻璃：半透明渐变兜底（不支持 backdrop-filter 时也成立） */
+  background:linear-gradient(160deg,rgba(255,255,255,.22),rgba(255,255,255,.06) 42%,rgba(120,150,255,.10) 78%,rgba(255,255,255,.14));
+  border:1px solid rgba(255,255,255,.38);
+  box-shadow:0 18px 44px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(255,255,255,.14),inset 1px 0 0 rgba(255,255,255,.18),inset -1px 0 0 rgba(255,255,255,.10);
+  -webkit-backdrop-filter:blur(18px) saturate(160%);
+  backdrop-filter:blur(18px) saturate(160%);
 }
+.dock:before{
+  content:"";position:absolute;inset:1px 10px auto;height:42%;border-radius:24px 24px 60px 60px;
+  background:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0));
+  pointer-events:none;
+}
+.dock .app{position:relative;z-index:1}
+/* 桌面分页横滑 */
+.pager{
+  display:flex;overflow-x:auto;overflow-y:hidden;margin:22px -18px 0;padding:0 18px;
+  scroll-snap-type:x mandatory;scrollbar-width:none;
+  -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+  touch-action:pan-x pan-y;
+}
+.pager::-webkit-scrollbar{display:none}
+.page{
+  flex:0 0 100%;scroll-snap-align:start;scroll-snap-stop:always;
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:20px 12px;align-content:start;padding:2px 0 6px;
+}
+.page-dots{display:flex;justify-content:center;gap:7px;margin:12px 0 2px}
+.page-dots i{
+  width:7px;height:7px;border-radius:99px;background:rgba(255,255,255,.30);
+  transition:width .2s,background .2s;
+}
+.page-dots i.on{width:20px;background:#fff}
 .panel{
   position:fixed;z-index:10;inset:8px 8px auto;max-height:88dvh;
   overflow:auto;border:1px solid var(--line);border-radius:28px;
@@ -162,7 +192,7 @@ button:active{transform:scale(.97);background:rgba(255,255,255,.12)}
 .typing-feedback.typing{color:var(--muted);font-style:italic}
 
 
-/* NOVA OS 0.1.5: notification, media and lock UI */
+/* NOVA OS 0.1.6: notification, media and lock UI */
 .status-actions{display:flex;align-items:center;gap:14px}
 .status-actions button{border:0;background:transparent;padding:2px 4px;font-size:18px}
 .status-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--line);border-radius:99px;background:#ffffff08;font-size:12px;color:var(--muted)}
@@ -231,7 +261,8 @@ button:active{transform:scale(.97);background:rgba(255,255,255,.12)}
     <div id="typingFeedback" class="typing-feedback"></div>
   </div>
 
-  <div class="apps" id="apps"></div>
+  <div class="pager" id="pager" aria-label="桌面分页，左右滑动翻页"></div>
+  <div class="page-dots" id="pageDots" aria-hidden="true"></div>
   <div class="dock" id="dock"></div>
   <div class="bottomline"></div>
 </main>
@@ -288,9 +319,36 @@ function icon(a){
   return `<span class="app-icon" style="--c1:${a[2]};--c2:${a[3]}">${a[1]}</span><span>${a[0]}</span>`;
 }
 
-document.getElementById('apps').innerHTML = appList.map(a =>
-  `<button class="app" onclick="launch('${a[4]}')">${icon(a)}</button>`
+const PAGE_SIZE = 12;
+const pager = document.getElementById('pager');
+const pageDots = document.getElementById('pageDots');
+let pageCount = Math.ceil(appList.length / PAGE_SIZE);
+pager.innerHTML = Array.from({length: pageCount}, (_, pi) =>
+  `<div class="page">` + appList.slice(pi * PAGE_SIZE, (pi + 1) * PAGE_SIZE).map(a =>
+    `<button class="app" onclick="launch('${a[4]}')">${icon(a)}</button>`
+  ).join('') + `</div>`
 ).join('');
+pageDots.innerHTML = Array.from({length: pageCount}, (_, i) =>
+  `<i class="${i === 0 ? 'on' : ''}"></i>`).join('');
+let dotTick = false;
+pager.addEventListener('scroll', () => {
+  if (dotTick) return; dotTick = true;
+  requestAnimationFrame(() => {
+    dotTick = false;
+    let idx = Math.round(pager.scrollLeft / pager.clientWidth);
+    idx = Math.max(0, Math.min(pageCount - 1, idx));
+    pageDots.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i === idx));
+  });
+}, {passive: true});
+/* 横滑与点击/长按不冲突：滑动超过阈值后吞掉随后的 click */
+let swipeX = null, swipeMoved = false;
+pager.addEventListener('pointerdown', e => { swipeX = e.clientX; swipeMoved = false; }, {passive: true});
+pager.addEventListener('pointermove', e => {
+  if (swipeX !== null && Math.abs(e.clientX - swipeX) > 10) swipeMoved = true;
+}, {passive: true});
+pager.addEventListener('click', e => {
+  if (swipeMoved) { e.preventDefault(); e.stopPropagation(); swipeMoved = false; }
+}, true);
 
 document.getElementById('dock').innerHTML = ['browser','notes','gallery','settings'].map(id => {
   let a = appList.find(x => x[4] === id);
@@ -478,7 +536,7 @@ function content(id){
   if(id === 'about'){
     return `<div class="big-icon">✦</div>
     <h2 style="text-align:center;letter-spacing:3px">NOVA OS</h2>
-    <p style="text-align:center">版本 0.1.5 · 通知与媒体增强版</p>
+    <p style="text-align:center">版本 0.1.6 · 通知与媒体增强版</p>
     <p class="muted">一个探索全新移动体验的开源概念项目。目标平台：Android。计划底层：Android Open Source Project（AOSP）。</p>
     <div class="row"><span>系统状态</span><span>原型运行中</span></div>
     <div class="row"><span>开源许可证</span><span>MIT</span></div>
@@ -590,7 +648,7 @@ function content(id){
     return `<div class="big-icon">◇</div><h3>隐私中心</h3><p class="muted">NOVA 当前把备忘录、任务和日程保存在应用本地存储中。卸载应用或清除应用数据可能会删除这些内容。不要在共享设备中保存密码或敏感信息。</p><div class="row"><span>网络</span><span>仅在打开网页/天气时访问外部网站</span></div><div class="row"><span>文件访问</span><span>通过 Android 系统选择器授权</span></div><button onclick="exportLocalData()">导出本地数据备份</button><button onclick="clearLocalData()" style="margin-top:8px">清除 NOVA 本地数据</button>`;
   }
   if(id === 'opensource'){
-    return `<div class="big-icon">⌘</div><h3 style="text-align:center">NOVA OS · 开源项目</h3><p class="muted">本项目是 Android WebView 桌面概念原型，不是独立操作系统或 AOSP ROM。项目使用 MIT License；请随源码保留 LICENSE 文件，并在发布时说明你修改过的部分。</p><div class="row"><span>版本</span><span>0.1.5 Notification & Media Update</span></div><div class="row"><span>许可证</span><span>MIT</span></div><div class="row"><span>贡献建议</span><span>提交问题、修复和测试记录</span></div><button onclick="exportLocalData()">导出本地数据备份</button>`;
+    return `<div class="big-icon">⌘</div><h3 style="text-align:center">NOVA OS · 开源项目</h3><p class="muted">本项目是 Android WebView 桌面概念原型，不是独立操作系统或 AOSP ROM。项目使用 MIT License；请随源码保留 LICENSE 文件，并在发布时说明你修改过的部分。</p><div class="row"><span>版本</span><span>0.1.6 Notification & Media Update</span></div><div class="row"><span>许可证</span><span>MIT</span></div><div class="row"><span>贡献建议</span><span>提交问题、修复和测试记录</span></div><button onclick="exportLocalData()">导出本地数据备份</button>`;
   }
   return `<div class="widget"><h3>${titles[id]||'NOVA'}</h3>
     <p class="muted">功能原型正在搭建中，后续版本将继续完善。</p></div>`;
@@ -626,7 +684,7 @@ function stopwatchStop(){if(!swInterval)return;swElapsed+=Date.now()-swStarted;c
 function stopwatchReset(){stopwatchStop();swElapsed=0;updateStopwatch();}
 function countdownStart(){countdownStop();const n=Math.max(1,Math.min(999,Number(document.getElementById('countdownMinutes').value)||1));countdownRemaining=n*60;const tick=()=>{countdownRemaining--;const e=document.getElementById('countdownDisplay');if(e)e.textContent=countdownRemaining>0?`剩余 ${Math.floor(countdownRemaining/60)}分 ${countdownRemaining%60}秒`:'倒计时结束！';if(countdownRemaining<=0){clearInterval(countdownInterval);countdownInterval=null;toast('倒计时结束！');}};const e=document.getElementById('countdownDisplay');if(e)e.textContent=`剩余 ${n} 分钟`;countdownInterval=setInterval(tick,1000);}
 function countdownStop(){if(countdownInterval)clearInterval(countdownInterval);countdownInterval=null;const e=document.getElementById('countdownDisplay');if(e)e.textContent='倒计时已停止';}
-function exportLocalData(){const data={version:'0.1.5',exportedAt:new Date().toISOString(),note:{title:localStorage.getItem('nova-note-title')||'',text:localStorage.getItem('nova-note-text')||''},tasks:getTasks(),events:getEvents(),theme:localStorage.getItem('nova-theme')};exportTextFile('NOVA-local-backup.json',JSON.stringify(data,null,2));toast('已导出本地备份');}
+function exportLocalData(){const data={version:'0.1.6',exportedAt:new Date().toISOString(),note:{title:localStorage.getItem('nova-note-title')||'',text:localStorage.getItem('nova-note-text')||''},tasks:getTasks(),events:getEvents(),theme:localStorage.getItem('nova-theme')};exportTextFile('NOVA-local-backup.json',JSON.stringify(data,null,2));toast('已导出本地备份');}
 function clearLocalData(){if(!confirm('这会删除 NOVA 保存的备忘录、任务、日程和主题。确定继续吗？'))return;['nova-note-title','nova-note-text','nova-tasks','nova-events','nova-theme','nova-notifications'].forEach(k=>localStorage.removeItem(k));toast('本地数据已清除');closePanel();}
 
 function openBrowserUrl(preset){
