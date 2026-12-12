@@ -18,27 +18,25 @@ void Skeleton::buildHumanoid() {
         bones_.push_back(bone); return (int)bones_.size() - 1;
     };
     float skinR=0.88f,skinG=0.69f,skinB=0.52f;
-    // 0.9.7 realistic human proportions (~1.79m tall, ~7.6 heads; user: 人物要像
-    // 真正的人物一样，比例要对）. Measured layout (metres from ground):
-    // ankle 0.09, knee 0.49, hip 0.92, pelvis centre 0.97, shoulder 1.47,
-    // neck 1.49-1.57, head centre 1.67 (head 0.155w x 0.235h x 0.19d), top 1.79.
-    // Arms: shoulder 1.47, elbow 1.17, wrist 0.90, fingertips ~0.73 (mid-thigh).
-    int pelvis = add("pelvis", -1, {0,0.97f,0}, {0.34f,0.18f,0.22f}, {0,0,0}, 0.12f,0.19f,0.31f);
-    int spine  = add("spine", pelvis, {0,0.12f,0}, {0.42f,0.46f,0.24f}, {0,0.19f,0}, 0.12f,0.62f,0.78f);
-    int neck   = add("neck", spine, {0,0.40f,0}, {0.09f,0.09f,0.09f}, {0,0.03f,0}, skinR,skinG,skinB);
-    add("head", neck, {0,0.08f,0}, {0.155f,0.235f,0.19f}, {0,0.10f,0}, skinR,skinG,skinB);
-    int armL = add("armL", spine, {-0.24f,0.38f,0}, {0.09f,0.30f,0.10f}, {0,-0.14f,0}, skinR,skinG,skinB);
-    int foreL = add("foreL", armL, {0,-0.30f,0}, {0.08f,0.27f,0.09f}, {0,-0.125f,0}, skinR,skinG,skinB);
-    add("handL", foreL, {0,-0.27f,0}, {0.07f,0.17f,0.03f}, {0,-0.07f,0}, skinR,skinG,skinB);
-    int armR = add("armR", spine, {0.24f,0.38f,0}, {0.09f,0.30f,0.10f}, {0,-0.14f,0}, skinR,skinG,skinB);
-    int foreR = add("foreR", armR, {0,-0.30f,0}, {0.08f,0.27f,0.09f}, {0,-0.125f,0}, skinR,skinG,skinB);
-    add("handR", foreR, {0,-0.27f,0}, {0.07f,0.17f,0.03f}, {0,-0.07f,0}, skinR,skinG,skinB);
-    int legL = add("legL", pelvis, {-0.10f,-0.05f,0}, {0.14f,0.43f,0.15f}, {0,-0.20f,0}, 0.12f,0.19f,0.31f);
-    int shinL = add("shinL", legL, {0,-0.43f,0}, {0.11f,0.40f,0.12f}, {0,-0.19f,0}, 0.12f,0.19f,0.31f);
-    add("footL", shinL, {0,-0.40f,0}, {0.09f,0.07f,0.24f}, {0,-0.035f,0.05f}, 0.10f,0.10f,0.12f);
-    int legR = add("legR", pelvis, {0.10f,-0.05f,0}, {0.14f,0.43f,0.15f}, {0,-0.20f,0}, 0.12f,0.19f,0.31f);
-    int shinR = add("shinR", legR, {0,-0.43f,0}, {0.11f,0.40f,0.12f}, {0,-0.19f,0}, 0.12f,0.19f,0.31f);
-    add("footR", shinR, {0,-0.40f,0}, {0.09f,0.07f,0.24f}, {0,-0.035f,0.05f}, 0.10f,0.10f,0.12f);
+    // 0.9.9 BLOCKY proportions (Minecraft pivot; supersedes 0.9.7 realistic):
+    // cubic head (0.5m), box torso/arms/legs, total height ~1.8m so eye height
+    // and collision stay consistent. Original proportions/colours.
+    int pelvis = add("pelvis", -1, {0,0.85f,0}, {0.5f,0.15f,0.28f}, {0,0,0}, 0.12f,0.19f,0.31f);
+    int spine  = add("spine", pelvis, {0,0.08f,0}, {0.55f,0.62f,0.30f}, {0,0.24f,0}, 0.12f,0.62f,0.78f);
+    int neck   = add("neck", spine, {0,0.47f,0}, {0.12f,0.06f,0.12f}, {0,0.02f,0}, skinR,skinG,skinB);
+    add("head", neck, {0,0.05f,0}, {0.5f,0.5f,0.5f}, {0,0.27f,0}, skinR,skinG,skinB);
+    int armL = add("armL", spine, {-0.36f,0.48f,0}, {0.16f,0.34f,0.18f}, {0,-0.16f,0}, skinR,skinG,skinB);
+    int foreL = add("foreL", armL, {0,-0.34f,0}, {0.15f,0.30f,0.17f}, {0,-0.14f,0}, skinR,skinG,skinB);
+    add("handL", foreL, {0,-0.30f,0}, {0.15f,0.14f,0.17f}, {0,-0.06f,0}, skinR,skinG,skinB);
+    int armR = add("armR", spine, {0.36f,0.48f,0}, {0.16f,0.34f,0.18f}, {0,-0.16f,0}, skinR,skinG,skinB);
+    int foreR = add("foreR", armR, {0,-0.34f,0}, {0.15f,0.30f,0.17f}, {0,-0.14f,0}, skinR,skinG,skinB);
+    add("handR", foreR, {0,-0.30f,0}, {0.15f,0.14f,0.17f}, {0,-0.06f,0}, skinR,skinG,skinB);
+    int legL = add("legL", pelvis, {-0.13f,-0.05f,0}, {0.22f,0.40f,0.24f}, {0,-0.18f,0}, 0.12f,0.19f,0.31f);
+    int shinL = add("shinL", legL, {0,-0.40f,0}, {0.20f,0.36f,0.22f}, {0,-0.17f,0}, 0.12f,0.19f,0.31f);
+    add("footL", shinL, {0,-0.36f,0}, {0.20f,0.08f,0.28f}, {0,-0.04f,0.03f}, 0.10f,0.10f,0.12f);
+    int legR = add("legR", pelvis, {0.13f,-0.05f,0}, {0.22f,0.40f,0.24f}, {0,-0.18f,0}, 0.12f,0.19f,0.31f);
+    int shinR = add("shinR", legR, {0,-0.40f,0}, {0.20f,0.36f,0.22f}, {0,-0.17f,0}, 0.12f,0.19f,0.31f);
+    add("footR", shinR, {0,-0.36f,0}, {0.20f,0.08f,0.28f}, {0,-0.04f,0.03f}, 0.10f,0.10f,0.12f);
 }
 void Skeleton::setOutfit(float r, float g, float b) {
     for (auto& bone : bones_) {

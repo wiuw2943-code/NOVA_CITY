@@ -14,7 +14,16 @@
 #include <vector>
 #include <unordered_map>
 namespace nova {
-enum BlockType : uint8_t { BLK_AIR = 0, BLK_GRASS, BLK_DIRT, BLK_STONE, BLK_WOOD, BLK_LEAVES, BLK_SAND, BLK_PLANK, BLK_GLASS };
+// 0.9.9 block palette (1.12-inspired concepts, all-original colours/textures).
+// Ids match Crafting.h item ids. 11 is 木棍 (item only, never a block).
+enum BlockType : uint8_t { BLK_AIR = 0, BLK_GRASS = 1, BLK_DIRT = 2, BLK_STONE = 3, BLK_WOOD = 4, BLK_LEAVES = 5, BLK_SAND = 6, BLK_PLANK = 7, BLK_GLASS = 8, BLK_BRICK = 9, BLK_BEDROCK = 10,
+    BLK_COBBLE = 12, BLK_GRAVEL = 13, BLK_SANDSTONE = 14, BLK_STONEBRICK = 15,
+    BLK_WOOL = 16, BLK_WOOL_RED = 17, BLK_WOOL_BLUE = 18, BLK_WOOL_YELLOW = 19, BLK_WOOL_GREEN = 20,
+    BLK_CONCRETE = 21, BLK_WATER = 22, BLK_TORCH = 23, BLK_LADDER = 24, BLK_FENCE = 25, BLK_DOOR = 26,
+    BLK_COAL_ORE = 27, BLK_IRON_ORE = 28, BLK_GOLD_ORE = 29, BLK_DIAMOND_ORE = 30,
+    BLK_TABLE = 31, BLK_FURNACE = 32, BLK_CHEST = 33, BLK_BED = 34, BLK_ENCHANT = 35, BLK_OBSIDIAN = 36, BLK_FLOWER = 37 };
+// Non-solid blocks: no collision, not "ground" (water/flower/torch/ladder).
+inline bool blockSolid(uint8_t t) { return t != BLK_AIR && t != BLK_WATER && t != BLK_FLOWER && t != BLK_TORCH && t != BLK_LADDER; }
 struct VoxelHit { bool hit{false}; int bx, by, bz; int nx, ny, nz; float dist{0}; };
 class VoxelWorld {
 public:
@@ -27,6 +36,9 @@ public:
     void setOrigin(float ox, float oz) { ox_ = ox; oz_ = oz; }
     float originX() const { return ox_; } float originZ() const { return oz_; }
     void generateEmpty(int chunksX, int chunksZ);
+    // 0.9.9 flat test world: bedrock/stone/dirt/grass layers (top at y=4),
+    // so digging works and y=0 bedrock is the unbreakable dig limit.
+    void generateFlat(int chunksX, int chunksZ);
     bool generated() const { return generated_; }
     uint8_t get(int bx, int by, int bz) const;           // block coords, origin at demo centre chunk corner
     void set(int bx, int by, int bz, uint8_t t);

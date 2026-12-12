@@ -81,4 +81,56 @@ JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetPhoneOut(JNIEn
 JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetDemoMode(JNIEnv*, jobject, jint mode, jboolean chunkDebug){
     g_engine.setDemoMode((int)mode, chunkDebug==JNI_TRUE);
 }
+// 0.9.9 glTF: asset bytes from Java (AssetManager). auxNames/auxData carry
+// external .bin/.png files referenced by .gltf documents.
+static std::vector<uint8_t> jbytes(JNIEnv* env, jbyteArray arr){
+    std::vector<uint8_t> out;
+    if(!arr) return out;
+    jsize n=env->GetArrayLength(arr);
+    if(n<=0) return out;
+    out.resize((size_t)n);
+    env->GetByteArrayRegion(arr,0,n,reinterpret_cast<jbyte*>(out.data()));
+    return out;
+}
+JNIEXPORT jboolean JNICALL Java_com_nova_engine_NativeBridge_nativeLoadGltf(JNIEnv* env, jobject, jstring name, jbyteArray main, jobjectArray auxNames, jobjectArray auxData){
+    std::unordered_map<std::string,std::vector<uint8_t>> aux;
+    if(auxNames&&auxData){
+        jsize n=env->GetArrayLength(auxNames);
+        for(jsize i=0;i<n;i++){
+            auto nm=(jstring)env->GetObjectArrayElement(auxNames,i);
+            auto dt=(jbyteArray)env->GetObjectArrayElement(auxData,i);
+            aux[j2s(env,nm)]=jbytes(env,dt);
+            if(nm) env->DeleteLocalRef(nm);
+            if(dt) env->DeleteLocalRef(dt);
+        }
+    }
+    return g_engine.loadGltfModel(j2s(env,name), jbytes(env,main), aux) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetWorldMode(JNIEnv*, jobject, jint mode){
+    g_engine.setWorldMode((int)mode);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetGameMode(JNIEnv*, jobject, jint mode){
+    g_engine.setGameMode((int)mode);
+}
+JNIEXPORT jboolean JNICALL Java_com_nova_engine_NativeBridge_nativeNetHost(JNIEnv* env, jobject, jstring name){
+    return g_engine.netHost(j2s(env,name)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_com_nova_engine_NativeBridge_nativeNetJoin(JNIEnv* env, jobject, jstring ip, jstring name){
+    return g_engine.netJoin(j2s(env,ip), j2s(env,name)) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeNetLeave(JNIEnv*, jobject){
+    g_engine.netLeave();
+}
+JNIEXPORT jstring JNICALL Java_com_nova_engine_NativeBridge_nativeNetStatus(JNIEnv* env, jobject){
+    return env->NewStringUTF(g_engine.netStatus().c_str());
+}
+JNIEXPORT jstring JNICALL Java_com_nova_engine_NativeBridge_nativeNetDiscover(JNIEnv* env, jobject){
+    return env->NewStringUTF(g_engine.netDiscover().c_str());
+}
+JNIEXPORT jstring JNICALL Java_com_nova_engine_NativeBridge_nativeNetLocalIp(JNIEnv* env, jobject){
+    return env->NewStringUTF(g_engine.netLocalIp().c_str());
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetGltfEnabled(JNIEnv*, jobject, jboolean on){
+    g_engine.setGltfEnabled(on==JNI_TRUE);
+}
 } // extern C

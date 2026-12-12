@@ -111,6 +111,13 @@ struct Ped {
     int team{0};            // 0.9.8 arena: 0 = team A / neutral, 1 = team B target
     bool steveStyle{false}; // 0.9.8 arena: blue-shirt blocky-man target (original procedural homage)
 };
+// 0.9.9 mobs (original blocky animals/hostiles, Minecraft-inspired concepts).
+// kind: 0 pig, 1 cow, 2 sheep (passive), 3 zombie-like, 4 skeleton-like (hostile).
+struct Mob {
+    Vec3 pos; float yaw{0}; float hp{10}; int kind{0}; bool alive{true};
+    float walkPhase{0}; float tx{0}, tz{0}; float retarget{0}; float atkCd{0};
+    float hurtT{0}; // red flash timer
+};
 struct Loot {
     Vec3 pos; bool taken{false};
     std::string name; int value{500}; float w{1}; int gw{1}, gh{1}, rarity{0}; std::string icon{"📦"};
@@ -134,6 +141,7 @@ public:
     // cover (user: too many houses, they block the view). The Hong Kong world
     // stays in source as buildHongKong() (dormant, not default) so nothing is lost.
     bool arenaMode{true};
+    bool flatMode{false}; // 0.9.9 平地测试： flat voxel ground only, no buildings (Minecraft-like test world)
     int houseCount{0};            // house/building objects in CURRENT build (test_098 compares modes)
     Vec3 spawnA{0,0,-42};         // arena team-A spawn (open ground, faces central building)
     Vec3 spawnB{0,0,42};          // arena team-B spawn (mirrored)
@@ -141,14 +149,18 @@ public:
     void build();
     void buildHongKong();
     void buildArena();
+    void buildFlat(); // 0.9.9 flat test world (visual backdrop only; voxel ground is the real terrain)
     void simpleHouse(float x,float z,float w,float d,float h,float r,float g,float b,bool withDoor,const char* name);
     void centralBuilding();
     void update(float dt);
     std::vector<AABB> colliders(bool includeCar) const;
+    std::vector<AABB> extraColliders; // 0.9.9: glTF instance AABBs (registered by Engine)
+    std::vector<AABB> boundsColliders; // 0.9.9: invisible world bounds (flat test world perimeter)
     std::vector<StaticBox> boxes;
     std::vector<Door> doors;
     std::vector<Vehicle> vehicles;
     std::vector<Ped> peds;
+    std::vector<Mob> mobs; // 0.9.9 flat-world animals + night hostiles
     std::vector<Loot> loots;
     std::vector<ShopZone> shops;
     std::vector<Vec3> lamps;
