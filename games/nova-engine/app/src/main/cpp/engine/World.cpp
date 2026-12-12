@@ -4,6 +4,7 @@ namespace nova {
 static int texForBox(Vec3 c, Vec3 s, float r, float g, float b){
     // 0.6 procedural texture assignment (ids match Renderer TexId)
     if(s.y<0.25f && (s.x>20||s.z>20)){ // ground / roads / sidewalks
+        if(r>0.7f && g>0.6f && b<0.65f) return 9; // sand (0.8 beach)
         if(g>r && g>b) return 6; // grass
         if(r>0.55f) return 2;    // concrete sidewalk
         return 1;                // asphalt
@@ -24,6 +25,12 @@ void World::boxR(Vec3 c, Vec3 s, float r, float g, float b, float rotX, float ro
     StaticBox sb; sb.center=c; sb.size=s; sb.color[0]=r; sb.color[1]=g; sb.color[2]=b; sb.color[3]=1; sb.collider=col; sb.rotX=rotX; sb.rotY=rotY;
     sb.tex=5; sb.uvScale=std::max(1.0f, s.x*0.4f); // slanted slabs = roofs
     boxes.push_back(sb);
+}
+// 0.8: window glass that lights up warm at night (emissiveNight)
+static void winBox(World& w, Vec3 c, Vec3 s){
+    StaticBox sb; sb.center=c; sb.size=s; sb.color[0]=0.16f; sb.color[1]=0.28f; sb.color[2]=0.42f; sb.color[3]=1;
+    sb.collider=false; sb.tex=0; sb.emissiveNight=0.95f;
+    w.boxes.push_back(sb);
 }
 void World::addLoot(float x,float z,const char* n,int v,float w,int gw,int gh,int r,const char* ic){
     Loot l; l.pos={x,0.6f,z}; l.name=n; l.value=v; l.w=w; l.gw=gw; l.gh=gh; l.rarity=r; l.icon=ic; loots.push_back(l);
@@ -59,30 +66,60 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         box({x + w/4, h + 1.5f, z}, {0.6f, 1.2f, 0.6f}, 0.5f, 0.45f, 0.42f, false); // chimney
     }
     box({x - w/3, h + 0.35f, z - d/3}, {0.9f, 0.5f, 0.7f}, 0.65f, 0.67f, 0.7f, false); // AC unit
-    // windows: dark glass with light frames on front/back/side walls
+    // 0.8 rooftop props: water tank (flat roofs), antenna mast, neon parapet trim (style 1)
+    if (style==2||style==3) {
+        float tx=x+w/4, tz=z+d/4;
+        box({tx-0.5f, h+0.5f, tz-0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
+        box({tx+0.5f, h+0.5f, tz-0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
+        box({tx-0.5f, h+0.5f, tz+0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
+        box({tx+0.5f, h+0.5f, tz+0.5f}, {0.12f,1.0f,0.12f}, 0.4f,0.4f,0.42f, false);
+        box({tx, h+1.55f, tz}, {1.5f,1.1f,1.5f}, 0.55f,0.42f,0.3f, false); // tank body
+        boxR({tx, h+2.2f, tz}, {1.3f,0.25f,1.3f}, 0.45f,0.34f,0.24f, 0, 0.785f); // tank cap (diamond)
+    }
+    if (style==1||style==2) { // antenna mast + crossbars
+        float ax=x-w/3, az=z-d/4;
+        box({ax, h+1.6f, az}, {0.07f,3.2f,0.07f}, 0.3f,0.3f,0.33f, false);
+        box({ax, h+2.6f, az}, {1.1f,0.06f,0.06f}, 0.3f,0.3f,0.33f, false);
+        box({ax, h+2.1f, az}, {0.8f,0.06f,0.06f}, 0.3f,0.3f,0.33f, false);
+        box({ax, h+3.25f, az}, {0.14f,0.14f,0.14f}, 1.0f,0.2f,0.2f, false);
+        boxes.back().emissive=1.0f; boxes.back().tex=0; // red beacon
+    }
+    if (style==1) { // neon trim along front parapet (Vice City)
+        box({x, h+0.42f, z+d/2+0.14f}, {w+0.5f,0.1f,0.06f}, 1.0f,0.18f,0.53f, false);
+        boxes.back().emissive=1.1f; boxes.back().tex=0;
+    }
+    // windows: dark glass with light frames on front/back/side walls (0.8: glow warm at night)
     for (int wi = -1; wi <= 1; wi++) {
         if (wi == 0) continue;
         float wx = x + wi * w / 3.2f;
-        box({wx, h * 0.58f, z + d/2 + 0.02f}, {1.15f, 1.15f, 0.08f}, 0.16f, 0.28f, 0.42f, false);
-        box({wx, h * 0.58f, z - d/2 - 0.02f}, {1.15f, 1.15f, 0.08f}, 0.16f, 0.28f, 0.42f, false);
+        winBox(*this, {wx, h * 0.58f, z + d/2 + 0.02f}, {1.15f, 1.15f, 0.08f});
+        winBox(*this, {wx, h * 0.58f, z - d/2 - 0.02f}, {1.15f, 1.15f, 0.08f});
         box({wx, h * 0.58f + 0.62f, z + d/2 + 0.02f}, {1.3f, 0.1f, 0.1f}, 0.9f, 0.9f, 0.88f, false);
     }
-    box({x - w/2 - 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f}, 0.16f, 0.28f, 0.42f, false);
-    box({x + w/2 + 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f}, 0.16f, 0.28f, 0.42f, false);
+    winBox(*this, {x - w/2 - 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f});
+    winBox(*this, {x + w/2 + 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f});
     // 0.7 style extras (all non-collider)
     if (h >= 5.5f) { // second-floor windows for taller buildings
         for (int wi = -1; wi <= 1; wi++) {
             float wx = x + wi * w / 3.2f;
-            box({wx, h * 0.82f, z + d/2 + 0.02f}, {1.05f, 1.05f, 0.08f}, 0.16f, 0.28f, 0.42f, false);
-            box({wx, h * 0.82f, z - d/2 - 0.02f}, {1.05f, 1.05f, 0.08f}, 0.16f, 0.28f, 0.42f, false);
+            winBox(*this, {wx, h * 0.82f, z + d/2 + 0.02f}, {1.05f, 1.05f, 0.08f});
+            winBox(*this, {wx, h * 0.82f, z - d/2 - 0.02f}, {1.05f, 1.05f, 0.08f});
         }
     }
-    if (style==1 || style==5) { // storefront: big glass panels + sign band (Quaternius downtown shops)
+    if (style==1 || style==5) { // storefront: big glass panels + NEON sign band (0.8 Vice City)
         box({x - w/4, 1.15f, z + d/2 + 0.03f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        boxes.back().emissiveNight=0.55f; // shop interior light at night
         box({x + w/4, 1.15f, z + d/2 + 0.03f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
-        float sc[3] = {0.85f,0.3f,0.25f};
-        if (style==5) { sc[0]=0.2f; sc[1]=0.55f; sc[2]=0.85f; }
+        boxes.back().emissiveNight=0.55f;
+        float sc[3] = {1.0f,0.18f,0.53f}; // neon pink
+        if (style==5) { sc[0]=0.0f; sc[1]=0.9f; sc[2]=1.0f; } // neon cyan
         box({x, 3.05f, z + d/2 + 0.08f}, {w*0.85f, 0.65f, 0.14f}, sc[0], sc[1], sc[2], false); // sign band
+        boxes.back().emissive=1.35f; boxes.back().tex=0;
+        // vertical neon strips flanking the storefront
+        box({x - w*0.44f, 1.9f, z + d/2 + 0.06f}, {0.12f, 3.4f, 0.1f}, sc[0], sc[1], sc[2], false);
+        boxes.back().emissive=1.2f; boxes.back().tex=0;
+        box({x + w*0.44f, 1.9f, z + d/2 + 0.06f}, {0.12f, 3.4f, 0.1f}, sc[0], sc[1], sc[2], false);
+        boxes.back().emissive=1.2f; boxes.back().tex=0;
     }
     if (style==2) { // apartment balconies
         for (int wi = -1; wi <= 1; wi += 2) {
@@ -102,15 +139,16 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         box({x + 1.4f, 1.45f, z + d/2 + 1.55f}, {0.14f, 2.9f, 0.14f}, 0.5f, 0.42f, 0.3f, false);
         box({x + w/2 + 1.6f, 1.1f, z}, {3.0f, 2.2f, d*0.6f}, r*0.9f, g*0.9f, b*0.9f, false); // garage (visual)
     }
-    // door frame + sign board above door + step
+    // door frame + sign board above door + step (0.8: sign glows)
     box({x, 2.45f, z + d/2 + 0.06f}, {1.7f, 0.5f, 0.12f}, 0.95f, 0.75f, 0.25f, false);
+    boxes.back().emissive=0.65f; boxes.back().tex=0;
     // 0.6 detail: cornice strip, base trim, door awning (GTA-style storefronts)
     box({x, h - 0.12f, z + d/2 + 0.1f}, {w + 0.4f, 0.22f, 0.3f}, 0.92f, 0.9f, 0.85f, false);
     box({x, h - 0.12f, z - d/2 - 0.1f}, {w + 0.4f, 0.22f, 0.3f}, 0.92f, 0.9f, 0.85f, false);
     box({x, 0.28f, z + d/2 + 0.05f}, {w, 0.55f, 0.12f}, r*0.7f, g*0.7f, b*0.7f, false);
     boxR({x, 2.75f, z + d/2 + 0.55f}, {2.6f, 0.08f, 1.1f}, 0.75f, 0.25f, 0.2f, -0.35f, 0);
-    box({x - w/2 - 0.05f, h*0.32f, z}, {0.1f, 0.9f, 0.9f}, 0.16f, 0.28f, 0.42f, false);
-    box({x + w/2 + 0.05f, h*0.32f, z}, {0.1f, 0.9f, 0.9f}, 0.16f, 0.28f, 0.42f, false);
+    winBox(*this, {x - w/2 - 0.05f, h*0.32f, z}, {0.1f, 0.9f, 0.9f});
+    winBox(*this, {x + w/2 + 0.05f, h*0.32f, z}, {0.1f, 0.9f, 0.9f});
     box({x, 0.08f, z + d/2 + 0.5f}, {1.8f, 0.16f, 0.9f}, 0.6f, 0.58f, 0.55f, false);
     // interior counter + shelves
     box({x, 0.55f, z - d/2 + 1.3f}, {w * 0.55f, 1.1f, 0.7f}, 0.35f, 0.28f, 0.2f);
@@ -250,6 +288,37 @@ void World::build() {
         box({x+6,4.5f,z+4}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false);
         lamps.push_back({x+6,4.5f,z+4});
     }
+    // 0.8 Vice City: palm trees along main avenues + beach/coast strip at south edge.
+    // Trunks are thin colliders; fronds/umbrellas are decoration. Spawn (0,16) stays clear.
+    auto palm=[&](float x,float z,float lean){
+        float px=x, pz=z;
+        for(int s=0;s<4;s++){ // leaning segmented trunk
+            box({px,0.65f+s*1.25f,pz}, {0.3f,1.35f,0.3f}, 0.42f,0.3f,0.18f);
+            px+=lean*0.16f;
+        }
+        float topY=5.1f;
+        for(int f=0;f<6;f++){ // fronds
+            float a=f*1.047f;
+            boxR({px+std::sin(a)*0.85f, topY, pz+std::cos(a)*0.85f}, {0.4f,0.06f,1.9f}, 0.12f,0.45f,0.2f, 0.55f, a);
+        }
+        box({px+0.18f,topY-0.25f,pz}, {0.22f,0.22f,0.22f}, 0.35f,0.26f,0.14f, false); // coconuts
+        box({px-0.18f,topY-0.3f,pz+0.1f}, {0.2f,0.2f,0.2f}, 0.35f,0.26f,0.14f, false);
+    };
+    for(float z=-56; z<=56; z+=14){ if(std::abs(z)<9) continue; palm(-7.8f,z,1); palm(7.8f,z,-1); }
+    for(float x=-56; x<=56; x+=14){ if(std::abs(x)<9) continue; palm(x,-7.8f,1); palm(x,7.8f,-1); }
+    // beach: sand strip + water + foam line + umbrellas + palms (south edge, inside wall)
+    box({0,0.03f,63.5f}, {140,0.06f,13}, 0.86f,0.76f,0.55f, false); // sand (TEX_SAND via texForBox)
+    box({0,0.015f,67.9f}, {140,0.03f,4.2f}, 0.08f,0.32f,0.55f, false); // water
+    boxes.back().emissive=0.3f; boxes.back().tex=0;
+    box({0,0.04f,65.7f}, {140,0.02f,0.35f}, 0.95f,0.97f,1.0f, false); // foam line
+    boxes.back().emissive=0.2f; boxes.back().tex=0;
+    { float ux[4]={-30,-10,15,40}; float uc[4][3]={{1,0.18f,0.53f},{0,0.9f,1},{1,0.55f,0.25f},{0.95f,0.95f,0.95f}};
+      for(int i=0;i<4;i++){
+          box({ux[i],1.1f,61.5f}, {0.08f,2.2f,0.08f}, 0.6f,0.55f,0.5f);
+          boxR({ux[i],2.25f,61.5f}, {2.3f,0.08f,2.3f}, uc[i][0],uc[i][1],uc[i][2], 0.18f, 0.4f);
+          boxes.back().emissive=0.15f;
+      } }
+    palm(-45,60.5f,1); palm(5,60.5f,-1); palm(50,60.5f,1);
     box({0,1.5f,-70}, {140,3,1}, 0.4f,0.4f,0.42f);
     box({0,1.5f,70}, {140,3,1}, 0.4f,0.4f,0.42f);
     box({-70,1.5f,0}, {1,3,140}, 0.4f,0.4f,0.42f);

@@ -79,7 +79,7 @@ private:
     float missionTimer_{0}; int collectCount_{0};
     int promptCode_{0}; // 0 none 1 door-open 2 door-close 3 car 4 loot 5 driving
     float policeCd_{0};
-    float dayTime_{10.0f}; bool rain_{false}; float weatherT_{90};
+    float dayTime_{18.0f}; bool rain_{false}; float weatherT_{90}; // 0.8: sunset default (cover-matching golden hour)
     std::string pendingShop_; std::string soundEvent_;
     float outfit_[3]{0.12f,0.62f,0.78f}; int carColorIdx_{-1}; int carUpgrade_{0};
     float wantedDecayT_{0}; int escortPed_{-1};

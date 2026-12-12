@@ -25,7 +25,7 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=8;
+    public int saveVersion=9;
     public long currency=20000;
     public List<Item> warehouse=new ArrayList<>();
     public List<String> ownedWeapons=new ArrayList<>();
@@ -146,7 +146,7 @@ public class SaveManager {
             // stacked with native deadzone and ate small pushes; everything else preserved.
             if(joyDeadzone>0.25f) joyDeadzone=0.08f;
             if(joySens<=0) joySens=1.0f;
-            saveVersion=8;
+            saveVersion=9; // 0.8 migration (8 -> 9): no field removed, opt-guarded reads keep currency/warehouse/settings
             return true;
         }catch(Exception e){ return false; }
     }

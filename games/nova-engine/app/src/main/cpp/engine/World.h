@@ -3,7 +3,7 @@
 #include <vector>
 #include <string>
 namespace nova {
-struct StaticBox { Vec3 center, size; float color[4]; bool collider{true}; float rotX{0}, rotY{0}; int tex{0}; float uvScale{1.0f}; }; // tex: Renderer TexId (0.6)
+struct StaticBox { Vec3 center, size; float color[4]; bool collider{true}; float rotX{0}, rotY{0}; int tex{0}; float uvScale{1.0f}; float emissive{0}; float emissiveNight{0}; }; // tex: Renderer TexId (0.6); emissive: constant glow (neon signs, 0.8); emissiveNight: glow scaled by night factor (lit windows)
 struct Door {
     Vec3 hinge; float width{1.1f}, height{2.2f};
     float angle{0}, target{0}; bool open{false};

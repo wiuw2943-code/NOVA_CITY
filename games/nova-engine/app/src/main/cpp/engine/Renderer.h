@@ -26,7 +26,7 @@ struct RenderState {
     int qualityTier{1}; // 0 smooth, 1 balanced, 2 hd (0.6)
 };
 // Procedural texture ids (generated in C++, no asset files)
-enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_COUNT=9 };
+enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_COUNT=10 };
 class Renderer {
 public:
     bool initGL(int width, int height);
@@ -49,6 +49,7 @@ private:
     void makeTextures();
     void drawBox(const Mat4& vp, const Mat4& model, const float* tint);
     void drawBoxTex(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale);
+    void drawBoxE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale, float emissive, const float* emColor);
     void drawCyl(const Mat4& vp, const Mat4& model, const float* tint, int tex);
     void drawGlass(float x, float y, float w, float h, float r, float g, float b, float a, float t, bool blur);
     void blit(GLuint tex);

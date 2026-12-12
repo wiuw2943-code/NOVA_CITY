@@ -4,7 +4,9 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -28,6 +30,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -48,13 +51,15 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.7.0"; public static final int VERSION_CODE=7;
+    public static final String VERSION="0.8.0"; public static final int VERSION_CODE=8;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
     private LinearLayout subBody;
     private TextView subTitle, hudHp, hudInfo, hudWeapon, hudPrompt, hudMission, hudStars, hudSpeed, hudFps, homeStats, loadTip;
-    private TextView hudStatus, hudClock;
+    private TextView hudClock;
+    private LinearLayout hudStatusRow; private View chipBleed, chipFracture, chipPain;
+    private String lastWid="";
     private android.media.SoundPool soundPool; private int sndShot=0,sndHorn=0,sndCrash=0,sndSwing=0,sndBusted=0;
     private ProgressBar loadBar;
     private MinimapView minimap;
@@ -98,6 +103,42 @@ public class MainActivity extends Activity {
         GradientDrawable d=new GradientDrawable();
         d.setColor(Color.argb(Math.min(255,alpha+70),16,24,34)); d.setCornerRadius(36);
         d.setStroke(2,Color.argb(stroke,255,255,255)); return d;
+    }
+    /** 0.8: neon menu button background (pressed/focused = pink glow stroke). */
+    private StateListDrawable neonBtnBg(){
+        GradientDrawable normal=glass(55,110);
+        GradientDrawable pressed=new GradientDrawable();
+        pressed.setColor(Color.argb(150,60,10,40)); pressed.setCornerRadius(36);
+        pressed.setStroke(3,Icons.PINK);
+        GradientDrawable focused=new GradientDrawable();
+        focused.setColor(Color.argb(130,10,40,60)); focused.setCornerRadius(36);
+        focused.setStroke(3,Icons.CYAN);
+        StateListDrawable s=new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_pressed},pressed);
+        s.addState(new int[]{android.R.attr.state_focused},focused);
+        s.addState(new int[]{},normal);
+        return s;
+    }
+    /** 0.8: attach a drawn icon bitmap to the left of a text view / button. */
+    private void iconLeft(TextView v, android.graphics.Bitmap bmp, int padPx){
+        BitmapDrawable d=new BitmapDrawable(getResources(),bmp);
+        d.setBounds(0,0,bmp.getWidth(),bmp.getHeight());
+        v.setCompoundDrawables(d,null,null,null);
+        v.setCompoundDrawablePadding(padPx);
+    }
+    private ImageView rowIcon(android.graphics.Bitmap bmp,int sizePx){
+        ImageView iv=new ImageView(this); iv.setImageBitmap(bmp);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(sizePx,sizePx));
+        iv.setPadding(4,4,4,4); return iv;
+    }
+    private View statusChip(String key,String label,int color){
+        LinearLayout chip=new LinearLayout(this); chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setBackground(glass(70,120)); chip.setPadding(10,5,12,5);
+        chip.addView(rowIcon(Icons.status(key,36),36));
+        TextView t=mkText(label,12,color); chip.addView(t);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2); p.setMargins(0,0,8,0);
+        chip.setLayoutParams(p); chip.setVisibility(View.GONE);
+        return chip;
     }
     private Button mkBtn(String text,int textSize){
         Button b=new Button(this); b.setText(text); b.setTextColor(Color.WHITE); b.setTextSize(textSize);
@@ -278,6 +319,7 @@ public class MainActivity extends Activity {
         minimap=new MinimapView(this);
         hud.addView(minimap,lp(220,220,Gravity.TOP|Gravity.LEFT,14,14,0,0));
         hudHp=mkText("",13,Color.WHITE); hudHp.setBackground(glass(60,100)); hudHp.setPadding(14,8,14,8);
+        iconLeft(hudHp,Icons.status("heart",36),8);
         hud.addView(hudHp,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,190));
         hudInfo=mkText("",13,Color.WHITE); hudInfo.setBackground(glass(60,100)); hudInfo.setPadding(14,8,14,8);
         hud.addView(hudInfo,lp(-2,-2,Gravity.TOP|Gravity.RIGHT,0,14,14,0));
@@ -291,8 +333,13 @@ public class MainActivity extends Activity {
         hud.addView(hudStars,lp(-2,-2,Gravity.TOP|Gravity.RIGHT,0,70,18,0));
         hudSpeed=mkText("",16,Color.WHITE); hudSpeed.setBackground(glass(60,100)); hudSpeed.setPadding(14,8,14,8);
         hud.addView(hudSpeed,lp(-2,-2,Gravity.BOTTOM|Gravity.RIGHT,0,0,18,170));
-        hudStatus=mkText("",12,Color.rgb(255,180,160)); hudStatus.setBackground(glass(60,100)); hudStatus.setPadding(12,6,12,6);
-        hud.addView(hudStatus,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,150));
+        // 0.8: status chips with drawn icons (bleed drop / fracture bone / pain pill)
+        hudStatusRow=new LinearLayout(this); hudStatusRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipBleed=statusChip("drop","出血",Color.rgb(255,150,150));
+        chipFracture=statusChip("bone","骨折",Color.rgb(255,200,150));
+        chipPain=statusChip("pill","疼痛",Color.rgb(210,180,255));
+        hudStatusRow.addView(chipBleed); hudStatusRow.addView(chipFracture); hudStatusRow.addView(chipPain);
+        hud.addView(hudStatusRow,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,150));
         hudClock=mkText("",13,Color.WHITE); hudClock.setBackground(glass(60,100)); hudClock.setPadding(12,6,12,6);
         hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,58,0,0));
         hudFps=mkText("",12,Color.rgb(160,255,160));
@@ -428,12 +475,14 @@ public class MainActivity extends Activity {
                         minimap.state=lastState;
                         JSONObject s=lastState;
                         hudHp.setText("生命 "+Math.max(0,s.optInt("hp"))+" · 护甲 "+s.optInt("armor")+" · 体力 "+s.optInt("stam"));
-                        String chips=(s.optInt("bleed")==1?"🩸出血 ":"")+(s.optInt("fracture")==1?"🦴骨折 ":"")+(s.optDouble("pain")>0?"💊疼痛":"");
-                        hudStatus.setText(chips.trim()); hudStatus.setVisibility(chips.trim().length()>0?View.VISIBLE:View.GONE);
+                        chipBleed.setVisibility(s.optInt("bleed")==1?View.VISIBLE:View.GONE);
+                        chipFracture.setVisibility(s.optInt("fracture")==1?View.VISIBLE:View.GONE);
+                        chipPain.setVisibility(s.optDouble("pain")>0?View.VISIBLE:View.GONE);
                         hudInfo.setText("科恩币 ¥"+s.optLong("currency")+"\n背包 "+s.optInt("bagCells",s.optInt("bagCount"))+"/24格 · ¥"+s.optInt("bagValue"));
                         double dt2=s.optDouble("dayTime",10); int hh=(int)dt2, mm=(int)((dt2-hh)*60);
                         hudClock.setText(String.format("%02d:%02d",hh,mm)+(s.optInt("rain")==1?" 🌧":" ☀"));
                         String wid=s.optString("weapon","pistol");
+                        if(!wid.equals(lastWid)){ lastWid=wid; iconLeft(hudWeapon,Icons.weapon(wid,72),10); }
                         hudWeapon.setText(weaponName(wid)+"\n"+("knife".equals(wid)?"—":s.optInt("mag")+" / "+s.optInt("reserve"))+(s.optDouble("reload")>0?" 换弹中…":""));
                         hudWeapon.setVisibility(s.optInt("driving")==1?View.GONE:View.VISIBLE);
                         String[] prompts={"","开门","关门","上车","搜刮物资","驾驶中","进入商店"};
@@ -465,24 +514,22 @@ public class MainActivity extends Activity {
 
     // ---------- GTA homepage ----------
     private void buildHome(){
-        // 0.6 GTA-style cover: procedural sunset skyline artwork (CoverView) + big title + left menu,
-        // recreating the EXTRACTION Java v0.4.0 GTA homepage the user liked.
+        // 0.8 Vice City style cover: CoverView draws neon sunset + chrome "NOVA CITY" title;
+        // menu buttons get drawn icons + neon pressed glow.
         homeScreen=new FrameLayout(this);
         CoverView cover=new CoverView(this);
         homeScreen.addView(cover,new FrameLayout.LayoutParams(-1,-1));
-        TextView title=mkText("NOVA CITY",52,Color.rgb(255,233,168));
-        title.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT_BOLD,android.graphics.Typeface.BOLD_ITALIC));
-        title.setShadowLayer(16,0,4,Color.BLACK);
-        homeScreen.addView(title,lp(-2,-2,Gravity.TOP|Gravity.LEFT,36,22,0,0));
-        TextView sub=mkText("自由之城 · NOVA ENGINE 0.7 · OPEN WORLD",16,Color.WHITE);
+        TextView sub=mkText("自由之城 · NOVA CITY 0.8 · OPEN WORLD",16,Color.WHITE);
         sub.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); sub.setShadowLayer(10,0,2,Color.BLACK);
-        homeScreen.addView(sub,lp(-2,-2,Gravity.TOP|Gravity.LEFT,42,100,0,0));
+        homeScreen.addView(sub,lp(-2,-2,Gravity.TOP|Gravity.LEFT,42,128,0,0));
         homeStats=mkText("",14,Color.WHITE); homeStats.setBackground(glass(80,130)); homeStats.setPadding(18,12,18,12);
         homeScreen.addView(homeStats,lp(430,-2,Gravity.TOP|Gravity.RIGHT,0,24,24,0));
         LinearLayout menu=new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL);
-        String[][] items={{"▶ 开始游戏","start"},{"仓库","warehouse"},{"联络人","contacts"},{"任务","tasks"},{"市场","market"},{"改枪 / 配装","modding"},{"设置","settings"},{"检查更新","update"}};
+        String[][] items={{"开始游戏","start"},{"仓库","warehouse"},{"联络人","contacts"},{"任务","tasks"},{"市场","market"},{"改枪 / 配装","modding"},{"设置","settings"},{"检查更新","update"}};
         for(final String[] it:items){
             Button b=mkBtn(it[0],19); b.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); b.setPadding(24,0,0,0);
+            b.setBackground(neonBtnBg());
+            iconLeft(b,Icons.menu(it[1],54),14);
             LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(320,60); pp.setMargins(0,5,0,5); menu.addView(b,pp);
             b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ onHomeMenu(it[1]); } });
         }
@@ -534,8 +581,9 @@ public class MainActivity extends Activity {
     }
     private void buildLoading(){
         loadingScreen=new FrameLayout(this);
-        loadingScreen.setBackgroundColor(Color.rgb(14,16,24));
-        TextView t=mkText("自由之城",34,Color.rgb(255,233,168)); loadingScreen.addView(t,lp(-2,-2,Gravity.CENTER,0,-60,0,0));
+        loadingScreen.addView(new CoverView(this),new FrameLayout.LayoutParams(-1,-1));
+        TextView t=mkText("正在进入自由之城…",26,Color.WHITE); t.setShadowLayer(10,0,2,Color.BLACK);
+        loadingScreen.addView(t,lp(-2,-2,Gravity.CENTER,0,-60,0,0));
         loadBar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal); loadBar.setMax(100);
         loadingScreen.addView(loadBar,lp(600,24,Gravity.CENTER,0,0,0,0));
         loadTip=mkText("",14,Color.WHITE); loadingScreen.addView(loadTip,lp(-2,-2,Gravity.CENTER,0,50,0,0));
@@ -605,21 +653,29 @@ public class MainActivity extends Activity {
             }
             if(fx<0) continue;
             for(int yy=0;yy<gh;yy++) for(int xx=0;xx<gw;xx++) occ[fy+yy][fx+xx]=true;
-            TextView tv=new TextView(this);
-            tv.setText(it.icon+"\n"+it.name+"\n¥"+it.value); tv.setTextSize(10); tv.setTextColor(Color.WHITE); tv.setGravity(Gravity.CENTER);
+            // 0.8: cell = drawn item icon + name + value (was emoji text)
+            LinearLayout cell=new LinearLayout(this); cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            ImageView iv=new ImageView(this); iv.setImageBitmap(Icons.item(it.name,it.rarity,64));
+            cell.addView(iv,new LinearLayout.LayoutParams(64,64));
+            TextView nm=new TextView(this); nm.setText(it.name); nm.setTextSize(10); nm.setTextColor(Color.WHITE); nm.setGravity(Gravity.CENTER);
+            cell.addView(nm);
+            TextView vl=new TextView(this); vl.setText("¥"+it.value); vl.setTextSize(10); vl.setTextColor(Color.rgb(255,233,168)); vl.setGravity(Gravity.CENTER);
+            cell.addView(vl);
             GradientDrawable d=new GradientDrawable(); d.setColor(Color.argb(70,255,255,255)); d.setCornerRadius(12);
-            d.setStroke(3,colors[Math.max(0,Math.min(4,it.rarity))]); tv.setBackground(d);
+            d.setStroke(3,colors[Math.max(0,Math.min(4,it.rarity))]); cell.setBackground(d);
             GridLayout.LayoutParams p=new GridLayout.LayoutParams(GridLayout.spec(fy,gh),GridLayout.spec(fx,gw));
             p.width=86*gw+6*(gw-1); p.height=86*gh+6*(gh-1); p.setMargins(3,3,3,3);
-            tv.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showItemDialog(it,fi,warehouse); } });
-            gl.addView(tv,p);
+            cell.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showItemDialog(it,fi,warehouse); } });
+            gl.addView(cell,p);
         }
         return gl;
     }
     private void showItemDialog(final SaveManager.Item it,final int idx,final boolean warehouse){
         String[] rar={"普通","优秀","稀有","史诗","传说"};
         AlertDialog.Builder b=new AlertDialog.Builder(this);
-        b.setTitle(it.icon+" "+it.name+"（"+rar[Math.max(0,Math.min(4,it.rarity))]+"）");
+        b.setIcon(new BitmapDrawable(getResources(),Icons.item(it.name,it.rarity,72)));
+        b.setTitle(it.name+"（"+rar[Math.max(0,Math.min(4,it.rarity))]+"）");
         b.setMessage("价值 ¥"+it.value+" · 出售得 ¥"+Math.round(it.value*save.fluct)+"\n重量 "+it.w+"kg · 占格 "+it.gw+"×"+it.gh);
         if(warehouse){
             b.setPositiveButton("出售",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
@@ -663,6 +719,7 @@ public class MainActivity extends Activity {
         subBody.addView(rowText("军火商 · 迪克文森（武器 9 折）"));
         for(final String wid:new String[]{"akm","mp5","s12k"}){
             LinearLayout row=new LinearLayout(this);
+            row.addView(rowIcon(Icons.weapon(wid,56),56));
             row.addView(rowText(weaponName(wid)+" ¥"+Math.round(weaponPrice(wid)*0.9)));
             Button b=rowBtn(save.ownedWeapons.contains(wid)?"已拥有":"购买");
             b.setEnabled(!save.ownedWeapons.contains(wid));
@@ -673,6 +730,7 @@ public class MainActivity extends Activity {
         String[][] meds={{"bandage","绷带 止血","400"},{"painkiller","止痛药","600"},{"surgery","手术包 治骨折","1800"},{"medkit","医疗包 回50","1200"}};
         for(final String[] m:meds){
             LinearLayout row=new LinearLayout(this);
+            row.addView(rowIcon(Icons.item(m[1],1,56),56));
             row.addView(rowText(m[1]+" ¥"+Math.round(Integer.parseInt(m[2])*0.8)+" · 已存 "+save.meds.getOrDefault(m[0],0)));
             Button b=rowBtn("购买"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyMed(m[0],0.8); showContacts(); } });
             row.addView(b); subBody.addView(row);
@@ -681,6 +739,7 @@ public class MainActivity extends Activity {
         String[][] cars={{"sedan","轿车","15000"},{"pickup","皮卡","22000"},{"taxi","出租车","18000"},{"suv","SUV","26000"}};
         for(final String[] c:cars){
             LinearLayout row=new LinearLayout(this);
+            row.addView(rowIcon(Icons.menu("car",56),56));
             row.addView(rowText(c[1]+" ¥"+c[2]+(save.ownedVehicles.contains(c[0])?" · 已拥有":"")));
             Button b=rowBtn(save.ownedVehicles.contains(c[0])?"已拥有":"购买");
             b.setEnabled(!save.ownedVehicles.contains(c[0]));
@@ -939,6 +998,7 @@ public class MainActivity extends Activity {
         if(t.equals("gun")){
             for(final String[] w:WEAPONS){
                 LinearLayout row=new LinearLayout(this);
+                row.addView(rowIcon(Icons.weapon(w[0],56),56));
                 row.addView(rowText(w[1]+" ¥"+w[2]));
                 Button b=rowBtn(save.ownedWeapons.contains(w[0])?"已拥有":"购买");
                 b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyWeapon(w[0],1.0); showShop(t); } });
@@ -949,6 +1009,7 @@ public class MainActivity extends Activity {
             String[][] meds={{"bandage","绷带","400"},{"painkiller","止痛药","600"},{"surgery","手术包","1800"},{"medkit","医疗包","1200"}};
             for(final String[] m:meds){
                 LinearLayout row=new LinearLayout(this);
+                row.addView(rowIcon(Icons.item(m[1],1,56),56));
                 row.addView(rowText(m[1]+" ¥"+m[2]+" · 已存 "+save.meds.getOrDefault(m[0],0)));
                 Button b=rowBtn("购买"); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ buyMed(m[0],1.0); showShop(t); } });
                 row.addView(b); subBody.addView(row);
@@ -969,6 +1030,7 @@ public class MainActivity extends Activity {
             String[][] cars={{"sedan","轿车","15000"},{"pickup","皮卡","18000"},{"suv","SUV","22000"},{"taxi","出租车","16000"},{"moto","摩托车","8000"}};
             for(final String[] c:cars){
                 LinearLayout row=new LinearLayout(this);
+                row.addView(rowIcon(Icons.menu("car",56),56));
                 row.addView(rowText(c[1]+" ¥"+c[2]+(save.ownedVehicles.contains(c[0])?" · 已拥有（车库取车）":"")));
                 Button b=rowBtn(save.ownedVehicles.contains(c[0])?"已拥有":"购买");
                 b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
