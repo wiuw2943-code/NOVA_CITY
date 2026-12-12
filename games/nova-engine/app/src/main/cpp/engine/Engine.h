@@ -59,7 +59,7 @@ private:
     bool gyroSteer_{false}, gyroInvert_{false};
     float gyroSmX_{0}, gyroSmY_{0}, gyroSmZ_{0}, gyroSteerVal_{0};
     float stuckT_{0}; // 0.7 unstuck timer: overlapping solid continuously >0.5s -> teleport out
-    static constexpr float SPAWN_X{0.0f}, SPAWN_Z{16.0f}; // main-road spawn, verified open (host test)
+    static constexpr float SPAWN_X{20.0f}, SPAWN_Z{-525.0f}; // 0.9 TST waterfront promenade spawn (host-tested open)
     Vec3 findOpenPoint(Vec3 want) const; // nearest point whose player AABB overlaps no collider
     void placePlayer(Vec3 want); // set pos to findOpenPoint(want), zero vel
     int qualityTier_{1}; // 0 smooth, 1 balanced, 2 hd

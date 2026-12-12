@@ -26,7 +26,7 @@ struct RenderState {
     int qualityTier{1}; // 0 smooth, 1 balanced, 2 hd (0.6)
 };
 // Procedural texture ids (generated in C++, no asset files)
-enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_COUNT=10 };
+enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_COUNT=20 }; // 0.9: +dirt/tile/8 Chinese neon signs (Signs.h, generated)
 class Renderer {
 public:
     bool initGL(int width, int height);

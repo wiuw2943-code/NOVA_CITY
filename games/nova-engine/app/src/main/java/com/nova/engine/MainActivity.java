@@ -51,7 +51,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.8.1"; public static final int VERSION_CODE=9;
+    public static final String VERSION="0.9.0"; public static final int VERSION_CODE=10;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
@@ -91,13 +91,13 @@ public class MainActivity extends Activity {
     static String weaponName(String id){ for(String[] w:WEAPONS) if(w[0].equals(id)) return w[1]; return id; }
     static long weaponPrice(String id){ for(String[] w:WEAPONS) if(w[0].equals(id)) return Long.parseLong(w[2]); return 3000; }
     static final String[][] MISSIONS={
-        {"m1","送货到仓库","把货物送到东南仓库（黄点）","联络人·迪克文森","3000"},
-        {"m2","接乘客到商店","开车或步行到商店（黄点）","联络人·老周","2500"},
+        {"m1","送货到车库","把货物送到深水埗车库（黄点）","联络人·迪克文森","3000"},
+        {"m2","接乘客到中环","开车或步行到中环便利店（黄点）","联络人·老周","2500"},
         {"m3","收集物资","搜刮任意 3 个物资（进屋搜刮）","医生·艾薇塔","4000"},
-        {"m4","限时送达","120 秒内到达西北民居（黄点）","联络人·迪克文森","5000"},
-        {"m5","送文件到警局","把文件送到警局（黄点）","联络人·老周","3500"},
-        {"m6","护送乘客","护送跟随你的乘客到便利店（黄点）","联络人·老周","4500"},
-        {"m7","限时送药","90 秒内把药品送到药店（黄点）","医生·艾薇塔","6000"}};
+        {"m4","限时送达","300 秒内到达湾仔诊所（黄点）","联络人·迪克文森","5000"},
+        {"m5","送文件到警局","把文件送到尖沙咀警局（黄点）","联络人·老周","3500"},
+        {"m6","护送乘客","护送跟随你的乘客到中环便利店（黄点）","联络人·老周","4500"},
+        {"m7","限时送药","240 秒内把药品送到尖沙咀药房（黄点）","医生·艾薇塔","6000"}};
 
     private GradientDrawable glass(int alpha,int stroke){
         GradientDrawable d=new GradientDrawable();

@@ -48,7 +48,9 @@ bool Engine::initGL(int w,int h){
     if(!initialized_){
         world_.build(); skeleton_.buildHumanoid();
         placePlayer({SPAWN_X,0,SPAWN_Z}); // 0.7: validated open spawn (host test asserts no collider overlap)
-        missions_={{"m1",34,32,3000,0},{"m2",16,-16,2500,0},{"m3",0,0,4000,1},{"m4",-48,-32,5000,0},{"m5",2,-32,3500,0},{"m6",-16,16,4500,2},{"m7",48,20,6000,0}};
+        // 0.9 HK mission targets: m1 SSP garage, m2 Central store, m3 collect, m4 timed to Wan Chai clinic,
+        // m5 TST police, m6 escort to Central store, m7 timed meds to TST pharmacy
+        missions_={{"m1",-600,-860,3000,0},{"m2",0,620,2500,0},{"m3",0,0,4000,1},{"m4",420,580,5000,0},{"m5",120,-600,3500,0},{"m6",0,620,4500,2},{"m7",-80,-580,6000,0}};
         // default loadout by preset applied in applySaveJson; ensure mags
         for(int i=0;i<3;i++){ const WDef* d=wdef(slots_[i]); mag_[i]=d->mag; reserve_[i]=d->mag*4; }
     }
@@ -66,12 +68,12 @@ Vec3 Engine::findOpenPoint(Vec3 want) const {
         return !bodyOverlaps(probe, cols);
     };
     if (freeAt(want.x, want.z)) return {want.x, 0, want.z};
-    for (float r = 1.0f; r <= 24.0f; r += 1.0f) {
+    for (float r = 1.0f; r <= 60.0f; r += 1.0f) { // 0.9: wider spiral for dense HK blocks
         const int N = 16;
         for (int i = 0; i < N; i++) {
             float a = i * 6.28318f / N;
-            float x = clampf(want.x + std::cos(a) * r, -66, 66);
-            float z = clampf(want.z + std::sin(a) * r, -66, 66);
+            float x = clampf(want.x + std::cos(a) * r, -1480, 1480);
+            float z = clampf(want.z + std::sin(a) * r, -1580, 1680);
             if (freeAt(x, z)) return {x, 0, z};
         }
     }
@@ -246,8 +248,8 @@ void Engine::applySaveJson(const std::string& j){
     { size_t ov=j.find("\"ownedVehicles\"");
       if(ov!=std::string::npos){ std::string sub=j.substr(ov,600);
         auto spawnOwned=[&](const char* type,const char* name,float r,float g,float b,float ms,float ox){
-            for(auto& v: world_.vehicles) if(v.type==type && v.pos.x>26 && v.pos.x<40) return; // already spawned
-            Vehicle v; v.pos={30+ox,0,6}; v.yaw=0; v.type=type; v.name=name;
+            for(auto& v: world_.vehicles) if(v.type==type && v.pos.x>-640 && v.pos.x<-560 && v.pos.z>-880 && v.pos.z<-820) return; // already spawned (SSP garage)
+            Vehicle v; v.pos={-600+ox,0,-845}; v.yaw=1.57f; v.type=type; v.name=name; // 0.9 SSP garage front
             v.color[0]=r;v.color[1]=g;v.color[2]=b;v.color[3]=1; v.maxSpeed=ms+carUpgrade_*2.0f;
             if(carColorIdx_>=0){ static const float CC[6][3]={{0.8f,0.2f,0.15f},{0.2f,0.4f,0.9f},{0.15f,0.15f,0.18f},{0.9f,0.9f,0.92f},{0.95f,0.8f,0.2f},{0.2f,0.65f,0.3f}};
                 int ci=((carColorIdx_%6)+6)%6; v.color[0]=CC[ci][0];v.color[1]=CC[ci][1];v.color[2]=CC[ci][2]; }
@@ -281,7 +283,7 @@ const MissionDef* Engine::curMission(){
     return nullptr;
 }
 void Engine::startMission(const std::string& id){
-    activeMission_=id; collectCount_=0; missionTimer_= (id=="m4")?120.0f:((id=="m7")?90.0f:0);
+    activeMission_=id; collectCount_=0; missionTimer_= (id=="m4")?300.0f:((id=="m7")?240.0f:0); // 0.9: 1:1 distances need longer timers
     escortPed_=-1;
     if(id=="m6"){ // escort: nearest civilian follows player
         float bd=1e9f;
@@ -314,7 +316,7 @@ void Engine::respawnClinic(){
     world_.drivingIdx=-1;
     // 0.7 FIX: old respawn {-32,0,8} was INSIDE the clinic building (footprint z -5..9),
     // camera facing the interior wall = "画面无法移动" screenshot. Respawn outside the door.
-    placePlayer({-32,0,12.5f});
+    placePlayer({420,0,592}); // 0.9 Wan Chai clinic door front
     NOVA_LOGI("respawn at clinic, fee 500");
 }
 void Engine::hitPed(Ped& p,float dmg,bool /*head*/){
@@ -378,11 +380,11 @@ void Engine::updatePeds(float dt){
             p.pos.x+=fx/fl*4.2f*dt; p.pos.z+=fz/fl*4.2f*dt; p.yaw=std::atan2(fx,fz); p.walkPhase+=dt*11;
         } else {
             p.retarget-=dt;
-            if(p.retarget<=0){ p.retarget=3+rnd()*4; p.tx=clampf(p.pos.x+(rnd()-0.5f)*30,-60,60); p.tz=clampf(p.pos.z+(rnd()-0.5f)*30,-60,60); }
+            if(p.retarget<=0){ p.retarget=3+rnd()*4; p.tx=clampf(p.pos.x+(rnd()-0.5f)*30,-1470,1470); p.tz=clampf(p.pos.z+(rnd()-0.5f)*30,-1570,1670); }
             float wx=p.tx-p.pos.x, wz=p.tz-p.pos.z; float wl=std::sqrt(wx*wx+wz*wz);
             if(wl>0.5f){ p.pos.x+=wx/wl*1.4f*dt; p.pos.z+=wz/wl*1.4f*dt; p.yaw=std::atan2(wx,wz); p.walkPhase+=dt*7; }
         }
-        p.pos.x=clampf(p.pos.x,-66,66); p.pos.z=clampf(p.pos.z,-66,66);
+        p.pos.x=clampf(p.pos.x,-1480,1480); p.pos.z=clampf(p.pos.z,-1580,1680);
     }
 }
 void Engine::updatePolice(float dt){
@@ -400,7 +402,7 @@ void Engine::updatePolice(float dt){
     if(dist<3.0f){
         policeCd_-=dt;
         if(policeCd_<=0){ policeCd_=5; long fine=800L*wanted_; currency_=std::max(0L,currency_-fine); wanted_=0;
-            world_.drivingIdx=-1; placePlayer({2,0,-21}); soundEvent_="busted"; // clear of parked police car at (2,-26)
+            world_.drivingIdx=-1; placePlayer({120,0,-588}); soundEvent_="busted"; // 0.9 TST police station front
             NOVA_LOGI("busted, fine %ld",fine); }
     } else policeCd_=1.0f;
 }
@@ -510,7 +512,7 @@ void Engine::step(float dt){
         if (!player_.grounded) animState_ = 3;
         auto cols = world_.colliders(true);
         stepBody(player_, dt, cols);
-        player_.pos.x=clampf(player_.pos.x,-68,68); player_.pos.z=clampf(player_.pos.z,-68,68);
+        player_.pos.x=clampf(player_.pos.x,-1480,1480); player_.pos.z=clampf(player_.pos.z,-1580,1680); // 0.9 HK bounds
         // 0.7 unstuck: still overlapping solid after depenetration for >0.5s -> teleport out
         if (bodyOverlaps(player_, cols)) {
             stuckT_ += dt;

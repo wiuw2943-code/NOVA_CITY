@@ -1,4 +1,5 @@
 #include "Renderer.h"
+#include "Signs.h" // 0.9 generated Chinese sign textures (tools/make_signs.py)
 #include <android/log.h>
 #include <cmath>
 #include <algorithm>
@@ -9,7 +10,7 @@ static GLuint compile(GLenum type,const char* src){GLuint s=glCreateShader(type)
 static GLuint program(const char* vs,const char* fs){GLuint a=compile(GL_VERTEX_SHADER,vs),b=compile(GL_FRAGMENT_SHADER,fs);if(!a||!b)return 0;GLuint p=glCreateProgram();glAttachShader(p,a);glAttachShader(p,b);glLinkProgram(p);glDeleteShader(a);glDeleteShader(b);GLint ok=0;glGetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok){char log[1024];glGetProgramInfoLog(p,sizeof(log),nullptr,log);LOGE("Link: %s",log);glDeleteProgram(p);return 0;}return p;}
 
 static const char* sceneVS="#version 300 es\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv; uniform mat4 uMVP; uniform mat4 uModel; uniform float uUvScale; out vec3 vNorm; out vec3 vWorld; out vec2 vUv; void main(){vNorm=mat3(uModel)*aNorm; vec4 w=uModel*vec4(aPos,1.0); vWorld=w.xyz; vUv=aUv*uUvScale; gl_Position=uMVP*vec4(aPos,1.0);}";
-static const char* sceneFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; uniform vec4 uTint; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; uniform float uEmissive; uniform vec3 uEmissiveColor; out vec4 frag; void main(){vec3 n=normalize(vNorm); vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 V=normalize(uCam-vWorld); vec3 H=normalize(L+V); float spec=pow(max(dot(n,H),0.0),28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=uTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/125.0,0.15,1.0); vec3 c=base*(uSun*(0.34+0.62*d)+vec3(0.10,0.12,0.16)*hemi)+vec3(spec)*uSun; c+=uEmissiveColor*uEmissive; c=mix(uFog,c,fog); frag=vec4(c,uTint.a);}";
+static const char* sceneFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; uniform vec4 uTint; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; uniform float uEmissive; uniform vec3 uEmissiveColor; out vec4 frag; void main(){vec3 n=normalize(vNorm); vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 V=normalize(uCam-vWorld); vec3 H=normalize(L+V); float spec=pow(max(dot(n,H),0.0),28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=uTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/900.0,0.05,1.0); vec3 c=base*(uSun*(0.34+0.62*d)+vec3(0.10,0.12,0.16)*hemi)+vec3(spec)*uSun; c+=uEmissiveColor*uEmissive; c=mix(uFog,c,fog); frag=vec4(c,uTint.a);}";
 static const char* quadVS="#version 300 es\nlayout(location=0) in vec2 aPos; out vec2 uv; void main(){uv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0);}";
 static const char* blurFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; uniform vec2 uDir; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb*0.227; c+=texture(uTex,uv+uDir*1.3846).rgb*0.316; c+=texture(uTex,uv-uDir*1.3846).rgb*0.316; c+=texture(uTex,uv+uDir*3.2308).rgb*0.070; c+=texture(uTex,uv-uDir*3.2308).rgb*0.070; frag=vec4(c,1.0);}";
 static const char* blitFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb; float d=distance(uv,vec2(0.5)); c*=1.0-0.28*smoothstep(0.45,0.95,d); frag=vec4(c,1.0);}"; // subtle vignette (0.6)
@@ -55,6 +56,9 @@ void Renderer::setQuality(int tier){
     int want = tier==2?4:(tier==1?2:0); // MSAA samples: hd 4x, balanced 2x, smooth off
     if(want==msaaSamples_ && tier==qualityTier_) { qualityTier_=tier; return; }
     qualityTier_=tier; msaaSamples_=want;
+    if(ready_){ // 0.9: texture resolution follows tier (smooth 256, balanced/hd 512)
+        glDeleteTextures(TEX_COUNT,tex_); for(int i=0;i<TEX_COUNT;i++) tex_[i]=0; makeTextures();
+    }
     if(ready_ && width_>0 && height_>0){
         GLuint texs[]={sceneTex_,blurTex_,blurTex2_}; glDeleteTextures(3,texs);
         GLuint fbos[]={sceneFbo_,blurFbo_,blurFbo2_,msaaFbo_}; glDeleteFramebuffers(4,fbos);
@@ -98,23 +102,29 @@ bool Renderer::makeFbos(){
 }
 
 void Renderer::makeTextures(){
-    // Procedural 256x256 textures (GTA-style detail without asset files): noise, bricks, planks, tiles.
-    const int S=256; static unsigned char px[256*256*4];
+    // 0.9 finer procedural textures: 512x512 on balanced/hd, 256 on smooth (Kirin 985 perf).
+    // Detail: asphalt cracks/patches, concrete stains+formwork, brick mortar variation,
+    // plaster peeling, roof tile rows, wood grain, metal rust streaks, grass/dirt variation,
+    // HK tong-lau small-tile facade. Fake AO darkening baked at pattern edges.
+    const int S = qualityTier_==0 ? 256 : 512; static unsigned char px[512*512*4];
+    const float K = S/256.0f; // pattern scale so features keep real-world size at 512
     unsigned rng=987654321u; auto rnd=[&](){ rng=rng*1664525u+1013904223u; return (rng>>8)/16777216.0f; };
     auto noise2=[&](int x,int y,float sc){ float v=std::sin(x*0.11f*sc)*std::cos(y*0.13f*sc)+std::sin((x+y)*0.05f*sc); return 0.5f+0.25f*v; };
-    for(int id=1;id<TEX_COUNT;id++){
+    for(int id=1;id<=TEX_TILE;id++){
         for(int y=0;y<S;y++) for(int x=0;x<S;x++){
             float r=0.8f,g=0.8f,b=0.8f; float n=noise2(x,y,1.0f)*0.5f+rnd()*0.5f;
             switch(id){
-                case TEX_ASPHALT: { float v=0.32f+n*0.18f; r=g=b=v; if((x%64)<2||(y%64)<2){r=g=b=v*0.7f;} break; }
-                case TEX_CONCRETE: { float v=0.72f+n*0.2f; r=v; g=v*0.99f; b=v*0.96f; if((x%85)<2||(y%85)<2){r*=0.75f;g*=0.75f;b*=0.75f;} break; }
-                case TEX_BRICK: { int row=y/21; int off=(row%2)*32; bool mortar=((y%21)<3)||(((x+off)%64)<3); if(mortar){r=0.78f;g=0.75f;b=0.7f;} else {r=0.62f+n*0.25f; g=0.32f+n*0.12f; b=0.24f+n*0.1f;} break; }
-                case TEX_PLASTER: { float v=0.82f+n*0.16f; r=v; g=v*0.97f; b=v*0.9f; if(rnd()<0.004f){r*=0.7f;g*=0.7f;b*=0.7f;} break; }
-                case TEX_ROOF: { int ty=y/28; bool line=(y%28)<3; float v=0.5f+n*0.25f; r=v; g=v*0.55f; b=v*0.42f; if(line){r*=0.6f;g*=0.6f;b*=0.6f;} if(((x+ty*16)%42)<2){r*=0.8f;g*=0.8f;b*=0.8f;} break; }
-                case TEX_GRASS: { r=0.3f+n*0.25f; g=0.62f+n*0.3f; b=0.24f+n*0.18f; break; }
-                case TEX_WOOD: { float grain=0.5f+0.5f*std::sin(y*0.55f+std::sin(x*0.05f)*3.0f); r=0.55f+grain*0.25f; g=0.38f+grain*0.16f; b=0.22f+grain*0.1f; if((y%64)<3){r*=0.65f;g*=0.65f;b*=0.65f;} break; }
-                case TEX_METAL: { float v=0.62f+n*0.22f; r=v*0.95f; g=v; b=v*1.05f; if((x%52)<2){r*=0.7f;g*=0.7f;b*=0.7f;} if((x%52)==26&&(y%52)==26){r=g=b=0.35f;} break; }
+                case TEX_ASPHALT: { float v=0.32f+n*0.18f; r=g=b=v; int m=(int)(64*K); if((x%m)<2||(y%m)<2){r=g=b=v*0.7f;} float cr=std::sin(x*0.35f/K+std::sin(y*0.11f/K)*4.0f); if(std::abs(cr)<0.06f){r*=0.55f;g*=0.55f;b*=0.55f;} if(((x/(int)(128*K))+(y/(int)(128*K)))%3==0){r*=1.08f;g*=1.08f;b*=1.08f;} break; }
+                case TEX_CONCRETE: { float v=0.72f+n*0.2f; r=v; g=v*0.99f; b=v*0.96f; int m=(int)(85*K); if((x%m)<2||(y%m)<2){r*=0.72f;g*=0.72f;b*=0.72f;} float st=noise2(x,y,0.35f); if(st>0.78f){r*=0.82f;g*=0.8f;b*=0.76f;} int fw=(int)(43*K); if((y%fw)<1){r*=0.88f;g*=0.88f;b*=0.88f;} break; }
+                case TEX_BRICK: { int bh=(int)(21*K), bw=(int)(64*K); int row=y/bh; int off=(row%2)*(bw/2); bool mortar=((y%bh)<3)||(((x+off)%bw)<3); if(mortar){float mv=0.74f+n*0.1f; r=mv;g=mv*0.96f;b=mv*0.9f;} else {float hv=std::sin(row*37.7f+((x+off)/bw)*17.3f)*437.0f; float bv=0.85f+0.3f*(hv-std::floor(hv)); r=(0.62f+n*0.25f)*bv; g=(0.32f+n*0.12f)*bv; b=(0.24f+n*0.1f)*bv; if((y%bh)==3){r*=0.8f;g*=0.8f;b*=0.8f;}} break; }
+                case TEX_PLASTER: { float v=0.82f+n*0.16f; r=v; g=v*0.97f; b=v*0.9f; if(rnd()<0.004f){r*=0.7f;g*=0.7f;b*=0.7f;} float peel=noise2(x,y,0.5f); if(peel>0.8f){r*=0.78f;g*=0.72f;b*=0.62f;} float drip=std::sin(x*0.9f/K); if(drip>0.97f){r*=0.85f;g*=0.85f;b*=0.82f;} break; }
+                case TEX_ROOF: { int rh=(int)(28*K), rw=(int)(42*K); int ty=y/rh; bool line=(y%rh)<3; float v=0.5f+n*0.25f; r=v; g=v*0.55f; b=v*0.42f; if(line){r*=0.55f;g*=0.55f;b*=0.55f;} if(((x+ty*(rw/3))%rw)<2){r*=0.78f;g*=0.78f;b*=0.78f;} float arc=std::sin((x%rw)/(float)rw*3.14159f); r*=0.9f+0.15f*arc; g*=0.9f+0.15f*arc; b*=0.9f+0.15f*arc; break; }
+                case TEX_GRASS: { r=0.3f+n*0.25f; g=0.62f+n*0.3f; b=0.24f+n*0.18f; float blade=std::sin(x*2.2f/K+y*1.7f/K); if(blade>0.8f){g*=1.12f;} float patch=noise2(x,y,0.3f); if(patch<0.3f){r*=1.15f;g*=0.9f;b*=0.9f;} break; }
+                case TEX_WOOD: { float grain=0.5f+0.5f*std::sin(y*0.55f/K+std::sin(x*0.05f/K)*3.0f); r=0.55f+grain*0.25f; g=0.38f+grain*0.16f; b=0.22f+grain*0.1f; int ph=(int)(64*K); if((y%ph)<3){r*=0.6f;g*=0.6f;b*=0.6f;} float knot=noise2(x,y,0.8f); if(knot>0.86f){r*=0.7f;g*=0.65f;b*=0.6f;} break; }
+                case TEX_METAL: { float v=0.62f+n*0.22f; r=v*0.95f; g=v; b=v*1.05f; int m=(int)(52*K); if((x%m)<2){r*=0.7f;g*=0.7f;b*=0.7f;} if((x%m)==m/2&&(y%m)==m/2){r=g=b=0.35f;} float rust=noise2(x,y,0.45f); if(rust>0.8f){r=r*0.6f+0.35f; g*=0.55f; b*=0.45f;} float streak=std::sin(x*1.3f/K); if(streak>0.96f){r*=1.05f;g*=0.8f;b*=0.7f;} break; }
                 case TEX_SAND: { r=0.86f+n*0.12f; g=0.76f+n*0.1f; b=0.55f+n*0.08f; if(rnd()<0.01f){r*=0.85f;g*=0.85f;b*=0.85f;} break; }
+                case TEX_DIRT: { r=0.45f+n*0.2f; g=0.34f+n*0.15f; b=0.22f+n*0.1f; float clod=noise2(x,y,0.9f); if(clod>0.75f){r*=0.8f;g*=0.78f;b*=0.75f;} if(rnd()<0.008f){r*=1.2f;g*=1.15f;b*=1.1f;} break; }
+                case TEX_TILE: { int tw=(int)(26*K), th=(int)(26*K); bool grout=((x%tw)<2)||((y%th)<2); if(grout){r=0.72f;g=0.74f;b=0.72f;} else {float hv=std::sin((x/tw)*12.9f+(y/th)*78.2f)*437.0f; float tv=0.88f+0.14f*(hv-std::floor(hv)); r=0.82f*tv; g=0.88f*tv; b=0.86f*tv; float sheen=std::sin((x+y)*0.08f/K); r*=0.96f+0.06f*sheen; g*=0.96f+0.06f*sheen; b*=0.96f+0.06f*sheen;} break; }
                 default: break;
             }
             int o=(y*S+x)*4; auto cl=[](float v){ return (unsigned char)std::max(0.0f,std::min(255.0f,v*255)); };
@@ -133,6 +143,17 @@ void Renderer::makeTextures(){
             GLfloat maxA=1; glGetFloatv(0x84FF,&maxA); // GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
             glTexParameterf(GL_TEXTURE_2D,0x84FE,std::min(8.0f,maxA)); // GL_TEXTURE_MAX_ANISOTROPY_EXT
         }
+    }
+    // 0.9 Chinese neon sign textures (generated header, original text rendering)
+    for(int i=0;i<SIGN_COUNT;i++){
+        int id=TEX_SIGN0+i;
+        glGenTextures(1,&tex_[id]); glBindTexture(GL_TEXTURE_2D,tex_[id]);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,SIGN_W,SIGN_H,0,GL_RGBA,GL_UNSIGNED_BYTE,SIGN_DATA[i]);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
 }
 bool Renderer::initGL(int width, int height){
@@ -239,6 +260,48 @@ void Renderer::drawGlass(float x,float y,float w,float h,float r,float g,float b
     glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
 }
 void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
+    // 0.9 HK vehicles: double-decker tram （叮叮车）, double-decker bus, Star-Ferry-style boat.
+    // All original box models; tram/ferry run as traffic vehicles in World::update.
+    if(c.type=="tram"||c.type=="bus"||c.type=="ferry"){
+        Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw);
+        float body[4]={c.color[0],c.color[1],c.color[2],1};
+        float dark[4]={0.08f,0.08f,0.1f,1}; float glassC[4]={0.5f,0.75f,0.9f,1}; float white[4]={0.94f,0.94f,0.92f,1};
+        if(c.type=="ferry"){
+            drawBox(vp, base*Mat4::translation(0,0.8f,0)*Mat4::scale(6.0f,1.6f,16.0f), white); // hull
+            float green[4]={0.1f,0.45f,0.3f,1};
+            drawBox(vp, base*Mat4::translation(0,0.25f,0)*Mat4::scale(6.2f,0.5f,16.2f), green); // waterline band
+            drawBox(vp, base*Mat4::translation(0,2.2f,0)*Mat4::scale(5.4f,1.4f,13.0f), white); // lower deck
+            drawBox(vp, base*Mat4::translation(0,3.6f,0)*Mat4::scale(5.0f,1.3f,11.0f), white); // upper deck
+            drawBox(vp, base*Mat4::translation(0,4.4f,0)*Mat4::scale(5.4f,0.25f,12.0f), green); // roof
+            for(int i=-2;i<=2;i++){ drawBox(vp, base*Mat4::translation(-2.75f,2.3f,i*2.4f)*Mat4::scale(0.08f,0.7f,1.4f), glassC);
+                                   drawBox(vp, base*Mat4::translation(2.75f,2.3f,i*2.4f)*Mat4::scale(0.08f,0.7f,1.4f), glassC);
+                                   drawBox(vp, base*Mat4::translation(-2.55f,3.7f,i*2.2f)*Mat4::scale(0.08f,0.6f,1.2f), glassC);
+                                   drawBox(vp, base*Mat4::translation(2.55f,3.7f,i*2.2f)*Mat4::scale(0.08f,0.6f,1.2f), glassC); }
+            drawBox(vp, base*Mat4::translation(0,5.1f,-3.5f)*Mat4::scale(0.9f,1.2f,0.9f), dark); // funnel
+            drawBox(vp, base*Mat4::translation(0,4.9f,4.5f)*Mat4::scale(0.12f,1.6f,0.12f), dark); // mast
+            return;
+        }
+        bool tram = c.type=="tram";
+        float len = tram?9.0f:10.5f, wid = tram?2.3f:2.5f;
+        drawBoxTex(vp, base*Mat4::translation(0,1.15f,0)*Mat4::scale(wid,1.5f,len), body, TEX_METAL, 2.0f); // lower deck
+        drawBoxTex(vp, base*Mat4::translation(0,2.75f,0)*Mat4::scale(wid,1.45f,len), body, TEX_METAL, 2.0f); // upper deck
+        drawBox(vp, base*Mat4::translation(0,3.55f,0)*Mat4::scale(wid*0.92f,0.18f,len*0.96f), white); // roof
+        for(int i=0;i<5;i++){ float zz=-len/2+1.2f+i*(len-2.4f)/4.0f;
+            drawBox(vp, base*Mat4::translation(-wid/2-0.02f,1.35f,zz)*Mat4::scale(0.06f,0.8f,1.3f), glassC);
+            drawBox(vp, base*Mat4::translation(wid/2+0.02f,1.35f,zz)*Mat4::scale(0.06f,0.8f,1.3f), glassC);
+            drawBox(vp, base*Mat4::translation(-wid/2-0.02f,2.95f,zz)*Mat4::scale(0.06f,0.75f,1.3f), glassC);
+            drawBox(vp, base*Mat4::translation(wid/2+0.02f,2.95f,zz)*Mat4::scale(0.06f,0.75f,1.3f), glassC); }
+        drawBox(vp, base*Mat4::translation(0,2.05f,0)*Mat4::scale(wid+0.06f,0.22f,len), white); // between-decks band
+        if(tram){ drawBox(vp, base*Mat4::translation(0,3.9f,0)*Mat4::rotationZ(0.5f)*Mat4::scale(0.08f,1.1f,0.08f), dark); // trolley pole
+                  drawBox(vp, base*Mat4::translation(0,4.35f,0.25f)*Mat4::scale(0.7f,0.06f,0.3f), dark); }
+        float wz2[2]={len/2-1.4f,-len/2+1.4f};
+        for(int i=0;i<2;i++) for(int sx=-1;sx<=1;sx+=2)
+            drawCyl(vp, base*Mat4::translation(sx*(wid/2-0.1f),0.4f,wz2[i])*Mat4::rotationZ(1.5708f)*Mat4::rotationY(c.wheelRot)*Mat4::scale(0.8f,0.25f,0.8f), dark, TEX_METAL);
+        if(c.headlights){ float hl[4]={1.7f,1.6f,1.05f,1};
+            drawBox(vp, base*Mat4::translation(-wid/4,0.8f,len/2+0.03f)*Mat4::scale(0.4f,0.25f,0.06f), hl);
+            drawBox(vp, base*Mat4::translation(wid/4,0.8f,len/2+0.03f)*Mat4::scale(0.4f,0.25f,0.06f), hl); }
+        return;
+    }
     bool moto = c.type=="moto";
     Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw) * Mat4::rotationZ(moto? -c.steerVis*0.7f : 0.0f);
     float body[4]={c.color[0],c.color[1],c.color[2],1};
@@ -408,7 +471,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     }
     float aspect=height_>0?float(width_)/height_:1;
     float fov = st.ads?0.55f:1.05f;
-    Mat4 proj=Mat4::perspective(fov,aspect,0.1f,180.0f); // 0.7: near plane 0.1 (was 0.08)
+    Mat4 proj=Mat4::perspective(fov,aspect,0.1f,3500.0f); // 0.9: 1:1 HK map far plane (near stays 0.1)
     Vec3 eye, target;
     const Vehicle* car = world.drivingIdx>=0 ? &world.vehicles[world.drivingIdx] : nullptr;
     if (st.firstPerson && !st.driving) {
@@ -477,6 +540,11 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     Mat4 vp = proj * lookAt(eye,target,{0,1,0});
     glUseProgram(sceneProg_); glUniform3f(glGetUniformLocation(sceneProg_,"uCam"),eye.x,eye.y,eye.z);
     for (const auto& b : world.boxes) {
+        // 0.9 distance culling for 1:1 HK map: skip small boxes >700m away (ground/water/hills are large, always drawn)
+        { float dx=b.center.x-eye.x, dy=b.center.y-eye.y, dz=b.center.z-eye.z;
+          float d2=dx*dx+dy*dy+dz*dz;
+          float big=std::max(b.size.x,std::max(b.size.y,b.size.z));
+          if(d2>700.0f*700.0f && big<80.0f) continue; }
         // 0.8 emissive: neon signs glow always (tint color); windows glow warm at night
         float em = b.emissive + b.emissiveNight*gNight;
         static const float warm[4]={1.0f,0.78f,0.42f,1};

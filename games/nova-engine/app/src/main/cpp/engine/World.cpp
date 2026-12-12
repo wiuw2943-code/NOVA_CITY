@@ -4,6 +4,7 @@ namespace nova {
 static int texForBox(Vec3 c, Vec3 s, float r, float g, float b){
     // 0.6 procedural texture assignment (ids match Renderer TexId)
     if(s.y<0.25f && (s.x>20||s.z>20)){ // ground / roads / sidewalks
+        if(r>0.38f && r<0.55f && g>0.25f && g<0.42f && b<0.3f) return 10; // dirt (0.9 farm/fields)
         if(r>0.7f && g>0.6f && b<0.65f) return 9; // sand (0.8 beach)
         if(g>r && g>b) return 6; // grass
         if(r>0.55f) return 2;    // concrete sidewalk
@@ -13,7 +14,7 @@ static int texForBox(Vec3 c, Vec3 s, float r, float g, float b){
     if(r>0.35f && g<0.3f && b<0.25f && s.y<1.2f) return 5; // roof-ish red-brown slabs
     if(std::abs(r-g)<0.06f && std::abs(g-b)<0.08f && r>0.45f) return 8; // grey metal
     if(r>0.4f && g>0.28f && b<0.35f) return 7; // wood crates/furniture
-    if(s.y>2.5f) return ((int)(c.x+c.z)%2==0)?4:3; // building walls: plaster/brick alternate
+    if(s.y>2.5f){ int h=((int)(c.x*0.5f+c.z*0.5f)%3+3)%3; return h==0?4:(h==1?11:3); } // 0.9 walls: plaster / HK tile / brick
     return 4;
 }
 void World::box(Vec3 c, Vec3 s, float r, float g, float b, bool col) {
@@ -164,204 +165,300 @@ void World::building(float x, float z, float w, float d, float h, float r, float
     }
 }
 void World::build() {
+    // ===== 0.9 HONG KONG MAP (1:1 meter layout, stylized homage, all original geometry) =====
+    // Coordinates in meters. Victoria Harbour is 1000m wide (z -500..500) between
+    // Kowloon Peninsula (north, z<-500) and Hong Kong Island (south, z>500), matching
+    // the real TST-Central crossing distance. Detailed district (interiors, doors,
+    // shops): Tsim Sha Tsui waterfront + Central/Wan Chai + Mong Kok + Sham Shui Po.
+    // The rest of HK Island / Kowloon is simplified massing (solid blocks, coarse
+    // colliders, no interiors) to be filled district-by-district in later versions.
+    // Landmark-inspired shapes are original stylized interpretations, not copies.
     boxes.clear(); doors.clear(); vehicles.clear(); peds.clear(); loots.clear(); shops.clear(); lamps.clear(); trafficLights.clear();
-    box({0,-0.1f,0}, {140,0.2f,140}, 0.16f,0.3f,0.14f, false);
-    box({0,0.01f,0}, {10,0.04f,140}, 0.12f,0.12f,0.13f, false);
-    box({0,0.01f,0}, {140,0.04f,10}, 0.12f,0.12f,0.13f, false);
-    box({-35,0.01f,0}, {7,0.04f,140}, 0.13f,0.13f,0.14f, false);
-    box({35,0.01f,0}, {7,0.04f,140}, 0.13f,0.13f,0.14f, false);
-    box({0,0.01f,-35}, {140,0.04f,7}, 0.13f,0.13f,0.14f, false);
-    box({0,0.01f,35}, {140,0.04f,7}, 0.13f,0.13f,0.14f, false);
-    for (int i = -6; i <= 6; i++) {
-        box({0,0.04f,i*10.0f}, {0.3f,0.02f,3}, 0.9f,0.9f,0.85f, false);
-        box({i*10.0f,0.04f,0}, {3,0.02f,0.3f}, 0.9f,0.9f,0.85f, false);
-    }
-    // sidewalks along main roads + crosswalks at center intersection
-    box({-6.2f,0.05f,0}, {2.2f,0.08f,140}, 0.62f,0.62f,0.6f, false);
-    box({6.2f,0.05f,0}, {2.2f,0.08f,140}, 0.62f,0.62f,0.6f, false);
-    box({0,0.05f,-6.2f}, {140,0.08f,2.2f}, 0.62f,0.62f,0.6f, false);
-    box({0,0.05f,6.2f}, {140,0.08f,2.2f}, 0.62f,0.62f,0.6f, false);
-    for (int i = -2; i <= 2; i++) {
-        box({i*1.6f,0.05f,-7.5f}, {0.9f,0.02f,2.4f}, 0.92f,0.92f,0.9f, false);
-        box({i*1.6f,0.05f,7.5f}, {0.9f,0.02f,2.4f}, 0.92f,0.92f,0.9f, false);
-        box({-7.5f,0.05f,i*1.6f}, {2.4f,0.02f,0.9f}, 0.92f,0.92f,0.9f, false);
-        box({7.5f,0.05f,i*1.6f}, {2.4f,0.02f,0.9f}, 0.92f,0.92f,0.9f, false);
-    }
-    // traffic lights at center + side intersections (drawn dynamic in Renderer)
-    trafficLights.push_back({5.5f,0,-5.5f}); trafficLights.push_back({-5.5f,0,5.5f});
-    trafficLights.push_back({30.5f,0,-5.5f}); trafficLights.push_back({-30.5f,0,5.5f});
-    // benches, trash bins, signs
-    for (int i = 0; i < 8; i++) {
-        float bx = -42 + i*12.0f, bz = (i%2? -8.5f : 8.5f);
-        box({bx,0.45f,bz}, {2.0f,0.12f,0.6f}, 0.45f,0.32f,0.2f);
-        box({bx,0.75f,bz + (i%2?0.3f:-0.3f)}, {2.0f,0.5f,0.1f}, 0.45f,0.32f,0.2f, false);
-        box({bx+3,0.5f,bz}, {0.55f,1.0f,0.55f}, 0.25f,0.5f,0.3f);
-    }
-    for (int i = 0; i < 6; i++) { // hydrants + barriers (0.6 props)
-        float hx = -40 + i*16.0f, hz = (i%2? 7.8f : -7.8f);
-        box({hx,0.35f,hz}, {0.4f,0.7f,0.4f}, 0.85f,0.2f,0.15f);
-        box({hx,0.78f,hz}, {0.28f,0.18f,0.28f}, 0.9f,0.85f,0.3f, false);
-        box({hx+5,0.5f,hz}, {2.2f,0.7f,0.35f}, 0.9f,0.5f,0.15f);
-        box({hx+5,0.85f,hz}, {2.2f,0.14f,0.38f}, 0.95f,0.95f,0.95f, false);
-    }
-    for (int i = 0; i < 6; i++) {
-        float sx = -50 + i*20.0f, sz = (i%2? -9.5f : 9.5f);
-        box({sx,1.4f,sz}, {0.12f,2.8f,0.12f}, 0.35f,0.35f,0.38f);
-        box({sx,2.9f,sz}, {1.6f,0.7f,0.08f}, 0.15f,0.4f,0.75f, false);
-    }
-    // 0.7 street props density (Kenney City Kit Roads / Quaternius street props style):
-    // bus stops, mailboxes, dumpsters, planters, curbs, side-intersection crosswalks
-    for (int i = 0; i < 2; i++) { // bus stops
-        float bx = i==0 ? -14.0f : 22.0f, bz = i==0 ? 8.2f : -8.2f;
-        box({bx,1.25f,bz}, {0.1f,2.5f,0.1f}, 0.3f,0.3f,0.33f);
-        box({bx+3.2f,1.25f,bz}, {0.1f,2.5f,0.1f}, 0.3f,0.3f,0.33f);
-        box({bx+1.6f,2.55f,bz}, {3.8f,0.1f,1.3f}, 0.2f,0.45f,0.7f, false); // roof
-        box({bx+1.6f,1.5f,bz+0.55f}, {3.4f,1.6f,0.05f}, 0.5f,0.7f,0.85f, false); // glass back
-        box({bx+1.6f,0.45f,bz+0.2f}, {3.0f,0.1f,0.5f}, 0.45f,0.32f,0.2f); // bench
-    }
-    for (int i = 0; i < 6; i++) { // mailboxes + planters
-        float mx = -44 + i*17.0f, mz = (i%2? -7.6f : 7.6f);
-        box({mx,0.55f,mz}, {0.55f,1.1f,0.45f}, 0.15f,0.4f,0.75f);
-        box({mx+4,0.3f,mz}, {1.2f,0.6f,0.6f}, 0.55f,0.4f,0.28f);
-        box({mx+4,0.85f,mz}, {1.1f,0.5f,0.55f}, 0.2f,0.5f,0.22f, false); // shrub
-    }
-    for (int i = 0; i < 5; i++) { // dumpsters behind shops
-        float dx = -30 + i*16.0f, dz = (i%2? -22.0f : 24.0f);
-        box({dx,0.65f,dz}, {2.2f,1.3f,1.2f}, 0.22f,0.45f,0.3f);
-        box({dx,1.35f,dz}, {2.25f,0.12f,1.25f}, 0.18f,0.38f,0.25f, false);
-    }
-    // curbs along main sidewalks (visual)
-    box({-5.05f,0.09f,0}, {0.18f,0.12f,140}, 0.75f,0.75f,0.72f, false);
-    box({5.05f,0.09f,0}, {0.18f,0.12f,140}, 0.75f,0.75f,0.72f, false);
-    box({0,0.09f,-5.05f}, {140,0.12f,0.18f}, 0.75f,0.75f,0.72f, false);
-    box({0,0.09f,5.05f}, {140,0.12f,0.18f}, 0.75f,0.75f,0.72f, false);
-    // crosswalks at side intersections x=+-35, z=+-35
-    for (int s = -1; s <= 1; s += 2) for (int i = -1; i <= 1; i++) {
-        box({s*35.0f+i*1.7f,0.05f,-6.0f}, {0.9f,0.02f,2.2f}, 0.92f,0.92f,0.9f, false);
-        box({s*35.0f+i*1.7f,0.05f,6.0f}, {0.9f,0.02f,2.2f}, 0.92f,0.92f,0.9f, false);
-        box({-6.0f,0.05f,s*35.0f+i*1.7f}, {2.2f,0.02f,0.9f}, 0.92f,0.92f,0.9f, false);
-        box({6.0f,0.05f,s*35.0f+i*1.7f}, {2.2f,0.02f,0.9f}, 0.92f,0.92f,0.9f, false);
-    }
-    building(-16,-16, 10,9, 4.5f, 0.75f,0.6f,0.45f, true, "民居");
-    building(16,-16, 12,10, 6, 0.6f,0.65f,0.72f, true, "枪店");
-    building(-16,16, 9,9, 4, 0.8f,0.7f,0.55f, true, "便利店");
-    building(18,18, 14,11, 7, 0.55f,0.5f,0.6f, true, "公寓");
-    building(-32,2, 10,14, 5, 0.7f,0.55f,0.4f, true, "诊所");
-    building(32,-4, 11,9, 5.5f, 0.65f,0.6f,0.5f, true, "车行");
-    building(2,-32, 13,10, 6.5f, 0.6f,0.55f,0.65f, true, "警局");
-    building(-4,34, 10,10, 4.5f, 0.78f,0.62f,0.48f, true, "服装店");
-    building(34,32, 18,14, 8, 0.5f,0.55f,0.6f, true, "仓库");
-    building(-48,-32, 11,9, 5, 0.72f,0.58f,0.42f, true, "安全屋");
-    building(48,20, 10,12, 5.5f, 0.62f,0.58f,0.66f, true, "药店");
-    building(-20,-48, 12,9, 4.5f, 0.7f,0.64f,0.5f, true, "民居");
-    // shop zones (in front of doors, z+ side)
-    auto shop=[&](float x,float z,const char* t,const char* n){ ShopZone s; s.x=x; s.z=z; s.type=t; s.name=n; shops.push_back(s); };
-    shop(16,-9.5f,"gun","枪店"); shop(-16,22.5f,"store","便利店"); shop(-32,10.5f,"clinic","诊所");
-    shop(32,2.5f,"car","车行"); shop(-4,40.5f,"clothes","服装店"); shop(48,27.5f,"pharm","药店");
-    shop(-48,-25.5f,"safe","安全屋"); shop(34,24.5f,"garage","车库·改车");
-    for (int i = 0; i < 10; i++) {
-        float x = -45 + (i * 37 % 90), z = -40 + (i * 53 % 80);
-        if (std::abs(x) < 7 || std::abs(z) < 7) continue;
-        box({x,0.6f,z}, {1.2f,1.2f,1.2f}, 0.62f,0.48f,0.3f);
-        box({x,1.7f,z+0.2f}, {0.9f,0.9f,0.9f}, 0.55f,0.42f,0.26f);
-    }
-    for (int i = 0; i < 6; i++) {
-        float x = -50 + i*19, z = (i%2? -26 : 26);
-        box({x,1.3f,z}, {6,2.6f,2.4f}, 0.25f+0.1f*i, 0.45f, 0.55f);
-    }
-    for (int i = 0; i < 14; i++) {
-        float x = -55 + (i * 29 % 110), z = -50 + (i * 41 % 100);
-        if (std::abs(x) < 8 || std::abs(z) < 8) continue;
-        box({x,1.2f,z}, {0.35f,2.4f,0.35f}, 0.4f,0.28f,0.16f);
-        if (i % 3 == 0) { // pine: stacked shrinking tiers (0.7 variety)
-            box({x,2.8f,z}, {2.4f,1.1f,2.4f}, 0.12f,0.4f,0.16f, false);
-            box({x,3.8f,z}, {1.8f,1.0f,1.8f}, 0.14f,0.44f,0.18f, false);
-            box({x,4.7f,z}, {1.2f,0.9f,1.2f}, 0.16f,0.48f,0.2f, false);
-            box({x,5.5f,z}, {0.6f,0.8f,0.6f}, 0.18f,0.52f,0.22f, false);
-        } else { // round canopy blobs
-            box({x,3.4f,z}, {2.2f,2.2f,2.2f}, 0.15f,0.45f,0.18f, false);
-            box({x+0.9f,2.8f,z+0.5f}, {1.5f,1.5f,1.5f}, 0.18f,0.5f,0.2f, false);
-            box({x-0.8f,3.9f,z-0.4f}, {1.4f,1.4f,1.4f}, 0.13f,0.42f,0.16f, false);
-            box({x+0.2f,4.4f,z}, {1.2f,1.1f,1.2f}, 0.2f,0.52f,0.22f, false);
-        }
-        box({x+6,2.2f,z+4}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f);
-        box({x+6,4.5f,z+4}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false);
-        lamps.push_back({x+6,4.5f,z+4});
-    }
-    // 0.8 Vice City: palm trees along main avenues + beach/coast strip at south edge.
-    // Trunks are thin colliders; fronds/umbrellas are decoration. Spawn (0,16) stays clear.
-    auto palm=[&](float x,float z,float lean){
-        float px=x, pz=z;
-        for(int s=0;s<4;s++){ // leaning segmented trunk
-            box({px,0.65f+s*1.25f,pz}, {0.3f,1.35f,0.3f}, 0.42f,0.3f,0.18f);
-            px+=lean*0.16f;
-        }
-        float topY=5.1f;
-        for(int f=0;f<6;f++){ // fronds
-            float a=f*1.047f;
-            boxR({px+std::sin(a)*0.85f, topY, pz+std::cos(a)*0.85f}, {0.4f,0.06f,1.9f}, 0.12f,0.45f,0.2f, 0.55f, a);
-        }
-        box({px+0.18f,topY-0.25f,pz}, {0.22f,0.22f,0.22f}, 0.35f,0.26f,0.14f, false); // coconuts
-        box({px-0.18f,topY-0.3f,pz+0.1f}, {0.2f,0.2f,0.2f}, 0.35f,0.26f,0.14f, false);
+    auto sign=[&](float x,float y,float z,float w,float h,int id,float rotY=0.0f){
+        StaticBox sb; sb.center={x,y,z}; sb.size={w,h,0.12f}; sb.color[0]=1;sb.color[1]=1;sb.color[2]=1;sb.color[3]=1;
+        sb.collider=false; sb.tex=12+id; sb.uvScale=1.0f; sb.emissive=1.25f; sb.rotY=rotY; boxes.push_back(sb);
     };
-    for(float z=-56; z<=56; z+=14){ if(std::abs(z)<9) continue; palm(-7.8f,z,1); palm(7.8f,z,-1); }
-    for(float x=-56; x<=56; x+=14){ if(std::abs(x)<9) continue; palm(x,-7.8f,1); palm(x,7.8f,-1); }
-    // beach: sand strip + water + foam line + umbrellas + palms (south edge, inside wall)
-    box({0,0.03f,63.5f}, {140,0.06f,13}, 0.86f,0.76f,0.55f, false); // sand (TEX_SAND via texForBox)
-    box({0,0.015f,67.9f}, {140,0.03f,4.2f}, 0.08f,0.32f,0.55f, false); // water
-    boxes.back().emissive=0.3f; boxes.back().tex=0;
-    box({0,0.04f,65.7f}, {140,0.02f,0.35f}, 0.95f,0.97f,1.0f, false); // foam line
+    // ---- ground / water ----
+    box({0,-0.1f,1050}, {3000,0.2f,1100}, 0.16f,0.3f,0.14f, false);   // HK Island land z 500..1600
+    box({0,-0.1f,-1050}, {3000,0.2f,1100}, 0.16f,0.3f,0.14f, false);  // Kowloon land z -1600..-500
+    box({0,0.02f,0}, {3000,0.05f,1000}, 0.08f,0.32f,0.55f, false);    // Victoria Harbour
+    boxes.back().emissive=0.25f; boxes.back().tex=0;
+    box({0,0.015f,1650}, {3000,0.03f,100}, 0.08f,0.32f,0.55f, false); // south sea
+    boxes.back().emissive=0.25f; boxes.back().tex=0;
+    box({0,0.03f,1560}, {3000,0.06f,80}, 0.86f,0.76f,0.55f, false);   // south beach sand
+    box({0,0.04f,1598}, {3000,0.02f,0.4f}, 0.95f,0.97f,1.0f, false);  // foam line
     boxes.back().emissive=0.2f; boxes.back().tex=0;
-    { float ux[4]={-30,-10,15,40}; float uc[4][3]={{1,0.18f,0.53f},{0,0.9f,1},{1,0.55f,0.25f},{0.95f,0.95f,0.95f}};
-      for(int i=0;i<4;i++){
-          box({ux[i],1.1f,61.5f}, {0.08f,2.2f,0.08f}, 0.6f,0.55f,0.5f);
-          boxR({ux[i],2.25f,61.5f}, {2.3f,0.08f,2.3f}, uc[i][0],uc[i][1],uc[i][2], 0.18f, 0.4f);
-          boxes.back().emissive=0.15f;
-      } }
-    palm(-45,60.5f,1); palm(5,60.5f,-1); palm(50,60.5f,1);
-    box({0,1.5f,-70}, {140,3,1}, 0.4f,0.4f,0.42f);
-    box({0,1.5f,70}, {140,3,1}, 0.4f,0.4f,0.42f);
-    box({-70,1.5f,0}, {1,3,140}, 0.4f,0.4f,0.42f);
-    box({70,1.5f,0}, {1,3,140}, 0.4f,0.4f,0.42f);
-    // vehicles (merged from extraction_game: sedan/pickup/taxi/police/SUV by color+scale)
+    // seawalls (colliders) with gaps at bridge (x -10..10) and ferry piers (x -308..-292)
+    for(int side=-1;side<=1;side+=2){
+        float z=side*500.0f;
+        box({-904,0.6f,z}, {1192,1.2f,1.5f}, 0.55f,0.55f,0.53f); // -1500..-308 (pier gap -308..-292)
+        box({755,0.6f,z}, {1490,1.2f,1.5f}, 0.55f,0.55f,0.53f);
+        box({-151,0.6f,z}, {282,1.2f,1.5f}, 0.55f,0.55f,0.53f); // between pier gap and bridge gap
+    }
+    // ---- cross-harbour bridge (drivable, x=0) ----
+    box({0,0.05f,0}, {16,0.1f,1000}, 0.12f,0.12f,0.13f, false);       // deck (near-flush)
+    box({-8.2f,0.7f,0}, {0.5f,1.4f,1000}, 0.6f,0.62f,0.65f);          // barriers
+    box({8.2f,0.7f,0}, {0.5f,1.4f,1000}, 0.6f,0.62f,0.65f);
+    for(float z=-400;z<=400;z+=100){ box({-8.2f,3.2f,z}, {0.3f,5.0f,0.3f}, 0.4f,0.4f,0.45f, false); box({8.2f,3.2f,z}, {0.3f,5.0f,0.3f}, 0.4f,0.4f,0.45f, false);
+        box({0,5.6f,z}, {17,0.3f,0.3f}, 0.4f,0.4f,0.45f, false); }    // light gantries
+    for(float z=-480;z<=480;z+=24) box({0,0.12f,z}, {0.3f,0.02f,3}, 0.9f,0.9f,0.85f, false); // lane dashes
+    // ferry piers (walkable decks into the harbour at x=-300)
+    for(int side=-1;side<=1;side+=2){
+        float zc=side*478.0f;
+        box({-300,0.15f,zc}, {14,0.3f,44}, 0.5f,0.42f,0.3f);           // pier deck (0.3m step-up)
+        box({-300,2.2f,side*496.0f}, {16,3.4f,10}, 0.85f,0.87f,0.85f); // pier building (solid)
+        box({-300,4.1f,side*496.0f}, {17,0.25f,11}, 0.1f,0.45f,0.3f, false); // green roof
+        sign(-300,3.0f,side*490.8f, 6,1.5f, 7, side<0?0.0f:3.14159f);  // 地鐵站-style pier sign (generic transit)
+    }
+    // ---- main roads ----
+    box({0,0.01f,545}, {2800,0.04f,12}, 0.12f,0.12f,0.13f, false);    // island north-shore road (tram route)
+    box({0,0.01f,-545}, {2800,0.04f,12}, 0.12f,0.12f,0.13f, false);   // Kowloon waterfront road
+    box({0,0.01f,0}, {14,0.04f,2800}, 0.12f,0.12f,0.13f, false);      // bridge + Nathan Rd / Central axis (under water hidden)
+    box({-400,0.01f,-1050}, {10,0.04f,1100}, 0.13f,0.13f,0.14f, false);
+    box({400,0.01f,-1050}, {10,0.04f,1100}, 0.13f,0.13f,0.14f, false);
+    box({300,0.01f,1050}, {10,0.04f,1100}, 0.13f,0.13f,0.14f, false);
+    box({-300,0.01f,1050}, {10,0.04f,1100}, 0.13f,0.13f,0.14f, false);
+    box({0,0.01f,-850}, {2800,0.04f,10}, 0.13f,0.13f,0.14f, false);   // Kowloon E-W (Mong Kok / SSP)
+    box({0,0.01f,-1150}, {2800,0.04f,10}, 0.13f,0.13f,0.14f, false);
+    box({0,0.01f,850}, {2800,0.04f,10}, 0.13f,0.13f,0.14f, false);    // Island E-W
+    box({0,0.01f,1150}, {2800,0.04f,10}, 0.13f,0.13f,0.14f, false);
+    // tram tracks (two steel lines on island road)
+    box({0,0.05f,542.5f}, {1200,0.02f,0.18f}, 0.7f,0.72f,0.75f, false);
+    box({0,0.05f,547.5f}, {1200,0.02f,0.18f}, 0.7f,0.72f,0.75f, false);
+    // promenades
+    box({0,0.05f,-522}, {700,0.08f,26}, 0.62f,0.62f,0.6f, false);     // TST promenade
+    box({0,0.05f,522}, {700,0.08f,26}, 0.62f,0.62f,0.6f, false);      // Central promenade
+    // traffic lights at detailed-district junctions
+    trafficLights.push_back({8,0,-538}); trafficLights.push_back({-8,0,538});
+    trafficLights.push_back({8,0,-842}); trafficLights.push_back({-592,0,-842});
+    // lamps along detailed roads
+    for(float x=-240;x<=240;x+=40){ lamps.push_back({x,4.5f,-534}); lamps.push_back({x,4.5f,534});
+        box({x,2.2f,-534}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({x,4.5f,-534}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false);
+        box({x,2.2f,534}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f); box({x,4.5f,534}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false); }
+    for(float z=-640;z<=-560;z+=40){ lamps.push_back({-8,4.5f,z}); lamps.push_back({8,4.5f,z+600}); }
+    // ===== DETAILED DISTRICT: Tsim Sha Tsui (Kowloon south tip) =====
+    // Clock Tower (stylized original: slender shaft + clock faces + pyramid cap)
+    box({60,11,-528}, {3.2f,22,3.2f}, 0.78f,0.62f,0.45f);
+    box({60,22.6f,-528}, {3.8f,1.2f,3.8f}, 0.7f,0.55f,0.4f, false);
+    boxR({60,24.2f,-528}, {3.0f,2.2f,3.0f}, 0.35f,0.3f,0.28f, 0, 0.785f);
+    for(int f=0;f<4;f++){ float a=f*1.5708f; float fx=60+std::sin(a)*1.65f, fz=-528+std::cos(a)*1.65f;
+        box({fx,20.5f,fz}, {1.8f,1.8f,0.1f}, 0.95f,0.95f,0.9f, false); boxes.back().emissive=0.5f; boxes.back().tex=0; boxes.back().rotY=a;
+        box({fx,20.5f,fz}, {0.12f,0.8f,0.14f}, 0.1f,0.1f,0.12f, false); boxes.back().rotY=a; }
+    building(-80,-580, 12,10, 6, 0.72f,0.6f,0.48f, true, "藥房");       // pharmacy
+    building(40,-600, 13,10, 6.5f, 0.65f,0.62f,0.7f, true, "服裝店");   // clothes
+    building(-160,-620, 11,10, 5, 0.75f,0.63f,0.5f, true, "安全屋");   // safehouse
+    building(120,-600, 14,11, 7, 0.6f,0.58f,0.66f, true, "警局");      // police
+    building(-40,-640, 12,10, 8, 0.7f,0.6f,0.52f, true, "唐樓");       // tong lau
+    building(90,-650, 12,10, 9, 0.68f,0.64f,0.55f, true, "唐樓");
+    building(-200,-580, 12,10, 7, 0.73f,0.61f,0.49f, true, "唐樓");
+    building(190,-620, 13,11, 8, 0.66f,0.6f,0.58f, true, "酒店");
+    sign(-80,4.2f,-574.8f, 7,1.6f, 1); sign(40,4.4f,-594.8f, 7,1.6f, 2);
+    sign(-40,4.2f,-634.8f, 7,1.6f, 0); sign(90,4.2f,-644.8f, 7,1.6f, 3);
+    sign(-200,4.2f,-574.8f, 7,1.6f, 6); sign(190,4.6f,-614.3f, 8,1.8f, 4);
+    // MTR entrance (TST): kiosk + sign
+    box({0,1.1f,-562}, {5,2.2f,3}, 0.3f,0.32f,0.36f);
+    box({0,2.35f,-562}, {5.6f,0.2f,3.6f}, 0.15f,0.15f,0.18f, false);
+    sign(0,1.7f,-560.4f, 4.5f,1.1f, 7);
+    // footbridge over waterfront road (deck + 0.3m stairs)
+    box({80,4.6f,-545}, {4,0.3f,20}, 0.55f,0.57f,0.6f);
+    box({78.2f,5.5f,-545}, {0.15f,1.2f,20}, 0.4f,0.42f,0.45f, false);
+    box({81.8f,5.5f,-545}, {0.15f,1.2f,20}, 0.4f,0.42f,0.45f, false);
+    for(int i=0;i<14;i++){ box({80,0.15f+i*0.32f,-558.5f-i*0.9f}, {4,0.3f,1.0f}, 0.55f,0.57f,0.6f);
+                          box({80,0.15f+i*0.32f,-531.5f+i*0.9f}, {4,0.3f,1.0f}, 0.55f,0.57f,0.6f); }
+    // market stalls （排檔） along TST side street
+    for(int i=0;i<6;i++){ float sx=-120+i*16.0f;
+        box({sx,0.55f,-556}, {3.2f,1.1f,2.2f}, 0.5f,0.38f,0.24f);
+        boxR({sx,2.5f,-556}, {3.8f,0.08f,3.0f}, 0.75f,0.25f+0.08f*i,0.2f, 0.22f, 0);
+        box({sx-1.5f,1.25f,-557.2f}, {0.1f,2.5f,0.1f}, 0.35f,0.35f,0.38f, false);
+        box({sx+1.5f,1.25f,-557.2f}, {0.1f,2.5f,0.1f}, 0.35f,0.35f,0.38f, false); }
+    // ===== DETAILED DISTRICT: Central + Wan Chai (HK Island north shore) =====
+    // IFC-inspired tapered tower (stylized, ~120m gameplay height, stacked shrinking tiers)
+    box({-120,20,580}, {26,40,26}, 0.55f,0.62f,0.7f);
+    box({-120,55,580}, {21,30,21}, 0.58f,0.65f,0.72f);
+    box({-120,82,580}, {16,24,16}, 0.6f,0.67f,0.74f);
+    box({-120,102,580}, {11,16,11}, 0.62f,0.69f,0.76f);
+    box({-120,114,580}, {6,8,6}, 0.65f,0.72f,0.78f);
+    boxes.back().emissiveNight=0.4f;
+    // Bank-of-China-inspired triangular-braced tower (stylized: shaft + diagonal braces + pointed top)
+    box({80,45,590}, {18,90,18}, 0.6f,0.66f,0.72f);
+    for(int i=0;i<4;i++){ float y=12+i*22.0f;
+        boxR({80,y,599.2f}, {20,2.2f,0.4f}, 0.3f,0.34f,0.4f, 0, 0); boxes.back().rotX=0.6f;
+        boxR({80,y,580.8f}, {20,2.2f,0.4f}, 0.3f,0.34f,0.4f, 0, 0); boxes.back().rotX=-0.6f; }
+    boxR({80,95,590}, {12,10,12}, 0.6f,0.66f,0.72f, 0, 0.785f);
+    box({80,103,590}, {0.4f,8,0.4f}, 0.3f,0.3f,0.33f, false);
+    boxes.back().emissive=0.8f; boxes.back().tex=0;
+    building(0,620, 12,10, 6, 0.74f,0.62f,0.5f, true, "便利店");       // convenience store
+    building(-60,640, 12,10, 8, 0.68f,0.6f,0.54f, true, "唐樓");
+    building(150,620, 13,11, 9, 0.64f,0.6f,0.62f, true, "寫字樓");
+    building(-190,610, 12,10, 7, 0.71f,0.61f,0.5f, true, "唐樓");
+    building(420,580, 12,10, 6, 0.76f,0.64f,0.52f, true, "診所");      // Wan Chai clinic
+    building(470,610, 12,10, 8, 0.67f,0.59f,0.53f, true, "唐樓");
+    building(380,620, 11,10, 7, 0.7f,0.63f,0.51f, true, "唐樓");
+    sign(0,4.2f,625.2f, 7,1.6f, 4); sign(-60,4.2f,645.2f, 7,1.6f, 0);
+    sign(420,4.2f,585.2f, 7,1.6f, 1); sign(470,4.2f,615.2f, 7,1.6f, 6);
+    sign(150,4.6f,625.7f, 8,1.8f, 3); sign(-190,4.2f,615.2f, 7,1.6f, 5);
+    // MTR entrance (Central)
+    box({-30,1.1f,562}, {5,2.2f,3}, 0.3f,0.32f,0.36f);
+    box({-30,2.35f,562}, {5.6f,0.2f,3.6f}, 0.15f,0.15f,0.18f, false);
+    sign(-30,1.7f,563.6f, 4.5f,1.1f, 7);
+    // Peak Tram inclined track visual (from Central toward the Peak, decorative)
+    for(int i=0;i<10;i++){ float t=i/9.0f; float tx=-60+t*180.0f, tz=660+t*300.0f, ty=1.0f+t*38.0f;
+        box({tx,ty,tz}, {2.2f,0.25f,36}, 0.35f,0.3f,0.28f, false); boxes.back().rotX=0.12f; boxes.back().rotY=0.54f; }
+    box({30,20,810}, {2.6f,2.6f,6}, 0.75f,0.2f,0.15f, false); // tram car on the incline (decorative)
+    // ===== DETAILED: Mong Kok (dense tong lau + gun shop + market) =====
+    building(0,-860, 12,10, 7, 0.7f,0.6f,0.5f, true, "槍店");          // gun shop
+    building(-40,-880, 11,10, 10, 0.68f,0.59f,0.51f, true, "唐樓");
+    building(45,-885, 11,10, 11, 0.66f,0.6f,0.54f, true, "唐樓");
+    building(-15,-820, 10,9, 9, 0.72f,0.62f,0.5f, true, "唐樓");
+    building(70,-840, 11,10, 8, 0.69f,0.61f,0.52f, true, "唐樓");
+    building(-75,-845, 11,10, 9, 0.67f,0.58f,0.5f, true, "唐樓");
+    sign(0,4.4f,-854.8f, 7,1.6f, 3); sign(-40,4.2f,-874.8f, 7,1.6f, 0);
+    sign(45,4.2f,-879.8f, 7,1.6f, 2); sign(-15,4.2f,-815.3f, 7,1.6f, 1);
+    sign(70,4.2f,-834.8f, 7,1.6f, 4); sign(-75,4.2f,-839.8f, 7,1.6f, 6);
+    // overhead neon signs across Mong Kok street (vertical boards)
+    for(int i=0;i<5;i++){ float sx=-50+i*25.0f; sign(sx,7.5f,-852, 8,1.7f, i%7); }
+    // market stalls Mong Kok
+    for(int i=0;i<8;i++){ float sx=-70+i*18.0f;
+        box({sx,0.55f,-868}, {3.4f,1.1f,2.4f}, 0.5f,0.38f,0.24f);
+        boxR({sx,2.6f,-868}, {4.0f,0.08f,3.2f}, 0.2f,0.55f,0.6f, 0.2f, 0);
+        box({sx,1.35f,-866.8f}, {2.6f,0.5f,0.5f}, 0.85f,0.6f,0.3f, false); }
+    // ===== DETAILED: Sham Shui Po (garage + car dealer + old factory) =====
+    building(-600,-860, 14,11, 6, 0.62f,0.58f,0.55f, true, "車庫");    // garage
+    building(-560,-860, 12,10, 5.5f, 0.66f,0.6f,0.52f, true, "車行");  // car dealer
+    building(-650,-900, 22,14, 9, 0.6f,0.52f,0.45f, true, "工廠");     // old factory
+    building(-520,-900, 11,10, 8, 0.69f,0.6f,0.51f, true, "唐樓");
+    building(-690,-850, 11,10, 7, 0.68f,0.59f,0.5f, true, "唐樓");
+    sign(-600,4.2f,-854.3f, 8,1.8f, 5); sign(-560,4.2f,-854.8f, 7,1.6f, 3);
+    sign(-650,5.0f,-892.8f, 9,1.8f, 5); sign(-520,4.2f,-894.8f, 7,1.6f, 0);
+    // factory chimney
+    box({-660,14,-905}, {2.5f,18,2.5f}, 0.55f,0.4f,0.34f);
+    box({-660,23.4f,-905}, {3.0f,1.0f,3.0f}, 0.4f,0.35f,0.3f, false);
+    // ===== Hills: Victoria Peak (island center-south) + Lion Rock (Kowloon north) =====
+    // Stepped terraces (stylized heights for gameplay; real Peak 552m / Lion Rock 495m).
+    auto hill=[&](float cx,float cz,float base,float top,float r0,float g0,float b0){
+        int steps=8;
+        for(int i=0;i<steps;i++){ float t=i/(float)steps; float sz=base*(1.0f-t*0.78f); float y=(i+1)*(top/steps);
+            box({cx,y/2,cz}, {sz,y,sz*0.8f}, r0*(1-t*0.2f),g0*(1-t*0.15f),b0, i==0); }
+    };
+    hill(150,1000, 420, 56, 0.2f,0.42f,0.2f);   // Victoria Peak massif
+    hill(500,-1350, 380, 48, 0.22f,0.4f,0.2f);  // Lion Rock massif
+    hill(-700,1200, 360, 40, 0.2f,0.4f,0.2f);   // island west hills
+    hill(-900,-1250, 340, 36, 0.22f,0.4f,0.2f); // Kowloon west hills
+    // Peak viewpoint platform + railing + stairs (0.3m steps up the south face)
+    box({150,57,1000}, {26,1.0f,20}, 0.6f,0.6f,0.58f);
+    box({150,58.2f,990.5f}, {26,1.4f,0.2f}, 0.35f,0.35f,0.38f, false);
+    box({150,58.2f,1009.5f}, {26,1.4f,0.2f}, 0.35f,0.35f,0.38f, false);
+    for(int i=0;i<60;i++) box({150,0.15f+i*0.95f,1150.0f-i*2.5f}, {5,0.3f,2.6f}, 0.55f,0.53f,0.5f);
+    // ===== Tiny New Territories farm corner (NW) =====
+    box({-1200,0.03f,-1350}, {220,0.06f,160}, 0.45f,0.34f,0.22f, false); // dirt ground (TEX_DIRT)
+    for(int i=0;i<8;i++) box({-1260+i*16.0f,0.25f,-1380}, {10,0.5f,70}, 0.3f,0.5f,0.22f, false); // crop rows
+    building(-1150,-1320, 12,10, 5, 0.75f,0.63f,0.5f, true, "農舍");   // farmhouse
+    // barn: red walls + gambrel-ish roof (two sloped slabs), open front
+    box({-1230,2.2f,-1310}, {14,4.4f,10}, 0.62f,0.2f,0.14f);
+    boxR({-1230,5.4f,-1312.5f}, {15,0.18f,6.5f}, 0.4f,0.18f,0.12f, 0.5f, 0);
+    boxR({-1230,5.4f,-1307.5f}, {15,0.18f,6.5f}, 0.44f,0.2f,0.13f, -0.5f, 0);
+    // silo: stacked octagon-ish boxes
+    for(int i=0;i<5;i++) box({-1195,1.5f+i*3.0f,-1305}, {4.4f,3.0f,4.4f}, 0.68f,0.7f,0.72f);
+    boxR({-1195,16.2f,-1305}, {3.6f,1.6f,3.6f}, 0.5f,0.52f,0.55f, 0, 0.785f);
+    for(int i=0;i<6;i++) box({-1250+i*13.0f,0.7f,-1345}, {1.6f,1.4f,1.6f}, 0.8f,0.68f,0.35f); // hay bales
+    // tractor (simple, decorative collider)
+    box({-1170,0.8f,-1335}, {2.0f,1.2f,3.6f}, 0.2f,0.5f,0.25f);
+    box({-1170,1.9f,-1336}, {1.8f,1.1f,1.6f}, 0.18f,0.42f,0.22f, false);
+    box({-1171.1f,0.55f,-1333.6f}, {0.3f,1.1f,1.1f}, 0.1f,0.1f,0.12f, false);
+    box({-1168.9f,0.55f,-1333.6f}, {0.3f,1.1f,1.1f}, 0.1f,0.1f,0.12f, false);
+    // fences around farm
+    for(float x=-1280;x<=-1120;x+=8) box({x,0.5f,-1295}, {0.15f,1.0f,0.15f}, 0.45f,0.33f,0.2f, false);
+    box({-1200,0.85f,-1295}, {170,0.12f,0.1f}, 0.45f,0.33f,0.2f, false);
+    // ===== Massing: simplified city blocks (solid, coarse colliders, no interiors) =====
+    // Deterministic pseudo-random grid; skips detailed districts, hills, roads, harbour.
+    unsigned rng=20261121u; auto rnd=[&](){ rng=rng*1664525u+1013904223u; return (rng>>8)/16777216.0f; };
+    auto nearDetailed=[&](float x,float z){
+        if(z>-720&&z<-480&&x>-280&&x<280) return true;        // TST
+        if(z>480&&z<720&&x>-280&&x<280) return true;          // Central
+        if(z>480&&z<680&&x>330&&x<560) return true;           // Wan Chai
+        if(z>-950&&z<-780&&x>-140&&x<140) return true;        // Mong Kok
+        if(z>-950&&z<-780&&x>-740&&x<-460) return true;       // Sham Shui Po
+        if(z<-1250&&x<-1050) return true;                     // farm corner
+        if(std::abs(x-150)<260&&std::abs(z-1000)<240) return true;  // Peak
+        if(std::abs(x-500)<240&&std::abs(z+1350)<220) return true;  // Lion Rock
+        if(std::abs(x+700)<220&&std::abs(z-1200)<200) return true;
+        if(std::abs(x+900)<200&&std::abs(z+1250)<180) return true;
+        return false;
+    };
+    for(float gx=-1400;gx<=1400;gx+=55) for(float gz=-1500;gz<=1500;gz+=55){
+        if(gz>-520&&gz<520) continue;                          // harbour
+        if(gz>1480) continue;                                  // beach
+        float x=gx+(rnd()-0.5f)*22, z=gz+(rnd()-0.5f)*22;
+        if(nearDetailed(x,z)) continue;
+        if(std::abs(z-545)<16||std::abs(z+545)<16||std::abs(z-850)<14||std::abs(z+850)<14||std::abs(z-1150)<14||std::abs(z+1150)<14) continue;
+        if(std::abs(x)<16||std::abs(x-300)<14||std::abs(x+300)<14||std::abs(x-400)<14||std::abs(x+400)<14) continue;
+        if(rnd()<0.22f) continue;                              // gaps / parks
+        float w=18+rnd()*22, d=18+rnd()*22;
+        float h=14+rnd()*rnd()*85;                             // 14..~99m towers
+        float cr=0.55f+rnd()*0.3f, cg=0.52f+rnd()*0.28f, cb=0.5f+rnd()*0.3f;
+        box({x,h/2,z}, {w,h,d}, cr,cg,cb);
+        if(rnd()<0.5f) boxes.back().emissiveNight=0.18f;       // lit windows feel at night
+        if(rnd()<0.3f) box({x,h+1.2f,z}, {w*0.5f,2.4f,d*0.5f}, cr*0.9f,cg*0.9f,cb*0.9f, false); // rooftop block
+    }
+    // Causeway Bay / North Point denser shore massing (east island)
+    for(float gx=600;gx<=1250;gx+=48){ float h=25+rnd()*55; box({gx+(rnd()-0.5f)*14,h/2,600+(rnd()-0.5f)*30}, {20+rnd()*14,h,20+rnd()*14}, 0.6f+rnd()*0.25f,0.58f+rnd()*0.22f,0.55f+rnd()*0.25f); boxes.back().emissiveNight=0.2f; }
+    // ===== shops (zones in front of doors) =====
+    auto shop=[&](float x,float z,const char* t,const char* n){ ShopZone s; s.x=x; s.z=z; s.type=t; s.name=n; shops.push_back(s); };
+    shop(0,-852,"gun","槍店·旺角"); shop(0,628,"store","便利店·中環"); shop(420,588,"clinic","診所·灣仔");
+    shop(-560,-852,"car","車行·深水埗"); shop(40,-592,"clothes","服裝店·尖沙咀"); shop(-80,-572,"pharm","藥房·尖沙咀");
+    shop(-160,-612,"safe","安全屋·尖沙咀"); shop(-600,-852,"garage","車庫·深水埗");
+    // ===== vehicles =====
     auto addCar=[&](float x,float z,float yaw,const char* type,const char* name,float r,float g,float b,float ms,bool pol=false,bool traf=false){
         Vehicle v; v.pos={x,0,z}; v.yaw=yaw; v.type=type; v.name=name; v.color[0]=r;v.color[1]=g;v.color[2]=b;v.color[3]=1; v.maxSpeed=ms; v.police=pol; v.traffic=traf; vehicles.push_back(v);
     };
-    addCar(8,10,0,"sedan","轿车",0.8f,0.2f,0.15f,22);
-    addCar(-10,28,1.57f,"pickup","皮卡",0.25f,0.45f,0.7f,20);
-    addCar(24,-8,3.14f,"taxi","出租车",0.95f,0.8f,0.2f,22);
-    addCar(-28,-20,0.5f,"suv","SUV",0.3f,0.3f,0.35f,21);
-    addCar(2,-26,1.57f,"police","警车",0.9f,0.9f,0.95f,26,true);
-    addCar(12,24,0.3f,"moto","摩托车",0.85f,0.35f,0.1f,28);
-    addCar(-14,-28,2.2f,"moto","摩托车",0.2f,0.2f,0.25f,28);
-    addCar(-2,50,0,"sedan","轿车",0.2f,0.6f,0.3f,22,false,true);
-    addCar(44,2,1.57f,"sedan","轿车",0.6f,0.6f,0.65f,22,false,true);
-    policeCar.pos={2,0,-26}; policeCar.yaw=1.57f; policeCar.police=true; policeCar.type="police"; policeCar.name="警车";
+    addCar(14,-535,1.57f,"sedan","轿车",0.8f,0.2f,0.15f,22);
+    addCar(-24,-535,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,22);
+    addCar(30,535,-1.57f,"suv","SUV",0.3f,0.3f,0.35f,21);
+    addCar(-18,535,-1.57f,"pickup","皮卡",0.25f,0.45f,0.7f,20);
+    addCar(10,-870,0,"moto","摩托车",0.85f,0.35f,0.1f,28);
+    addCar(-580,-845,1.57f,"sedan","轿车",0.2f,0.6f,0.3f,22);
+    addCar(430,565,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,22);
+    addCar(112,-588,0.5f,"police","警车",0.9f,0.9f,0.95f,26,true);
+    addCar(-60,-528,1.57f,"bus","双层巴士",0.85f,0.65f,0.15f,18);      // parked double-decker (TST)
+    addCar(90,528,-1.57f,"bus","双层巴士",0.75f,0.2f,0.15f,18);       // parked double-decker (Central)
+    addCar(-200,545,1.57f,"tram","叮叮车",0.15f,0.5f,0.3f,12,false,true); // tram traffic (island shore)
+    addCar(260,545,-1.57f,"tram","叮叮车",0.7f,0.3f,0.55f,12,false,true);
+    addCar(-300,-300,0,"ferry","渡轮",0.94f,0.94f,0.92f,8,false,true);    // harbour ferry (decorative route)
+    addCar(3,-200,0,"sedan","轿车",0.6f,0.6f,0.65f,22,false,true);    // bridge traffic
+    addCar(-3,240,3.14f,"sedan","轿车",0.25f,0.45f,0.7f,22,false,true);
+    policeCar.pos={112,0,-588}; policeCar.yaw=0.5f; policeCar.police=true; policeCar.type="police"; policeCar.name="警车";
     policeCar.color[0]=0.9f;policeCar.color[1]=0.9f;policeCar.color[2]=0.95f;policeCar.color[3]=1; policeCar.maxSpeed=27;
-    // pedestrians: 8 civilians + 3 hostile
+    // ===== pedestrians (detailed districts only) =====
+    const float pedSpots[11][2]={{-60,-540},{30,-545},{100,-560},{-150,-560},{20,540},{-90,545},{140,555},{430,560},{-20,-855},{50,-850},{-580,-855}};
     for(int i=0;i<11;i++){
-        Ped p; p.pos={-40.0f+i*8,0,-30.0f+(i*17%60)}; p.tx=p.pos.x; p.tz=p.pos.z;
+        Ped p; p.pos={pedSpots[i][0],0,pedSpots[i][1]}; p.tx=p.pos.x; p.tz=p.pos.z;
         p.hostile = i>=8; p.hp = p.hostile?100:60;
         p.color[0]=0.4f+0.05f*i; p.color[1]=0.5f; p.color[2]=0.6f-0.03f*i;
         peds.push_back(p);
     }
-    // loot inside buildings + crates
-    addLoot(-16,-16,"显卡",8000,1,1,1,3,"🎮");
-    addLoot(16,-16,"金条",12000,1,1,1,4,"🥇");
-    addLoot(-16,16,"现金",2000,0.5f,1,1,1,"💵");
-    addLoot(18,18,"加密U盘",15000,0.3f,1,1,4,"💾");
-    addLoot(34,32,"军用物资",6000,3,2,2,2,"📦");
-    addLoot(34,30,"医疗包",1200,1,1,1,1,"🩹");
-    addLoot(2,-32,"弹药盒",900,1,1,1,1,"🔫");
-    addLoot(-32,2,"医疗包",1200,1,1,1,1,"🩹");
-    addLoot(32,-4,"工具箱",1500,2,2,1,1,"🧰");
-    addLoot(-48,-32,"现金",1800,0.5f,1,1,0,"💵");
-    addLoot(48,20,"名表",9000,0.4f,1,1,3,"⌚");
-    addLoot(-4,34,"古董花瓶",11000,2,1,2,3,"🏺");
-    addLoot(0,20,"废铁",300,2,1,1,0,"🔩");
-    addLoot(10,-20,"废铁",300,2,1,1,0,"🔩");
-    addLoot(-20,0,"饮料",100,0.5f,1,1,0,"🥤");
-    addLoot(20,40,"罐头",150,0.5f,1,1,0,"🥫");
+    // ===== loot =====
+    addLoot(-80,-580,"醫療包",1200,1,1,1,1,"🩹");
+    addLoot(40,-600,"名表",9000,0.4f,1,1,3,"⌚");
+    addLoot(-160,-620,"現金",2500,0.5f,1,1,1,"💵");
+    addLoot(120,-600,"彈藥盒",900,1,1,1,1,"🔫");
+    addLoot(0,620,"飲料",100,0.5f,1,1,0,"🥤");
+    addLoot(420,580,"醫療包",1200,1,1,1,1,"🩹");
+    addLoot(0,-860,"軍用物資",6000,3,2,2,2,"📦");
+    addLoot(-40,-880,"金條",12000,1,1,1,4,"🥇");
+    addLoot(-600,-860,"工具箱",1500,2,2,1,1,"🧰");
+    addLoot(-650,-900,"加密U盤",15000,0.3f,1,1,4,"💾");
+    addLoot(-1150,-1320,"罐頭",150,0.5f,1,1,0,"🥫");
+    addLoot(-1230,-1310,"廢鐵",300,2,1,1,0,"🔩");
+    addLoot(150,1000,"古董花瓶",11000,2,1,2,3,"🏺");   // Peak viewpoint (high value; y ignored, placed at ground level marker)
+    loots.back().pos.y=58.0f;
+    addLoot(60,-528,"現金",1800,0.5f,1,1,0,"💵");
+    addLoot(-120,580,"顯卡",8000,1,1,1,3,"🎮");
+    addLoot(80,590,"加密U盤",15000,0.3f,1,1,4,"💾");
+    // outer boundary walls
+    box({0,3,-1600}, {3000,6,2}, 0.4f,0.4f,0.42f);
+    box({0,3,1700}, {3000,6,2}, 0.4f,0.4f,0.42f);
+    box({-1500,3,50}, {2,6,3300}, 0.4f,0.4f,0.42f);
+    box({1500,3,50}, {2,6,3300}, 0.4f,0.4f,0.42f);
     drivingIdx=-1;
 }
 void World::update(float dt) {
@@ -378,11 +475,14 @@ void World::update(float dt) {
         auto& v=vehicles[i];
         if(!v.traffic) continue;
         if((int)i==drivingIdx) continue;
-        v.speed = 8.0f;
+        v.speed = v.type=="ferry"?8.0f:(v.type=="tram"?10.0f:12.0f);
         v.pos.x += std::sin(v.yaw)*v.speed*dt;
         v.pos.z += std::cos(v.yaw)*v.speed*dt;
-        if(v.pos.x>62||v.pos.x<-62||v.pos.z>62||v.pos.z<-62) v.yaw += 3.14159f;
-        v.pos.x=clampf(v.pos.x,-64,64); v.pos.z=clampf(v.pos.z,-64,64);
+        // 0.9 route bounds per traffic type (tram: island shore; ferry: harbour crossing; cars: map)
+        if(v.type=="tram"){ if(v.pos.x>520||v.pos.x<-520) v.yaw += 3.14159f; v.pos.x=clampf(v.pos.x,-540,540); v.pos.z=545; }
+        else if(v.type=="ferry"){ if(v.pos.z>462||v.pos.z<-462) v.yaw += 3.14159f; v.pos.z=clampf(v.pos.z,-470,470); v.pos.x=-300; }
+        else { if(v.pos.x>1450||v.pos.x<-1450||v.pos.z>1650||v.pos.z<-1550) v.yaw += 3.14159f;
+               v.pos.x=clampf(v.pos.x,-1470,1470); v.pos.z=clampf(v.pos.z,-1570,1670); }
         v.wheelRot += v.speed*dt*2.5f;
     }
 }
@@ -449,6 +549,6 @@ void Vehicle::drive(float throttle, float steer, float brake, bool handbrake, fl
     pos.x += std::sin(yaw) * speed * dt;
     pos.z += std::cos(yaw) * speed * dt;
     wheelRot += speed * dt * 2.5f;
-    pos.x = clampf(pos.x, -66, 66); pos.z = clampf(pos.z, -66, 66);
+    pos.x = clampf(pos.x, -1480, 1480); pos.z = clampf(pos.z, -1580, 1680); // 0.9 HK map bounds
 }
 }

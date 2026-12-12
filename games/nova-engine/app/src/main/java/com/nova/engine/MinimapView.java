@@ -23,20 +23,37 @@ public class MinimapView extends View {
         cv.drawCircle(cx,cy,R,p);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(Color.argb(200,255,255,255));
         cv.drawCircle(cx,cy,R,p);
-        float scale=R/70f; // 0.7: wider view (140m district) so blips spread instead of piling at the edge
+        float scale=R/320f; // 0.9: 1:1 HK map, local ~640m view; distant blips clamp to edge
         float px=(float)state.optDouble("px",0), pz=(float)state.optDouble("pz",0);
         p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(180,120,125,130));
-        drawRoad(cv,cx,cy,scale,px,pz,0,0,140,10); drawRoad(cv,cx,cy,scale,px,pz,0,0,10,140);
-        drawRoad(cv,cx,cy,scale,px,pz,-35,0,7,140); drawRoad(cv,cx,cy,scale,px,pz,35,0,7,140);
-        drawRoad(cv,cx,cy,scale,px,pz,0,-35,140,7); drawRoad(cv,cx,cy,scale,px,pz,0,35,140,7);
-        blip(cv,cx,cy,scale,px,pz,16,-16,Color.rgb(90,220,120),"shop");
-        blip(cv,cx,cy,scale,px,pz,-32,2,Color.rgb(240,90,90),"clinic");
-        blip(cv,cx,cy,scale,px,pz,32,-4,Color.rgb(100,170,255),"dealer");
-        blip(cv,cx,cy,scale,px,pz,2,-32,Color.rgb(150,180,255),"police");
-        blip(cv,cx,cy,scale,px,pz,-4,34,Color.rgb(255,150,200),"clothes");
-        blip(cv,cx,cy,scale,px,pz,-48,-32,Color.rgb(150,255,200),"safe");
-        blip(cv,cx,cy,scale,px,pz,34,32,Color.rgb(255,190,90),"garage");
-        blip(cv,cx,cy,scale,px,pz,48,20,Color.rgb(240,120,120),"pharmacy");
+        // 0.9 HK: harbour band + main roads (world coords, meters)
+        p.setColor(Color.argb(170,40,90,150));
+        { float hx=cx+(0-px)*scale, hz=cy+(0-pz)*scale; cv.drawRect(cx-R,hz-500*scale,cx+R,hz+500*scale,p); }
+        p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(180,120,125,130));
+        drawRoad(cv,cx,cy,scale,px,pz,0,545,2800,12); drawRoad(cv,cx,cy,scale,px,pz,0,-545,2800,12);
+        drawRoad(cv,cx,cy,scale,px,pz,0,0,14,2800);
+        drawRoad(cv,cx,cy,scale,px,pz,0,-850,2800,10); drawRoad(cv,cx,cy,scale,px,pz,0,850,2800,10);
+        drawRoad(cv,cx,cy,scale,px,pz,-400,-1050,10,1100); drawRoad(cv,cx,cy,scale,px,pz,400,-1050,10,1100);
+        blip(cv,cx,cy,scale,px,pz,0,-860,Color.rgb(90,220,120),"shop");       // gun shop Mong Kok
+        blip(cv,cx,cy,scale,px,pz,420,580,Color.rgb(240,90,90),"clinic");     // Wan Chai clinic
+        blip(cv,cx,cy,scale,px,pz,-560,-860,Color.rgb(100,170,255),"dealer"); // SSP car dealer
+        blip(cv,cx,cy,scale,px,pz,120,-600,Color.rgb(150,180,255),"police");  // TST police
+        blip(cv,cx,cy,scale,px,pz,40,-600,Color.rgb(255,150,200),"clothes");  // TST clothes
+        blip(cv,cx,cy,scale,px,pz,-160,-620,Color.rgb(150,255,200),"safe");   // TST safehouse
+        blip(cv,cx,cy,scale,px,pz,-600,-860,Color.rgb(255,190,90),"garage");  // SSP garage
+        blip(cv,cx,cy,scale,px,pz,-80,-580,Color.rgb(240,120,120),"pharmacy");// TST pharmacy
+        blip(cv,cx,cy,scale,px,pz,0,620,Color.rgb(120,230,160),"shop");       // Central store
+        // 0.9 district labels (drawn when in local view)
+        p.setColor(Color.argb(200,255,255,255)); p.setTextSize(17); p.setTextAlign(Paint.Align.CENTER);
+        districtLabel(cv,cx,cy,scale,px,pz,0,-620,"尖沙咀");
+        districtLabel(cv,cx,cy,scale,px,pz,0,620,"中環");
+        districtLabel(cv,cx,cy,scale,px,pz,430,600,"灣仔");
+        districtLabel(cv,cx,cy,scale,px,pz,0,-870,"旺角");
+        districtLabel(cv,cx,cy,scale,px,pz,-610,-870,"深水埗");
+        districtLabel(cv,cx,cy,scale,px,pz,150,1000,"山頂");
+        districtLabel(cv,cx,cy,scale,px,pz,500,-1350,"獅子山");
+        districtLabel(cv,cx,cy,scale,px,pz,800,600,"銅鑼灣");
+        districtLabel(cv,cx,cy,scale,px,pz,0,0,"維多利亞港");
         JSONArray vs=state.optJSONArray("vehicles");
         if(vs!=null) for(int i=0;i<vs.length();i++){
             JSONArray v=vs.optJSONArray(i); if(v==null) continue;
@@ -111,5 +128,12 @@ public class MinimapView extends View {
             cv.drawCircle(x,y,rad,p);
             p.setColor(Color.BLACK); p.setTextSize(13); p.setTextAlign(Paint.Align.CENTER); cv.drawText("$",x,y+5,p);
         }
+    }
+
+    private void districtLabel(Canvas cv,float cx,float cy,float scale,float px,float pz,float wx,float wz,String name){
+        float x=cx+(wx-px)*scale, y=cy+(wz-pz)*scale;
+        float R=Math.min(getWidth(),getHeight())/2f-4;
+        if(Math.abs(x-cx)>R-24||Math.abs(y-cy)>R-14) return;
+        cv.drawText(name,x,y,p);
     }
 }
