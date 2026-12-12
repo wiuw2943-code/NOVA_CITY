@@ -25,7 +25,7 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=7;
+    public int saveVersion=8;
     public long currency=20000;
     public List<Item> warehouse=new ArrayList<>();
     public List<String> ownedWeapons=new ArrayList<>();
@@ -44,7 +44,7 @@ public class SaveManager {
     // settings
     public float sens=1.4f, vol=0.7f; public String quality="balanced";
     // 0.6 sensitivities + gyro (saveVersion 7; defaults added on 0.5 migration)
-    public float sensAds=1.0f, gyroSens=1.2f, gyroSensAds=0.9f, joySens=1.0f, joyDeadzone=0.12f;
+    public float sensAds=1.0f, gyroSens=1.2f, gyroSensAds=0.9f, joySens=1.0f, joyDeadzone=0.08f;
     public int gyroMode=1; // 0=关闭 1=始终开启 2=开镜时开启
     public boolean gyroSteer=false, gyroInvert=false;
     public boolean showFps=false, invertY=false, invertMove=false;
@@ -142,7 +142,11 @@ public class SaveManager {
                 if(se.has("buttonLayoutJson")) buttonLayoutJson=se.optString("buttonLayoutJson","");
                 else if(se.has("buttonLayout")&&!se.isNull("buttonLayout")) buttonLayoutJson=se.getJSONObject("buttonLayout").toString(); // web layout import
             }
-            saveVersion=7;
+            // 0.7 migration (saveVersion 7 -> 8): clamp oversized joystick deadzone that
+            // stacked with native deadzone and ate small pushes; everything else preserved.
+            if(joyDeadzone>0.25f) joyDeadzone=0.08f;
+            if(joySens<=0) joySens=1.0f;
+            saveVersion=8;
             return true;
         }catch(Exception e){ return false; }
     }

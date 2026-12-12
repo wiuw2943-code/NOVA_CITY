@@ -47,7 +47,7 @@ bool Engine::initGL(int w,int h){
     winW_=w; winH_=h;
     if(!initialized_){
         world_.build(); skeleton_.buildHumanoid();
-        player_.pos={0,0,16};
+        placePlayer({SPAWN_X,0,SPAWN_Z}); // 0.7: validated open spawn (host test asserts no collider overlap)
         missions_={{"m1",34,32,3000,0},{"m2",16,-16,2500,0},{"m3",0,0,4000,1},{"m4",-48,-32,5000,0},{"m5",2,-32,3500,0},{"m6",-16,16,4500,2},{"m7",48,20,6000,0}};
         // default loadout by preset applied in applySaveJson; ensure mags
         for(int i=0;i<3;i++){ const WDef* d=wdef(slots_[i]); mag_[i]=d->mag; reserve_[i]=d->mag*4; }
@@ -55,6 +55,43 @@ bool Engine::initGL(int w,int h){
     initialized_=renderer_.initGL(w,h);
     NOVA_LOGI("merged engine initGL %s %dx%d", initialized_?"ready":"failed", w,h);
     return initialized_;
+}
+// 0.7 spawn safety: find nearest point (spiral rings up to 24m) where the player
+// AABB overlaps no collider. Used for spawn, save-load position, respawns, car exit.
+Vec3 Engine::findOpenPoint(Vec3 want) const {
+    auto cols = world_.colliders(true);
+    Body probe; probe.half = player_.half;
+    auto freeAt = [&](float x, float z) {
+        probe.pos = {x, 0, z};
+        return !bodyOverlaps(probe, cols);
+    };
+    if (freeAt(want.x, want.z)) return {want.x, 0, want.z};
+    for (float r = 1.0f; r <= 24.0f; r += 1.0f) {
+        const int N = 16;
+        for (int i = 0; i < N; i++) {
+            float a = i * 6.28318f / N;
+            float x = clampf(want.x + std::cos(a) * r, -66, 66);
+            float z = clampf(want.z + std::sin(a) * r, -66, 66);
+            if (freeAt(x, z)) return {x, 0, z};
+        }
+    }
+    return {SPAWN_X, 0, SPAWN_Z};
+}
+void Engine::placePlayer(Vec3 want) {
+    player_.pos = findOpenPoint(want);
+    player_.vel = {};
+    stuckT_ = 0;
+}
+void Engine::resetPosition() {
+    world_.drivingIdx = -1;
+    placePlayer({SPAWN_X, 0, SPAWN_Z});
+    camYaw_ = 0; fpPitch_ = 0;
+    NOVA_LOGI("resetPosition to spawn");
+}
+void Engine::gyroCalibrate() {
+    gyroSmX_ = gyroSmY_ = gyroSmZ_ = 0;
+    gyroSteerVal_ = 0;
+    NOVA_LOGI("gyro calibrated (native smoothing zeroed)");
 }
 void Engine::resize(int w,int h){ winW_=w; winH_=h; if(initialized_) renderer_.resize(w,h); }
 void Engine::shutdown(){ renderer_.shutdown(); initialized_=false; }
@@ -142,6 +179,8 @@ void Engine::action(const char* id){
         for(auto& v: world_.vehicles) if(v.hp<100) v.hp=100; }
     else if(s=="shop"){ int si=world_.nearestShop(player_.pos,5.0f);
         pendingShop_ = si>=0 ? world_.shops[si].type : ""; }
+    else if(s=="resetPos") resetPosition();
+    else if(s=="gyroCalib") gyroCalibrate();
     else if(s=="mission"){ if(!activeMission_.empty()){} }
 }
 void Engine::setSettings(float sens,bool invertY,bool invertMove,const char* quality,bool glassBlur,bool firstPerson){
@@ -165,8 +204,9 @@ void Engine::applySaveJson(const std::string& j){
     kills_=(int)jlong(j,"kills",kills_);
     wanted_=(int)jlong(j,"wanted",wanted_);
     if(jhas(j,"playerX")&&jbool(j,"hasPos",false)){
-        player_.pos.x=(float)jdouble(j,"playerX",player_.pos.x);
-        player_.pos.z=(float)jdouble(j,"playerZ",player_.pos.z);
+        // 0.7: saved position may be inside a building/wall (quit indoors, old clinic
+        // respawn bug) - relocate to nearest open point instead of spawning trapped.
+        placePlayer({(float)jdouble(j,"playerX",player_.pos.x), 0, (float)jdouble(j,"playerZ",player_.pos.z)});
     }
     // meds object {"bandage":n,...}
     size_t mp=j.find("\"meds\"");
@@ -266,7 +306,9 @@ void Engine::respawnClinic(){
     hp_=100; bleed_=false; fracture_=false; pain_=0;
     currency_=std::max(0L,currency_-500);
     world_.drivingIdx=-1;
-    player_.pos={-32,0,8}; player_.vel={};
+    // 0.7 FIX: old respawn {-32,0,8} was INSIDE the clinic building (footprint z -5..9),
+    // camera facing the interior wall = "画面无法移动" screenshot. Respawn outside the door.
+    placePlayer({-32,0,12.5f});
     NOVA_LOGI("respawn at clinic, fee 500");
 }
 void Engine::hitPed(Ped& p,float dmg,bool /*head*/){
@@ -352,7 +394,7 @@ void Engine::updatePolice(float dt){
     if(dist<3.0f){
         policeCd_-=dt;
         if(policeCd_<=0){ policeCd_=5; long fine=800L*wanted_; currency_=std::max(0L,currency_-fine); wanted_=0;
-            world_.drivingIdx=-1; player_.pos={2,0,-24}; player_.vel={}; soundEvent_="busted";
+            world_.drivingIdx=-1; placePlayer({2,0,-21}); soundEvent_="busted"; // clear of parked police car at (2,-26)
             NOVA_LOGI("busted, fine %ld",fine); }
     } else policeCd_=1.0f;
 }
@@ -424,8 +466,7 @@ void Engine::step(float dt){
         }
         if (actPressed_ && std::abs(car->speed) < 0.5f) {
             world_.drivingIdx = -1;
-            player_.pos = {car->pos.x + 2.2f, 0, car->pos.z};
-            player_.vel = {};
+            placePlayer({car->pos.x + 2.2f, 0, car->pos.z}); // 0.7: never exit into a wall
         }
         if(world_.driving()){ player_.pos = car->pos; camYaw_ = car->yaw; }
         animState_ = 0; promptCode_=5;
@@ -438,7 +479,7 @@ void Engine::step(float dt){
         bool sprint = len>0.92f && stam_>5 && fwd>0 && !ads_;
         float speed = (sprint?8.5f:5.0f)*(fracture_?0.6f:1.0f)*(ads_?0.55f:1.0f)*(slots_[slot_]=="knife"?1.15f:1.0f);
         if(sprint&&len>0.12f) stam_=std::max(0.0f,stam_-18*dt); else stam_=std::min(100.0f,stam_+14*dt);
-        if (len > 0.12f) {
+        if (len > 0.05f) { // 0.7: was 0.12, stacked with Java+native deadzones it ate small pushes
             float s = std::sin(camYaw_), c = std::cos(camYaw_);
             Vec3 wish{ fwd*s + right*(-c), 0, fwd*c + right*(s) };
             float wl = std::max(0.001f, wish.length());
@@ -454,6 +495,14 @@ void Engine::step(float dt){
         auto cols = world_.colliders(true);
         stepBody(player_, dt, cols);
         player_.pos.x=clampf(player_.pos.x,-68,68); player_.pos.z=clampf(player_.pos.z,-68,68);
+        // 0.7 unstuck: still overlapping solid after depenetration for >0.5s -> teleport out
+        if (bodyOverlaps(player_, cols)) {
+            stuckT_ += dt;
+            if (stuckT_ > 0.5f) {
+                NOVA_LOGI("unstuck: teleporting player out of geometry");
+                placePlayer(player_.pos);
+            }
+        } else stuckT_ = 0;
         // shooting / reload
         fireCd_-=dt;
         if(reloadT_>0){ reloadT_-=dt; if(reloadT_<=0){ const WDef* d=wdef(slots_[slot_]); int cap=d->mag; if(attach_[5]) cap=cap*3/2; int need=cap-mag_[slot_]; int take=std::min(need,reserve_[slot_]); mag_[slot_]+=take; reserve_[slot_]-=take; } }

@@ -23,7 +23,7 @@ public class MinimapView extends View {
         cv.drawCircle(cx,cy,R,p);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(Color.argb(200,255,255,255));
         cv.drawCircle(cx,cy,R,p);
-        float scale=R/52f; // 0.5: zoomed player-centered (GTA-style), blips spread by real positions
+        float scale=R/70f; // 0.7: wider view (140m district) so blips spread instead of piling at the edge
         float px=(float)state.optDouble("px",0), pz=(float)state.optDouble("pz",0);
         p.setStyle(Paint.Style.FILL); p.setColor(Color.argb(180,120,125,130));
         drawRoad(cv,cx,cy,scale,px,pz,0,0,140,10); drawRoad(cv,cx,cy,scale,px,pz,0,0,10,140);
@@ -70,8 +70,12 @@ public class MinimapView extends View {
     private void blip(Canvas cv,float cx,float cy,float s,float px,float pz,float wx,float wz,int color,String label){
         float x=cx+(wx-px)*s, y=cy+(wz-pz)*s;
         float dx=x-cx, dy=y-cy; float d=(float)Math.hypot(dx,dy); float R=Math.min(getWidth(),getHeight())/2f-10;
-        if(d>R){ x=cx+dx/d*R; y=cy+dy/d*R; }
-        p.setStyle(Paint.Style.FILL); p.setColor(color); cv.drawCircle(x,y,7,p);
-        if(label!=null&&label.length()>0){ p.setColor(Color.BLACK); p.setTextSize(13); p.setTextAlign(Paint.Align.CENTER); cv.drawText(label,x,y+5,p); }
+        boolean edge=false;
+        if(d>R){ x=cx+dx/d*R; y=cy+dy/d*R; edge=true; }
+        // 0.7: edge-clamped blips draw small without labels (no more label pile-up at rim);
+        // unlabeled blips (vehicles/peds) are smaller dots.
+        float rad = edge?4f:((label!=null&&label.length()>0)?7f:4.5f);
+        p.setStyle(Paint.Style.FILL); p.setColor(color); cv.drawCircle(x,y,rad,p);
+        if(!edge&&label!=null&&label.length()>0){ p.setColor(Color.BLACK); p.setTextSize(13); p.setTextAlign(Paint.Align.CENTER); cv.drawText(label,x,y+5,p); }
     }
 }

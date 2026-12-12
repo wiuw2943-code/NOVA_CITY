@@ -29,6 +29,11 @@ void World::addLoot(float x,float z,const char* n,int v,float w,int gw,int gh,in
     Loot l; l.pos={x,0.6f,z}; l.name=n; l.value=v; l.w=w; l.gw=gw; l.gh=gh; l.rarity=r; l.icon=ic; loots.push_back(l);
 }
 void World::building(float x, float z, float w, float d, float h, float r, float g, float b, bool withDoor, const char* name) {
+    // 0.7 facade styles (procedural, proportions following Kenney City Kit / Quaternius
+    // Downtown MegaKit CC0 references: storefront band + awning, parapet flat roofs for
+    // commercial, pitched roofs for suburban, balconies/setbacks for apartments).
+    // Colliders unchanged from 0.6 - all additions are non-collider decoration.
+    int style = std::abs((int)(x*3.0f + z*7.0f)) % 6;
     float t = 0.3f;
     box({x, h/2, z - d/2}, {w, h, t}, r, g, b);
     box({x - w/2, h/2, z}, {t, h, d}, r*0.92f, g*0.92f, b*0.92f);
@@ -37,11 +42,23 @@ void World::building(float x, float z, float w, float d, float h, float r, float
     box({x - 0.55f - seg/2, h/2, z + d/2}, {seg, h, t}, r, g, b);
     box({x + 0.55f + seg/2, h/2, z + d/2}, {seg, h, t}, r, g, b);
     box({x, h - 0.4f, z + d/2}, {1.1f, h - 2.2f, t}, r, g, b);
-    // pitched roof (two slanted slabs) + ridge + chimney + AC unit
-    boxR({x, h + 0.85f, z - d/4 - 0.1f}, {w + 0.8f, 0.16f, d/2 + 0.9f}, 0.42f, 0.2f, 0.14f, 0.55f, 0);
-    boxR({x, h + 0.85f, z + d/4 + 0.1f}, {w + 0.8f, 0.16f, d/2 + 0.9f}, 0.46f, 0.23f, 0.16f, -0.55f, 0);
-    box({x + w/4, h + 1.5f, z}, {0.6f, 1.2f, 0.6f}, 0.5f, 0.45f, 0.42f, false);
-    box({x - w/3, h + 0.35f, z - d/3}, {0.9f, 0.5f, 0.7f}, 0.65f, 0.67f, 0.7f, false);
+    // roofs: pitched for suburban styles (0,4,5), flat parapet + rooftop gear for
+    // commercial/apartment/warehouse styles (1,2,3) - Kenney City Kit Commercial look
+    if (style==1||style==2||style==3) {
+        box({x, h + 0.15f, z - d/2}, {w + 0.5f, 0.5f, 0.25f}, r*0.85f, g*0.85f, b*0.85f, false); // parapet
+        box({x, h + 0.15f, z + d/2}, {w + 0.5f, 0.5f, 0.25f}, r*0.85f, g*0.85f, b*0.85f, false);
+        box({x - w/2, h + 0.15f, z}, {0.25f, 0.5f, d + 0.5f}, r*0.85f, g*0.85f, b*0.85f, false);
+        box({x + w/2, h + 0.15f, z}, {0.25f, 0.5f, d + 0.5f}, r*0.85f, g*0.85f, b*0.85f, false);
+        box({x, h + 0.08f, z}, {w, 0.16f, d}, 0.35f, 0.35f, 0.37f, false); // roof deck
+        box({x - w/4, h + 0.6f, z - d/4}, {1.6f, 0.9f, 1.2f}, 0.6f, 0.62f, 0.65f, false); // HVAC
+        box({x + w/4, h + 0.45f, z + d/4}, {1.0f, 0.6f, 0.8f}, 0.55f, 0.57f, 0.6f, false); // vent
+        if (style==2 && h>=6.0f) box({x, h + 1.1f, z - d/6}, {w*0.55f, 2.2f, d*0.5f}, r*0.95f, g*0.95f, b*0.95f, false); // setback upper floor
+    } else {
+        boxR({x, h + 0.85f, z - d/4 - 0.1f}, {w + 0.8f, 0.16f, d/2 + 0.9f}, 0.42f, 0.2f, 0.14f, 0.55f, 0);
+        boxR({x, h + 0.85f, z + d/4 + 0.1f}, {w + 0.8f, 0.16f, d/2 + 0.9f}, 0.46f, 0.23f, 0.16f, -0.55f, 0);
+        box({x + w/4, h + 1.5f, z}, {0.6f, 1.2f, 0.6f}, 0.5f, 0.45f, 0.42f, false); // chimney
+    }
+    box({x - w/3, h + 0.35f, z - d/3}, {0.9f, 0.5f, 0.7f}, 0.65f, 0.67f, 0.7f, false); // AC unit
     // windows: dark glass with light frames on front/back/side walls
     for (int wi = -1; wi <= 1; wi++) {
         if (wi == 0) continue;
@@ -52,6 +69,39 @@ void World::building(float x, float z, float w, float d, float h, float r, float
     }
     box({x - w/2 - 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f}, 0.16f, 0.28f, 0.42f, false);
     box({x + w/2 + 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f}, 0.16f, 0.28f, 0.42f, false);
+    // 0.7 style extras (all non-collider)
+    if (h >= 5.5f) { // second-floor windows for taller buildings
+        for (int wi = -1; wi <= 1; wi++) {
+            float wx = x + wi * w / 3.2f;
+            box({wx, h * 0.82f, z + d/2 + 0.02f}, {1.05f, 1.05f, 0.08f}, 0.16f, 0.28f, 0.42f, false);
+            box({wx, h * 0.82f, z - d/2 - 0.02f}, {1.05f, 1.05f, 0.08f}, 0.16f, 0.28f, 0.42f, false);
+        }
+    }
+    if (style==1 || style==5) { // storefront: big glass panels + sign band (Quaternius downtown shops)
+        box({x - w/4, 1.15f, z + d/2 + 0.03f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        box({x + w/4, 1.15f, z + d/2 + 0.03f}, {w*0.32f, 1.9f, 0.07f}, 0.45f, 0.65f, 0.8f, false);
+        float sc[3] = {0.85f,0.3f,0.25f};
+        if (style==5) { sc[0]=0.2f; sc[1]=0.55f; sc[2]=0.85f; }
+        box({x, 3.05f, z + d/2 + 0.08f}, {w*0.85f, 0.65f, 0.14f}, sc[0], sc[1], sc[2], false); // sign band
+    }
+    if (style==2) { // apartment balconies
+        for (int wi = -1; wi <= 1; wi += 2) {
+            float wx = x + wi * w / 3.2f;
+            box({wx, h * 0.52f, z + d/2 + 0.45f}, {1.7f, 0.1f, 0.9f}, 0.6f, 0.58f, 0.55f, false); // slab
+            box({wx, h * 0.52f + 0.4f, z + d/2 + 0.88f}, {1.7f, 0.7f, 0.05f}, 0.35f, 0.35f, 0.38f, false); // railing
+        }
+    }
+    if (style==3) { // warehouse: roller door + vents
+        box({x, 1.3f, z + d/2 + 0.04f}, {3.4f, 2.6f, 0.08f}, 0.55f, 0.57f, 0.6f, false);
+        box({x - w/3, h - 0.8f, z + d/2 + 0.04f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
+        box({x + w/3, h - 0.8f, z + d/2 + 0.04f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
+    }
+    if (style==4) { // suburban porch + garage
+        box({x, 2.9f, z + d/2 + 0.8f}, {3.2f, 0.12f, 1.7f}, 0.45f, 0.3f, 0.18f, false); // porch roof
+        box({x - 1.4f, 1.45f, z + d/2 + 1.55f}, {0.14f, 2.9f, 0.14f}, 0.5f, 0.42f, 0.3f, false);
+        box({x + 1.4f, 1.45f, z + d/2 + 1.55f}, {0.14f, 2.9f, 0.14f}, 0.5f, 0.42f, 0.3f, false);
+        box({x + w/2 + 1.6f, 1.1f, z}, {3.0f, 2.2f, d*0.6f}, r*0.9f, g*0.9f, b*0.9f, false); // garage (visual)
+    }
     // door frame + sign board above door + step
     box({x, 2.45f, z + d/2 + 0.06f}, {1.7f, 0.5f, 0.12f}, 0.95f, 0.75f, 0.25f, false);
     // 0.6 detail: cornice strip, base trim, door awning (GTA-style storefronts)
@@ -121,6 +171,39 @@ void World::build() {
         box({sx,1.4f,sz}, {0.12f,2.8f,0.12f}, 0.35f,0.35f,0.38f);
         box({sx,2.9f,sz}, {1.6f,0.7f,0.08f}, 0.15f,0.4f,0.75f, false);
     }
+    // 0.7 street props density (Kenney City Kit Roads / Quaternius street props style):
+    // bus stops, mailboxes, dumpsters, planters, curbs, side-intersection crosswalks
+    for (int i = 0; i < 2; i++) { // bus stops
+        float bx = i==0 ? -14.0f : 22.0f, bz = i==0 ? 8.2f : -8.2f;
+        box({bx,1.25f,bz}, {0.1f,2.5f,0.1f}, 0.3f,0.3f,0.33f);
+        box({bx+3.2f,1.25f,bz}, {0.1f,2.5f,0.1f}, 0.3f,0.3f,0.33f);
+        box({bx+1.6f,2.55f,bz}, {3.8f,0.1f,1.3f}, 0.2f,0.45f,0.7f, false); // roof
+        box({bx+1.6f,1.5f,bz+0.55f}, {3.4f,1.6f,0.05f}, 0.5f,0.7f,0.85f, false); // glass back
+        box({bx+1.6f,0.45f,bz+0.2f}, {3.0f,0.1f,0.5f}, 0.45f,0.32f,0.2f); // bench
+    }
+    for (int i = 0; i < 6; i++) { // mailboxes + planters
+        float mx = -44 + i*17.0f, mz = (i%2? -7.6f : 7.6f);
+        box({mx,0.55f,mz}, {0.55f,1.1f,0.45f}, 0.15f,0.4f,0.75f);
+        box({mx+4,0.3f,mz}, {1.2f,0.6f,0.6f}, 0.55f,0.4f,0.28f);
+        box({mx+4,0.85f,mz}, {1.1f,0.5f,0.55f}, 0.2f,0.5f,0.22f, false); // shrub
+    }
+    for (int i = 0; i < 5; i++) { // dumpsters behind shops
+        float dx = -30 + i*16.0f, dz = (i%2? -22.0f : 24.0f);
+        box({dx,0.65f,dz}, {2.2f,1.3f,1.2f}, 0.22f,0.45f,0.3f);
+        box({dx,1.35f,dz}, {2.25f,0.12f,1.25f}, 0.18f,0.38f,0.25f, false);
+    }
+    // curbs along main sidewalks (visual)
+    box({-5.05f,0.09f,0}, {0.18f,0.12f,140}, 0.75f,0.75f,0.72f, false);
+    box({5.05f,0.09f,0}, {0.18f,0.12f,140}, 0.75f,0.75f,0.72f, false);
+    box({0,0.09f,-5.05f}, {140,0.12f,0.18f}, 0.75f,0.75f,0.72f, false);
+    box({0,0.09f,5.05f}, {140,0.12f,0.18f}, 0.75f,0.75f,0.72f, false);
+    // crosswalks at side intersections x=+-35, z=+-35
+    for (int s = -1; s <= 1; s += 2) for (int i = -1; i <= 1; i++) {
+        box({s*35.0f+i*1.7f,0.05f,-6.0f}, {0.9f,0.02f,2.2f}, 0.92f,0.92f,0.9f, false);
+        box({s*35.0f+i*1.7f,0.05f,6.0f}, {0.9f,0.02f,2.2f}, 0.92f,0.92f,0.9f, false);
+        box({-6.0f,0.05f,s*35.0f+i*1.7f}, {2.2f,0.02f,0.9f}, 0.92f,0.92f,0.9f, false);
+        box({6.0f,0.05f,s*35.0f+i*1.7f}, {2.2f,0.02f,0.9f}, 0.92f,0.92f,0.9f, false);
+    }
     building(-16,-16, 10,9, 4.5f, 0.75f,0.6f,0.45f, true, "民居");
     building(16,-16, 12,10, 6, 0.6f,0.65f,0.72f, true, "枪店");
     building(-16,16, 9,9, 4, 0.8f,0.7f,0.55f, true, "便利店");
@@ -152,10 +235,17 @@ void World::build() {
         float x = -55 + (i * 29 % 110), z = -50 + (i * 41 % 100);
         if (std::abs(x) < 8 || std::abs(z) < 8) continue;
         box({x,1.2f,z}, {0.35f,2.4f,0.35f}, 0.4f,0.28f,0.16f);
-        box({x,3.4f,z}, {2.2f,2.2f,2.2f}, 0.15f,0.45f,0.18f, false);
-        box({x+0.9f,2.8f,z+0.5f}, {1.5f,1.5f,1.5f}, 0.18f,0.5f,0.2f, false);
-        box({x-0.8f,3.9f,z-0.4f}, {1.4f,1.4f,1.4f}, 0.13f,0.42f,0.16f, false);
-        box({x+0.2f,4.4f,z}, {1.2f,1.1f,1.2f}, 0.2f,0.52f,0.22f, false);
+        if (i % 3 == 0) { // pine: stacked shrinking tiers (0.7 variety)
+            box({x,2.8f,z}, {2.4f,1.1f,2.4f}, 0.12f,0.4f,0.16f, false);
+            box({x,3.8f,z}, {1.8f,1.0f,1.8f}, 0.14f,0.44f,0.18f, false);
+            box({x,4.7f,z}, {1.2f,0.9f,1.2f}, 0.16f,0.48f,0.2f, false);
+            box({x,5.5f,z}, {0.6f,0.8f,0.6f}, 0.18f,0.52f,0.22f, false);
+        } else { // round canopy blobs
+            box({x,3.4f,z}, {2.2f,2.2f,2.2f}, 0.15f,0.45f,0.18f, false);
+            box({x+0.9f,2.8f,z+0.5f}, {1.5f,1.5f,1.5f}, 0.18f,0.5f,0.2f, false);
+            box({x-0.8f,3.9f,z-0.4f}, {1.4f,1.4f,1.4f}, 0.13f,0.42f,0.16f, false);
+            box({x+0.2f,4.4f,z}, {1.2f,1.1f,1.2f}, 0.2f,0.52f,0.22f, false);
+        }
         box({x+6,2.2f,z+4}, {0.18f,4.4f,0.18f}, 0.3f,0.3f,0.32f);
         box({x+6,4.5f,z+4}, {0.5f,0.25f,0.5f}, 1.0f,0.95f,0.7f, false);
         lamps.push_back({x+6,4.5f,z+4});

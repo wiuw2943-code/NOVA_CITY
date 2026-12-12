@@ -28,6 +28,8 @@ public:
                        int gyroMode,bool gyroSteer,bool gyroInvert,bool invertY,bool invertMove,
                        const char* quality,bool glassBlur,bool firstPerson);
     void gyro(float wx,float wy,float wz,float dt); // rad/s device coords, landscape-mapped in Engine
+    void gyroCalibrate(); // 0.7: zero smoothed gyro + steering (Java also zeroes sensor bias)
+    void resetPosition(); // 0.7: teleport to safe spawn (设置/暂停「重置位置」)
     void applySaveJson(const std::string& json);
     void startMission(const std::string& id);
     std::string stateJson();
@@ -52,10 +54,14 @@ private:
     bool glassBlur_{true}; bool firstPerson_{true};
     float sens_{1.4f}; bool invertY_{false}, invertMove_{false};
     // 0.6 sensitivities / gyro
-    float sensAds_{1.0f}, gyroSens_{1.2f}, gyroSensAds_{0.9f}, joySens_{1.0f}, joyDeadzone_{0.12f};
+    float sensAds_{1.0f}, gyroSens_{1.2f}, gyroSensAds_{0.9f}, joySens_{1.0f}, joyDeadzone_{0.08f};
     int gyroMode_{1}; // 0 off, 1 always, 2 ADS only
     bool gyroSteer_{false}, gyroInvert_{false};
     float gyroSmX_{0}, gyroSmY_{0}, gyroSmZ_{0}, gyroSteerVal_{0};
+    float stuckT_{0}; // 0.7 unstuck timer: overlapping solid continuously >0.5s -> teleport out
+    static constexpr float SPAWN_X{0.0f}, SPAWN_Z{16.0f}; // main-road spawn, verified open (host test)
+    Vec3 findOpenPoint(Vec3 want) const; // nearest point whose player AABB overlaps no collider
+    void placePlayer(Vec3 want); // set pos to findOpenPoint(want), zero vel
     int qualityTier_{1}; // 0 smooth, 1 balanced, 2 hd
     std::string quality_{"balanced"};
     // gameplay (ported from extraction_game)

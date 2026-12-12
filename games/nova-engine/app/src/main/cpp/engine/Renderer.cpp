@@ -271,9 +271,25 @@ void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
     drawBoxTex(vp, base*Mat4::translation(0,0.82f,len/2-0.55f)*Mat4::rotationX(0.16f)*Mat4::scale(1.7f,0.1f,1.1f), body, TEX_METAL, 1.0f); // sloped hood (0.6)
     float wx[4]={-0.85f,0.85f,-0.85f,0.85f}, wz[4]={1.35f,1.35f,-1.35f,-1.35f};
     for(int i=0;i<4;i++){
+        drawBox(vp, base*Mat4::translation(wx[i],0.62f,wz[i])*Mat4::scale(0.34f,0.3f,0.85f), dark); // wheel arch (0.7)
         drawCyl(vp, base*Mat4::translation(wx[i],0.32f,wz[i])*Mat4::rotationZ(1.5708f)*Mat4::rotationY(c.wheelRot)*Mat4::scale(0.64f,0.3f,0.64f), dark, TEX_METAL);
         drawCyl(vp, base*Mat4::translation(wx[i]+(wx[i]<0?-0.14f:0.14f),0.32f,wz[i])*Mat4::rotationZ(1.5708f)*Mat4::scale(0.32f,0.06f,0.32f), chrome, TEX_METAL); // hubcap
     }
+    // 0.7 vehicle details: exhaust, antenna, side skirts, window frames, type extras
+    drawCyl(vp, base*Mat4::translation(-0.6f,0.18f,-len/2-0.15f)*Mat4::rotationX(1.5708f)*Mat4::scale(0.1f,0.3f,0.1f), chrome, TEX_METAL); // exhaust
+    drawBox(vp, base*Mat4::translation(0.7f,1.55f,-0.95f)*Mat4::scale(0.03f,0.35f,0.03f), dark); // antenna
+    drawBox(vp, base*Mat4::translation(-0.92f,0.3f,0)*Mat4::scale(0.05f,0.18f,len*0.7f), dark); // side skirts
+    drawBox(vp, base*Mat4::translation(0.92f,0.3f,0)*Mat4::scale(0.05f,0.18f,len*0.7f), dark);
+    if(c.type!="pickup"){
+        drawBox(vp, base*Mat4::translation(-0.82f,1.32f,-0.2f)*Mat4::scale(0.04f,0.05f,2.0f), chrome); // window frame top
+        drawBox(vp, base*Mat4::translation(0.82f,1.32f,-0.2f)*Mat4::scale(0.04f,0.05f,2.0f), chrome);
+    }
+    if(c.type=="suv"){
+        drawBox(vp, base*Mat4::translation(-0.6f,1.46f,-0.2f)*Mat4::scale(0.08f,0.07f,1.7f), dark); // roof rails
+        drawBox(vp, base*Mat4::translation(0.6f,1.46f,-0.2f)*Mat4::scale(0.08f,0.07f,1.7f), dark);
+        drawBox(vp, base*Mat4::translation(0,0.75f,-len/2-0.12f)*Mat4::scale(0.9f,0.7f,0.12f), dark); // spare wheel cover
+    }
+    if(c.police) drawBox(vp, base*Mat4::translation(0,0.5f,len/2+0.22f)*Mat4::scale(1.6f,0.5f,0.1f), dark); // push bar
     if(c.headlights){ float hl[4]={1.7f,1.6f,1.05f,1};
         drawBox(vp, base*Mat4::translation(-0.6f,0.65f,len/2+0.03f)*Mat4::scale(0.35f,0.18f,0.06f), hl);
         drawBox(vp, base*Mat4::translation(0.6f,0.65f,len/2+0.03f)*Mat4::scale(0.35f,0.18f,0.06f), hl);
@@ -298,9 +314,13 @@ void Renderer::drawPed(const Mat4& vp, const Ped& p, float time){
     float dark[4]={0.15f,0.15f,0.2f,1};
     drawBox(vp, base*Mat4::translation(0,0.95f+bob,0)*Mat4::scale(0.55f,0.8f,0.32f), body);
     drawBox(vp, base*Mat4::translation(0,1.62f+bob,0)*Mat4::scale(0.36f,0.38f,0.36f), skin);
+    float hair[4]={0.15f,0.1f,0.08f,1}; // 0.7: hair cap + swinging arms
+    drawBox(vp, base*Mat4::translation(0,1.78f+bob,-0.02f)*Mat4::scale(0.38f,0.12f,0.38f), hair);
     float sw = p.down?0:std::sin(p.walkPhase)*0.18f;
     drawBox(vp, base*Mat4::translation(-0.16f,0.3f,sw)*Mat4::scale(0.2f,0.6f,0.24f), dark);
     drawBox(vp, base*Mat4::translation(0.16f,0.3f,-sw)*Mat4::scale(0.2f,0.6f,0.24f), dark);
+    drawBox(vp, base*Mat4::translation(-0.36f,0.95f+bob,-sw)*Mat4::scale(0.14f,0.65f,0.18f), body); // arms
+    drawBox(vp, base*Mat4::translation(0.36f,0.95f+bob,sw)*Mat4::scale(0.14f,0.65f,0.18f), body);
     if(p.hostile){ float g[4]={0.1f,0.1f,0.1f,1}; drawBox(vp, base*Mat4::translation(0.3f,1.15f,0.35f)*Mat4::scale(0.08f,0.12f,0.55f), g); }
     (void)time;
 }
@@ -343,7 +363,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     }
     float aspect=height_>0?float(width_)/height_:1;
     float fov = st.ads?0.55f:1.05f;
-    Mat4 proj=Mat4::perspective(fov,aspect,0.08f,180.0f);
+    Mat4 proj=Mat4::perspective(fov,aspect,0.1f,180.0f); // 0.7: near plane 0.1 (was 0.08)
     Vec3 eye, target;
     const Vehicle* car = world.drivingIdx>=0 ? &world.vehicles[world.drivingIdx] : nullptr;
     if (st.firstPerson && !st.driving) {
@@ -366,6 +386,27 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         eye={target.x - std::sin(st.camYaw)*std::cos(st.camPitch)*dist,
              target.y + std::sin(st.camPitch)*dist,
              target.z - std::cos(st.camYaw)*std::cos(st.camPitch)*dist};
+    }
+    // 0.7 camera collision: never let the eye sit inside solid geometry (0.6 screenshot
+    // showed a wall filling the whole screen). FP: pull back along -forward; TP/driving:
+    // pull toward target. Walls are thin (0.3m) so a short pull-back always escapes.
+    {
+        auto pointInSolid=[&](Vec3 p)->bool{
+            for(const auto& b: world.boxes){ if(!b.collider) continue;
+                if(std::abs(p.x-b.center.x)<b.size.x/2+0.08f && std::abs(p.y-b.center.y)<b.size.y/2+0.08f && std::abs(p.z-b.center.z)<b.size.z/2+0.08f) return true; }
+            for(const auto& d: world.doors){ AABB db=d.box();
+                if(p.x>db.min.x-0.08f&&p.x<db.max.x+0.08f&&p.y>db.min.y&&p.y<db.max.y&&p.z>db.min.z-0.08f&&p.z<db.max.z+0.08f) return true; }
+            return false;
+        };
+        if (pointInSolid(eye)) {
+            Vec3 back = (eye-target).normalized();
+            if (back.length()<0.01f) back={0,0,-1};
+            for (int i=0;i<24 && pointInSolid(eye);i++) {
+                if (st.firstPerson && !st.driving) eye = eye + back*0.12f;         // step away from wall
+                else eye = eye + (target-eye).normalized()*0.25f;                  // TP: dolly in
+            }
+            if (st.firstPerson && !st.driving) target = eye + (target-eye).normalized()*1.0f;
+        }
     }
     Mat4 vp = proj * lookAt(eye,target,{0,1,0});
     glUseProgram(sceneProg_); glUniform3f(glGetUniformLocation(sceneProg_,"uCam"),eye.x,eye.y,eye.z);

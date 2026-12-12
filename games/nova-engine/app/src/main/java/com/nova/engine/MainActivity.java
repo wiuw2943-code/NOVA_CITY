@@ -48,7 +48,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.6.0"; public static final int VERSION_CODE=6;
+    public static final String VERSION="0.7.0"; public static final int VERSION_CODE=7;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
@@ -69,6 +69,9 @@ public class MainActivity extends Activity {
     // 0.6 gyroscope
     private SensorManager sensorMgr; private Sensor gyroSensor; private boolean hasGyro=false;
     private volatile float gyroX=0, gyroY=0, gyroZ=0; private boolean settingsFromGame=false;
+    // 0.7 gyro calibration bias (设置「陀螺仪校准」 zeroes drift)
+    private volatile float gyroBiasX=0, gyroBiasY=0, gyroBiasZ=0;
+    private float dp(float v){ return v*getResources().getDisplayMetrics().density; }
     private final SensorEventListener gyroListener=new SensorEventListener(){
         public void onSensorChanged(SensorEvent e){
             // low-pass smoothing (alpha 0.35) to reduce jitter; C++ applies deadzone+sensitivity
@@ -101,6 +104,7 @@ public class MainActivity extends Activity {
         b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setShadowLayer(4,0,2,Color.BLACK);
         b.setMinWidth(0); b.setMinHeight(0); b.setMinimumWidth(0); b.setMinimumHeight(0);
+        b.setSingleLine(true); b.setEllipsize(null); // 0.7: never truncate labels to 1 char
         b.setIncludeFontPadding(false); b.setPadding(6,2,6,2);
         b.setBackground(glass(55,110)); b.setAllCaps(false); return b;
     }
@@ -185,7 +189,8 @@ public class MainActivity extends Activity {
                 lastFrameNs=now;
                 if(inGame&&!paused){
                     NativeBridge.nativeSetJoy(joystick!=null?joystick.dx:0, joystick!=null?joystick.dy:0);
-                    if(hasGyro&&save.gyroMode!=0) NativeBridge.nativeGyro(gyroX,gyroY,gyroZ,dt);
+                    // 0.7: gyro ADDS to touch look (both feed camYaw/fpPitch in C++), never blocks it
+                    if(hasGyro&&save.gyroMode!=0) NativeBridge.nativeGyro(gyroX-gyroBiasX,gyroY-gyroBiasY,gyroZ-gyroBiasZ,dt);
                     NativeBridge.nativeFrame(dt);
                 } else {
                     // still render home background scene slowly? keep last frame: render with tiny dt paused by not stepping:
@@ -195,14 +200,30 @@ public class MainActivity extends Activity {
         });
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         root.addView(glView,new FrameLayout.LayoutParams(-1,-1));
+        // 0.7 multi-touch look: track the look finger by pointer ID. The old listener used
+        // pointer-0 coordinates and only ACTION_DOWN, so while the joystick finger was down
+        // the look finger's deltas were wrong/lost ("画面无法移动"). HUD buttons and the
+        // joystick are separate views on top and consume their own pointers first; any
+        // pointer reaching glView is a look drag and combines with gyro in C++.
         glView.setOnTouchListener(new View.OnTouchListener(){
-            float lx=-1,ly=-1;
+            int lookId=-1; float lx=0,ly=0;
             public boolean onTouch(View v,MotionEvent e){
                 if(!inGame||paused) return false;
-                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){ lx=e.getX(); ly=e.getY(); return true; }
-                if(e.getActionMasked()==MotionEvent.ACTION_MOVE&&lx>=0){
-                    NativeBridge.nativeLook(e.getX()-lx, e.getY()-ly); lx=e.getX(); ly=e.getY(); return true; }
-                if(e.getActionMasked()==MotionEvent.ACTION_UP){ lx=-1; return true; }
+                int act=e.getActionMasked();
+                if(act==MotionEvent.ACTION_DOWN||act==MotionEvent.ACTION_POINTER_DOWN){
+                    if(lookId<0){ int i=e.getActionIndex(); lookId=e.getPointerId(i); lx=e.getX(i); ly=e.getY(i); }
+                    return true;
+                }
+                if(act==MotionEvent.ACTION_MOVE&&lookId>=0){
+                    int i=e.findPointerIndex(lookId);
+                    if(i>=0){ NativeBridge.nativeLook(e.getX(i)-lx, e.getY(i)-ly); lx=e.getX(i); ly=e.getY(i); }
+                    return true;
+                }
+                if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_POINTER_UP||act==MotionEvent.ACTION_CANCEL){
+                    int i=e.getActionIndex();
+                    if(e.getPointerId(i)==lookId) lookId=-1;
+                    return true;
+                }
                 return false;
             }
         });
@@ -277,32 +298,36 @@ public class MainActivity extends Activity {
         hudFps=mkText("",12,Color.rgb(160,255,160));
         hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,16,0,0));
         joystick=new JoystickView(this);
-        hud.addView(joystick,lp(150,150,Gravity.LEFT|Gravity.BOTTOM,24,0,0,24));
-        addTouchBtn("btnFire","开火",100,Color.argb(90,200,60,60));
-        addTouchBtn("btnAds","开镜",66,0);
-        addTouchBtn("btnJump","跳",66,0);
-        addTouchBtn("btnDoor","开门",66,Color.argb(90,60,170,110));
-        addTouchBtn("btnCar","上车",66,Color.argb(90,70,110,200));
-        addTouchBtn("btnLoot","搜刮",60,0);
-        addTouchBtn("btnReload","换弹",60,0);
-        addTouchBtn("btnSwap","切枪",60,0);
-        addTouchBtn("btnMed","医疗",60,0);
-        addTouchBtn("btnView","视角",60,0);
-        addTouchBtn("btnBag","背包",58,0);
-        addTouchBtn("btnPause","暂停",54,0);
-        addTouchBtn("btnSettings","设置",58,Color.argb(100,90,90,160));
-        addTouchBtn("btnPhone","手机",58,0);
-        addTouchBtn("btnHorn","喇叭",64,0);
-        addTouchBtn("btnGas","油门",92,Color.argb(90,60,170,110));
-        addTouchBtn("btnBrake","刹车",76,Color.argb(90,200,60,60));
-        addTouchBtn("btnLeft","◀",76,0);
-        addTouchBtn("btnRight","▶",76,0);
-        addTouchBtn("btnHand","手刹",64,0);
+        int joyPx=(int)dp(72);
+        hud.addView(joystick,lp(joyPx,joyPx,Gravity.LEFT|Gravity.BOTTOM,24,0,0,24));
+        // 0.7: sizes are dp now (old px values rendered ~58px = 22dp circles, labels truncated
+        // to a single character in the screenshot). Min 54dp, fire 76dp, full 2-char labels.
+        addTouchBtn("btnFire","开火",76,Color.argb(90,200,60,60));
+        addTouchBtn("btnAds","开镜",60,0);
+        addTouchBtn("btnJump","跳跃",60,0);
+        addTouchBtn("btnDoor","开门",60,Color.argb(90,60,170,110));
+        addTouchBtn("btnCar","上车",60,Color.argb(90,70,110,200));
+        addTouchBtn("btnLoot","搜刮",56,0);
+        addTouchBtn("btnReload","换弹",56,0);
+        addTouchBtn("btnSwap","切枪",56,0);
+        addTouchBtn("btnMed","医疗",56,0);
+        addTouchBtn("btnView","视角",56,0);
+        addTouchBtn("btnBag","背包",54,0);
+        addTouchBtn("btnPause","暂停",50,0);
+        addTouchBtn("btnSettings","设置",54,Color.argb(100,90,90,160));
+        addTouchBtn("btnPhone","手机",54,0);
+        addTouchBtn("btnHorn","喇叭",58,0);
+        addTouchBtn("btnGas","油门",72,Color.argb(90,60,170,110));
+        addTouchBtn("btnBrake","刹车",64,Color.argb(90,200,60,60));
+        addTouchBtn("btnLeft","◀",64,0);
+        addTouchBtn("btnRight","▶",64,0);
+        addTouchBtn("btnHand","手刹",58,0);
         applyLayout();
         root.addView(hud,new FrameLayout.LayoutParams(-1,-1));
     }
-    private void addTouchBtn(final String id,String label,int size,int bgColor){
-        Button b=mkBtn(label,15);
+    private void addTouchBtn(final String id,String label,int sizeDp,int bgColor){
+        int size=(int)dp(sizeDp); // 0.7: dp -> px so buttons are finger-sized on JER-AN20
+        Button b=mkBtn(label,14);
         if(bgColor!=0){ GradientDrawable d=new GradientDrawable(); d.setColor(bgColor); d.setCornerRadius(999); d.setStroke(2,Color.argb(140,255,255,255)); b.setBackground(d); }
         else { GradientDrawable d=glass(55,110); d.setCornerRadius(999); b.setBackground(d); }
         b.setTag(id);
@@ -365,8 +390,9 @@ public class MainActivity extends Activity {
         try{
             JSONObject j=L.optJSONObject("joy");
             if(j!=null){ FrameLayout.LayoutParams p=(FrameLayout.LayoutParams)joystick.getLayoutParams();
-                p.gravity=Gravity.TOP|Gravity.LEFT; p.leftMargin=(int)(j.optDouble("x",12)/100*W)-75; p.topMargin=(int)(j.optDouble("y",78)/100*H)-75;
-                p.width=(int)(150*j.optDouble("scale",1)); p.height=p.width; joystick.setAlpha((float)j.optDouble("opacity",1)); joystick.setLayoutParams(p); }
+                int joyBase=(int)dp(72);
+                p.gravity=Gravity.TOP|Gravity.LEFT; p.leftMargin=(int)(j.optDouble("x",12)/100*W)-joyBase/2; p.topMargin=(int)(j.optDouble("y",78)/100*H)-joyBase/2;
+                p.width=(int)(joyBase*j.optDouble("scale",1)); p.height=p.width; joystick.setAlpha((float)j.optDouble("opacity",1)); joystick.setLayoutParams(p); }
         }catch(Exception ignored){}
         for(Map.Entry<String,Button> e:touchBtns.entrySet()){
             JSONObject v=L.optJSONObject(e.getKey()); if(v==null) continue;
@@ -448,7 +474,7 @@ public class MainActivity extends Activity {
         title.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT_BOLD,android.graphics.Typeface.BOLD_ITALIC));
         title.setShadowLayer(16,0,4,Color.BLACK);
         homeScreen.addView(title,lp(-2,-2,Gravity.TOP|Gravity.LEFT,36,22,0,0));
-        TextView sub=mkText("自由之城 · NOVA ENGINE 0.6 · OPEN WORLD",16,Color.WHITE);
+        TextView sub=mkText("自由之城 · NOVA ENGINE 0.7 · OPEN WORLD",16,Color.WHITE);
         sub.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); sub.setShadowLayer(10,0,2,Color.BLACK);
         homeScreen.addView(sub,lp(-2,-2,Gravity.TOP|Gravity.LEFT,42,100,0,0));
         homeStats=mkText("",14,Color.WHITE); homeStats.setBackground(glass(80,130)); homeStats.setPadding(18,12,18,12);
@@ -526,8 +552,11 @@ public class MainActivity extends Activity {
         Button cont=mkBtn("继续游戏",17); cont.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ pauseScreen.setVisibility(View.GONE); paused=false; } });
         Button setBtn=mkBtn("设置",17); setBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ pauseScreen.setVisibility(View.GONE); settingsFromGame=true; showSettings(); } });
         Button home=mkBtn("保存并回主页",17); home.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ pullNativeToSave(); pauseScreen.setVisibility(View.GONE); showHome(); } });
+        Button resetPos=mkBtn("重置位置（脱困）",17); resetPos.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            try{ NativeBridge.nativeAction("resetPos"); }catch(Exception ignored){}
+            pauseScreen.setVisibility(View.GONE); paused=false; toast("已回到出生点（主路）"); } });
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(320,60); p.setMargins(0,8,0,8);
-        col.addView(cont,p); col.addView(setBtn,p); col.addView(home,p);
+        col.addView(cont,p); col.addView(setBtn,p); col.addView(resetPos,p); col.addView(home,p);
         pauseScreen.addView(col,lp(-2,-2,Gravity.CENTER,0,0,0,0));
         pauseScreen.setVisibility(View.GONE);
         root.addView(pauseScreen,new FrameLayout.LayoutParams(-1,-1));
@@ -791,6 +820,23 @@ public class MainActivity extends Activity {
         subBody.addView(grow);
         final CheckBox gyroSteerCb=new CheckBox(this); gyroSteerCb.setText("陀螺仪驾驶（倾斜手机转向）"); gyroSteerCb.setTextColor(Color.WHITE); gyroSteerCb.setChecked(save.gyroSteer); gyroSteerCb.setEnabled(hasGyro); subBody.addView(gyroSteerCb);
         final CheckBox gyroInvCb=new CheckBox(this); gyroInvCb.setText("陀螺仪方向反转（方向不对时开）"); gyroInvCb.setTextColor(Color.WHITE); gyroInvCb.setChecked(save.gyroInvert); gyroInvCb.setEnabled(hasGyro); subBody.addView(gyroInvCb);
+        // 0.7: gyro calibration + reset position + debug info
+        LinearLayout calibRow=new LinearLayout(this);
+        Button calibBtn=rowBtn("陀螺仪校准"); calibBtn.setEnabled(hasGyro);
+        calibBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            gyroBiasX=gyroX; gyroBiasY=gyroY; gyroBiasZ=gyroZ;
+            try{ NativeBridge.nativeAction("gyroCalib"); }catch(Exception ignored){}
+            toast("陀螺仪已校准（静止时漂移已归零）"); } });
+        Button resetPosBtn=rowBtn("重置位置（脱困）");
+        resetPosBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            try{ NativeBridge.nativeAction("resetPos"); }catch(Exception ignored){}
+            toast("已回到出生点（主路）"); } });
+        calibRow.addView(calibBtn); calibRow.addView(resetPosBtn); subBody.addView(calibRow);
+        String dbg="调试：暂无游戏数据（进入世界后显示）";
+        if(lastState!=null) dbg=String.format("调试：位置 (%.1f, %.1f) · 朝向 %.2f · %.0f FPS · 生命 %d",
+            lastState.optDouble("px",0), lastState.optDouble("pz",0), lastState.optDouble("yaw",0),
+            lastState.optDouble("fps",0), lastState.optInt("hp",0));
+        subBody.addView(rowText(dbg));
         subBody.addView(rowText("音量"));
         final SeekBar vol=new SeekBar(this); vol.setMax(10); vol.setProgress((int)(save.vol*10));
         vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -1063,7 +1109,7 @@ public class MainActivity extends Activity {
         for(final String k:keys){
             JSONObject v=editLayout.optJSONObject(k); if(v==null) continue;
             Button b=mkBtn(k,11);
-            int sz=(int)(70*v.optDouble("scale",1));
+            int sz=(int)(dp(60)*v.optDouble("scale",1));
             FrameLayout.LayoutParams p=new FrameLayout.LayoutParams(sz,sz); p.gravity=Gravity.TOP|Gravity.LEFT;
             p.leftMargin=(int)(v.optDouble("x",50)/100*W)-sz/2; p.topMargin=(int)(v.optDouble("y",50)/100*H)-sz/2;
             b.setLayoutParams(p); b.setAlpha((float)v.optDouble("opacity",1));

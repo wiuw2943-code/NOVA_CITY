@@ -10,7 +10,7 @@ import android.view.View;
 /** Touch joystick. Output: dx -1..1 (right+), dy -1..1 (down+; push up = dy<0 = forward). */
 public class JoystickView extends View {
     public float dx=0, dy=0;
-    public float sens=1.0f, deadzone=0.12f;
+    public float sens=1.0f, deadzone=0.08f;
     private float knobX=0.5f, knobY=0.5f;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     public JoystickView(Context c){ super(c); }
