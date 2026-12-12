@@ -48,6 +48,14 @@ SIGNS = [
     ("五金店", (170, 215, 255)),  # 5 white-blue
     ("腸粉店", (255, 70, 110)),   # 6 red-pink
     ("地鐵站", (255, 45, 45)),    # 7 red (with white-hot core)
+    ("大押", (255, 60, 60)),      # 8 classic HK pawnshop neon (red)
+    ("酒樓", (255, 170, 60)),     # 9 restaurant gold
+    ("涼茶", (80, 230, 140)),     # 10 herbal tea green
+    ("找換店", (120, 200, 255)),  # 11 money changer blue
+    ("時鐘酒店", (255, 110, 200)),# 12 hourly hotel pink
+    ("雲吞麵", (255, 210, 90)),   # 13 wonton noodles
+    ("燒臘", (255, 90, 50)),      # 14 roast meat
+    ("押店", (255, 80, 80)),      # 15 pawnshop alt
 ]
 
 BG = (8, 8, 16, 255)  # near-black blue-tinted background

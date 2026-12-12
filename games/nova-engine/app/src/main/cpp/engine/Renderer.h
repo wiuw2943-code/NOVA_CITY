@@ -32,9 +32,16 @@ struct RenderState {
     bool carAnimEnter{true}; // true = entering (FP->chase cam), false = exiting
     int carAnimIdx{-1};      // vehicle index for the animation (camera blend target)
     float wpX{0}, wpZ{0}; bool wpOn{false}; // big-map waypoint beam
+    // 0.9.4 additions
+    float landDip{0};   // landing camera dip (m, subtract from eye height)
+    bool dying{false};  // ragdoll-lite death fall (camera drops with the body)
+    int stance{0};      // 0 stand, 1 crouch, 2 prone
+    float eyeH{1.62f};  // eye height above feet by stance
+    float lean{0};      // lean offset in metres (right+), wall-clamped by Engine
+    bool dive{false};   // mid-dive (sprint+prone lunge)
 };
 // Procedural texture ids (generated in C++, no asset files)
-enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_COUNT=20 }; // 0.9: +dirt/tile/8 Chinese neon signs (Signs.h, generated)
+enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_SIGN8=20, TEX_SIGN9=21, TEX_SIGN10=22, TEX_SIGN11=23, TEX_SIGN12=24, TEX_SIGN13=25, TEX_SIGN14=26, TEX_SIGN15=27, TEX_COUNT=28 }; // 0.9: +dirt/tile/8 signs; 0.9.4: 16 Traditional Chinese neon signs (Signs.h, generated)
 class Renderer {
 public:
     bool initGL(int width, int height);
@@ -72,6 +79,8 @@ private:
     // GL error (batchFailed_).
     GLuint batchProg_{0};
     GLint bVP_{-1}, bLight_{-1}, bCam_{-1}, bFog_{-1}, bSun_{-1}, bTex_{-1}, bUseTex_{-1}, bNight_{-1};
+    GLint bTime_{-1}, bRain_{-1}, bNightF_{-1}, bLampPos_{-1}, bLampN_{-1}; // 0.9.4 materials + dynamic lamps
+    float rainF_{0}; const World* worldPtr_{nullptr};
     struct BatchGroup { GLuint vao{0}, vbo{0}; int count{0}; int tex{0}; };
     std::vector<BatchGroup> batches_;
     bool batchBuilt_{false}, batchFailed_{false};

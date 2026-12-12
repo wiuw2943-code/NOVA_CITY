@@ -14,12 +14,22 @@ static const char* sceneFS="#version 300 es\nprecision highp float; in vec3 vNor
 // 0.9.1 static-batch shaders: same lighting as sceneFS, but per-box data (tint,
 // emissive const+night, emissive color, pre-scaled UV) comes from vertex attributes
 // baked at build time; uNight scales the night-emissive part per frame.
-static const char* batchVS="#version 300 es\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv; layout(location=3) in vec4 aTint; layout(location=4) in vec2 aEmissive; layout(location=5) in vec3 aEmColor; uniform mat4 uVP; uniform float uNight; out vec3 vNorm; out vec3 vWorld; out vec2 vUv; out vec4 vTint; out float vEmissive; out vec3 vEmColor; void main(){vNorm=aNorm; vWorld=aPos; vUv=aUv; vTint=aTint; vEmissive=aEmissive.x+aEmissive.y*uNight; vEmColor=aEmColor; gl_Position=uVP*vec4(aPos,1.0);}";
-static const char* batchFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; in vec4 vTint; in float vEmissive; in vec3 vEmColor; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; out vec4 frag; void main(){vec3 n=normalize(vNorm); vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 V=normalize(uCam-vWorld); vec3 H=normalize(L+V); float spec=pow(max(dot(n,H),0.0),28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=vTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/900.0,0.05,1.0); vec3 c=base*(uSun*(0.42+0.58*d)+vec3(0.17,0.19,0.26)*hemi)+vec3(spec)*uSun; c+=vEmColor*vEmissive; c=mix(uFog,c,fog); frag=vec4(c,vTint.a);}";
+static const char* batchVS="#version 300 es\nlayout(location=0) in vec3 aPos; layout(location=1) in vec3 aNorm; layout(location=2) in vec2 aUv; layout(location=3) in vec4 aTint; layout(location=4) in vec2 aEmissive; layout(location=5) in vec3 aEmColor; layout(location=6) in float aMat; uniform mat4 uVP; uniform float uNight; out vec3 vNorm; out vec3 vWorld; out vec2 vUv; out vec4 vTint; out float vEmissive; out vec3 vEmColor; out float vMat; void main(){vNorm=aNorm; vWorld=aPos; vUv=aUv; vTint=aTint; vEmissive=aEmissive.x+aEmissive.y*uNight; vEmColor=aEmColor; vMat=aMat; gl_Position=uVP*vec4(aPos,1.0);}";
+// 0.9.4 material shading (PBR-ish, cheap): mat 1 glass (fresnel sky tint + sharp spec),
+// 2 concrete (rough, low spec), 3 asphalt (procedural puddles: darker + mirror spec,
+// coverage grows with uRain), 4 water (animated normal waves, sun glint, night light
+// streaks). Plus up to 6 fake dynamic lamp point lights (nearest, set per frame).
+static const char* batchFS="#version 300 es\nprecision highp float; in vec3 vNorm; in vec3 vWorld; in vec2 vUv; in vec4 vTint; in float vEmissive; in vec3 vEmColor; in float vMat; uniform vec3 uLight; uniform vec3 uCam; uniform vec3 uFog; uniform vec3 uSun; uniform sampler2D uTex; uniform float uUseTex; uniform float uTime; uniform float uRain; uniform float uNightF; uniform vec3 uLampPos[6]; uniform int uLampN; out vec4 frag; float hash21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); } float vnoise(vec2 p){ vec2 i=floor(p); vec2 f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x),mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x),f.y); } void main(){vec3 n=normalize(vNorm); vec3 V=normalize(uCam-vWorld); if(vMat>3.5){ n=normalize(n+vec3(sin(vWorld.x*0.35+uTime*1.3)*0.14,0.0,cos(vWorld.z*0.3+uTime*1.1)*0.14)); } vec3 L=normalize(uLight); float d=max(dot(n,L),0.0); vec3 H=normalize(L+V); float ndh=max(dot(n,H),0.0); float spec=pow(ndh,28.0)*0.35; float hemi=0.5+0.5*n.y; vec3 base=vTint.rgb; if(uUseTex>0.5){ vec3 tx=texture(uTex,vUv).rgb; base*=tx*1.55; } vec3 extra=vec3(0.0); if(vMat>0.5&&vMat<1.5){ float fres=pow(1.0-max(dot(n,V),0.0),3.0); spec=pow(ndh,60.0)*1.2; extra+=vec3(0.35,0.5,0.65)*(0.35+0.65*uSun)*fres*0.85; } else if(vMat>1.5&&vMat<2.5){ spec*=0.15; } else if(vMat>2.5&&vMat<3.5){ float pud=smoothstep(0.62-uRain*0.28,0.78-uRain*0.28,vnoise(vWorld.xz*0.08)); base*=1.0-0.45*pud; spec=mix(spec,pow(ndh,80.0)*2.2,pud); } else if(vMat>3.5){ spec=pow(ndh,90.0)*1.6; float streak=pow(0.5+0.5*sin(vWorld.x*2.2+sin(vWorld.z*0.15+uTime*0.7)*2.0),24.0); extra+=vec3(1.0,0.8,0.5)*streak*uNightF*0.4; } float dist=length(uCam-vWorld); float fog=clamp(1.0-dist/900.0,0.05,1.0); vec3 c=base*(uSun*(0.42+0.58*d)+vec3(0.17,0.19,0.26)*hemi)+vec3(spec)*uSun+extra; for(int i=0;i<6;i++){ if(i>=uLampN) break; vec3 Ld=uLampPos[i]-vWorld; float dl=length(Ld); float att=uNightF*clamp(1.0-dl/26.0,0.0,1.0); c+=vec3(1.0,0.85,0.55)*att*max(dot(n,Ld/max(dl,0.01)),0.0)*base*0.9; } c+=vEmColor*vEmissive; c=mix(uFog,c,fog); frag=vec4(c,vTint.a);}";
 static const char* quadVS="#version 300 es\nlayout(location=0) in vec2 aPos; out vec2 uv; void main(){uv=aPos*0.5+0.5; gl_Position=vec4(aPos,0.0,1.0);}";
 static const char* blurFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; uniform vec2 uDir; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb*0.227; c+=texture(uTex,uv+uDir*1.3846).rgb*0.316; c+=texture(uTex,uv-uDir*1.3846).rgb*0.316; c+=texture(uTex,uv+uDir*3.2308).rgb*0.070; c+=texture(uTex,uv-uDir*3.2308).rgb*0.070; frag=vec4(c,1.0);}";
 static const char* blitFS="#version 300 es\nprecision highp float; in vec2 uv; uniform sampler2D uTex; out vec4 frag; void main(){vec3 c=texture(uTex,uv).rgb; float d=distance(uv,vec2(0.5)); c*=1.0-0.28*smoothstep(0.45,0.95,d); frag=vec4(c,1.0);}"; // subtle vignette (0.6)
-static const char* skyFS="#version 300 es\nprecision highp float; in vec2 uv; uniform vec3 uTop; uniform vec3 uBot; uniform vec2 uSunPos; uniform float uTime; uniform float uDay; out vec4 frag; float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float noise(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);} void main(){vec3 c=mix(uBot,uTop,pow(uv.y,0.8)); float sd=distance(uv*vec2(2.2,1.0),uSunPos*vec2(2.2,1.0)); c+=vec3(1.0,0.85,0.55)*smoothstep(0.22,0.02,sd)*0.9*uDay; c+=vec3(1.0,0.7,0.4)*smoothstep(0.55,0.05,sd)*0.25*uDay; float cl=noise(uv*vec2(7.0,3.5)+vec2(uTime*0.008,0.0))*noise(uv*vec2(15.0,7.0)-vec2(uTime*0.005,0.0)); float cm=smoothstep(0.32,0.55,cl)*smoothstep(0.35,0.75,uv.y); c=mix(c,vec3(1.0,0.98,0.95)*(0.35+0.65*uDay),cm*0.55); frag=vec4(c,1.0);}";
+// 0.9.4 sky (addendum fix): WORLD-FIXED sky. The old shader used screen uv
+// directly, so clouds/sun were glued to the lens and rotated WITH the camera
+// (user report: "云跟着视角走，像贴在镜头上"). Now each pixel rebuilds its
+// world ray from the camera basis; the sun disc sits at the world sun
+// direction and clouds live on a world plane at y=190m (ray-plane hit +
+// camera-position parallax), drifting slowly in world space.
+static const char* skyFS="#version 300 es\nprecision highp float; in vec2 uv; uniform vec3 uTop; uniform vec3 uBot; uniform vec3 uSunDir; uniform vec3 uFwd; uniform vec3 uRight; uniform vec3 uUp; uniform vec3 uCamPos; uniform float uTanFov; uniform float uAspect; uniform float uTime; uniform float uDay; out vec4 frag; float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);} float noise(vec2 p){vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);} void main(){vec2 ndc=uv*2.0-1.0; vec3 ray=normalize(uFwd + uRight*(ndc.x*uTanFov*uAspect) + uUp*(ndc.y*uTanFov)); vec3 c=mix(uBot,uTop,pow(clamp(ray.y,0.0,1.0),0.55)); float sd=dot(ray,normalize(uSunDir)); c+=vec3(1.0,0.85,0.55)*smoothstep(0.9993,0.9997,sd)*1.4*uDay; c+=vec3(1.0,0.7,0.4)*pow(max(sd,0.0),24.0)*0.30*uDay; if(ray.y>0.015){ float t=(190.0-uCamPos.y)/ray.y; vec2 cp=(uCamPos.xz+ray.xz*t)*0.004 + vec2(uTime*0.006,uTime*0.0016); float cl=noise(cp)*0.65+noise(cp*2.7)*0.35; float cm=smoothstep(0.42,0.66,cl)*smoothstep(0.015,0.14,ray.y); c=mix(c,vec3(1.0,0.98,0.95)*(0.30+0.70*uDay),cm*0.6);} frag=vec4(c,1.0);}";
 static const char* glassFS="#version 300 es\nprecision highp float; in vec2 uv; uniform vec4 uRect; uniform vec4 uColor; uniform float uTime; uniform sampler2D uBlur; uniform float uUseBlur; out vec4 frag;\nfloat sdRoundBox(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+vec2(r); return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r;}\nvoid main(){vec2 p=(uv-uRect.xy)/uRect.zw-0.5; float d=sdRoundBox(p,vec2(0.5),0.14); float aa=fwidth(d)*1.4; float mask=1.0-smoothstep(-aa,aa,d); if(mask<0.01) discard;\nfloat edge=1.0-smoothstep(0.0,0.05,abs(d));\nvec2 refr=normalize(p+vec2(1e-4))*edge*0.012 + vec2(sin(uv.y*40.0+uTime)*0.0015);\nvec3 bg=texture(uBlur,uv+refr).rgb;\nfloat sweep=0.5+0.5*sin((uv.x*2.3+uv.y*1.2)*6.0+uTime*0.45);\nvec3 glassCol=mix(uColor.rgb,bg,0.55)*(0.92+0.08*sweep);\nvec3 col=mix(uColor.rgb*(0.92+0.08*sweep),glassCol,uUseBlur);\nfloat alpha=uColor.a+edge*0.25; frag=vec4(col+vec3(0.22,0.32,0.42)*edge,alpha*mask);}";
 
 // cube with normals+UVs: pos(3)+norm(3)+uv(2), 36 verts (0.6 textured)
@@ -240,7 +250,10 @@ bool Renderer::initGL(int width, int height){
     if(batchProg_){ bVP_=glGetUniformLocation(batchProg_,"uVP"); bLight_=glGetUniformLocation(batchProg_,"uLight");
         bCam_=glGetUniformLocation(batchProg_,"uCam"); bFog_=glGetUniformLocation(batchProg_,"uFog");
         bSun_=glGetUniformLocation(batchProg_,"uSun"); bTex_=glGetUniformLocation(batchProg_,"uTex");
-        bUseTex_=glGetUniformLocation(batchProg_,"uUseTex"); bNight_=glGetUniformLocation(batchProg_,"uNight"); }
+        bUseTex_=glGetUniformLocation(batchProg_,"uUseTex"); bNight_=glGetUniformLocation(batchProg_,"uNight");
+        bTime_=glGetUniformLocation(batchProg_,"uTime"); bRain_=glGetUniformLocation(batchProg_,"uRain");
+        bNightF_=glGetUniformLocation(batchProg_,"uNightF"); bLampPos_=glGetUniformLocation(batchProg_,"uLampPos[0]");
+        bLampN_=glGetUniformLocation(batchProg_,"uLampN"); }
     buildCube(); buildCyl();
     makeAllTextures(256); // 0.9.1: startup-safe size; 512 upgrades progressively in render()
     uploadSigns();
@@ -351,7 +364,8 @@ void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
     // 0.9 HK vehicles: double-decker tram （叮叮车）, double-decker bus, Star-Ferry-style boat.
     // All original box models; tram/ferry run as traffic vehicles in World::update.
     if(c.type=="tram"||c.type=="bus"||c.type=="ferry"){
-        Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw);
+        // 0.9.4 suspension attitude (ferry gets a gentle bob from suspY spring)
+        Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw) * Mat4::rotationX(c.suspPitch) * Mat4::rotationZ(c.suspRoll);
         float body[4]={c.color[0],c.color[1],c.color[2],1};
         float dark[4]={0.08f,0.08f,0.1f,1}; float glassC[4]={0.5f,0.75f,0.9f,1}; float white[4]={0.94f,0.94f,0.92f,1};
         if(c.type=="ferry"){
@@ -405,7 +419,9 @@ void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
         return;
     }
     bool moto = c.type=="moto";
-    Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw) * Mat4::rotationZ(moto? -c.steerVis*0.7f : 0.0f);
+    // 0.9.4: suspension pitch (accel/brake dive) + roll (cornering) + bounce
+    // height via pos.y (Engine ground-follows). Moto lean adds to roll.
+    Mat4 base = Mat4::translation(c.pos) * Mat4::rotationY(c.yaw) * Mat4::rotationX(c.suspPitch) * Mat4::rotationZ(c.suspRoll + (moto? -c.steerVis*0.7f : 0.0f));
     float body[4]={c.color[0],c.color[1],c.color[2],1};
     float dark[4]={0.08f,0.08f,0.1f,1};
     // 0.9.3 glass: fresnel-ish sky tint — bright sky-blue by day, dark warm at night
@@ -519,6 +535,13 @@ void Renderer::drawVehicle(const Mat4& vp, const Vehicle& c){
         // both pools sit at y=0.12 so they are not buried under promenade slabs.
         float pool[4]={0.42f,0.37f,0.25f,1}; float warm[4]={1.0f,0.85f,0.55f,1};
         drawCylE(vp, base*Mat4::translation(0,0.12f,len/2+2.9f)*Mat4::scale(2.7f,0.02f,5.4f), pool, TEX_NONE, 0.13f, warm);
+        // 0.9.4 headlight volumetric cones (Tyndall, balanced/HD): two tilted
+        // additive-ish cylinders from the lamps toward the road ahead.
+        if (effectiveTier()>=1) {
+            float cone[4]={0.5f,0.46f,0.32f,1};
+            for (int s2=-1;s2<=1;s2+=2)
+                drawCylE(vp, base*Mat4::translation(s2*0.6f,0.45f,len/2+3.4f)*Mat4::rotationX(1.35f)*Mat4::scale(1.5f,6.5f,1.5f), cone, TEX_NONE, 0.07f, warm);
+        }
         float rpool[4]={0.3f,0.08f,0.06f,1}; float red[4]={1.0f,0.2f,0.15f,1};
         drawCylE(vp, base*Mat4::translation(0,0.12f,-len/2-0.8f)*Mat4::scale(1.7f,0.02f,1.3f), rpool, TEX_NONE, 0.07f, red); }
     // 0.9.3 damage stages (visual only; collision box unchanged):
@@ -572,12 +595,18 @@ void Renderer::drawPed(const Mat4& vp, const Ped& p, float time){
     if(hsh%4==0){ float pack[4]={0.3f,0.35f,0.5f,1}; if(hsh%2) { pack[0]=0.55f; pack[1]=0.4f; pack[2]=0.2f; }
         drawBox(vp, base*Mat4::translation(0,1.0f+bob,-0.28f)*Mat4::scale(0.42f,0.55f,0.2f), pack); } // backpack
     float sw = p.down?0:std::sin(p.walkPhase)*0.18f;
-    drawBox(vp, base*Mat4::translation(-0.16f,0.3f,sw)*Mat4::scale(0.2f,0.6f,0.24f), pants);
-    drawBox(vp, base*Mat4::translation(0.16f,0.3f,-sw)*Mat4::scale(0.2f,0.6f,0.24f), pants);
-    drawBox(vp, base*Mat4::translation(-0.16f,0.05f,sw+0.04f)*Mat4::scale(0.2f,0.1f,0.3f), shoe); // shoes
-    drawBox(vp, base*Mat4::translation(0.16f,0.05f,-sw+0.04f)*Mat4::scale(0.2f,0.1f,0.3f), shoe);
-    drawBox(vp, base*Mat4::translation(-0.36f,0.95f+bob,-sw)*Mat4::scale(0.14f,0.65f,0.18f), body); // arms
-    drawBox(vp, base*Mat4::translation(0.36f,0.95f+bob,sw)*Mat4::scale(0.14f,0.65f,0.18f), body);
+    // 0.9.4 ragdoll-lite: when down, limbs flail with decaying oscillation
+    // (joint-limited, stylised) instead of freezing mid-pose.
+    float fl = p.down ? std::exp(-p.ragdollT*1.6f) : 0.0f;
+    float fl1 = std::sin(time*12.0f + p.ragdollSeed) * 0.55f * fl;
+    float fl2 = std::sin(time*10.0f + p.ragdollSeed*1.7f + 2.0f) * 0.5f * fl;
+    float fl3 = std::sin(time*13.0f + p.ragdollSeed*0.6f + 4.0f) * 0.45f * fl;
+    drawBox(vp, base*Mat4::translation(-0.16f,0.3f,sw+fl2)*Mat4::rotationX(fl2)*Mat4::scale(0.2f,0.6f,0.24f), pants);
+    drawBox(vp, base*Mat4::translation(0.16f,0.3f,-sw-fl3)*Mat4::rotationX(-fl3)*Mat4::scale(0.2f,0.6f,0.24f), pants);
+    drawBox(vp, base*Mat4::translation(-0.16f,0.05f,sw+fl2+0.04f)*Mat4::scale(0.2f,0.1f,0.3f), shoe); // shoes
+    drawBox(vp, base*Mat4::translation(0.16f,0.05f,-sw-fl3+0.04f)*Mat4::scale(0.2f,0.1f,0.3f), shoe);
+    drawBox(vp, base*Mat4::translation(-0.36f,0.95f+bob,-sw+fl1)*Mat4::rotationX(fl1*1.6f)*Mat4::scale(0.14f,0.65f,0.18f), body); // arms
+    drawBox(vp, base*Mat4::translation(0.36f,0.95f+bob,sw-fl3)*Mat4::rotationX(-fl3*1.6f)*Mat4::scale(0.14f,0.65f,0.18f), body);
     if(p.hostile){ float g[4]={0.1f,0.1f,0.1f,1}; drawBox(vp, base*Mat4::translation(0.3f,1.15f,0.35f)*Mat4::scale(0.08f,0.12f,0.55f), g);
         float band[4]={0.85f,0.15f,0.15f,1}; drawBox(vp, base*Mat4::translation(0,1.72f+bob,0.1f)*Mat4::scale(0.38f,0.09f,0.3f), band); } // red bandana
     (void)time;
@@ -614,22 +643,24 @@ void Renderer::buildBatches(const World& world){
             out.push_back(b.color[0]); out.push_back(b.color[1]); out.push_back(b.color[2]); out.push_back(b.color[3]);
             out.push_back(b.emissive); out.push_back(b.emissiveNight);
             out.push_back(emCol[0]); out.push_back(emCol[1]); out.push_back(emCol[2]);
+            out.push_back(b.mat); // 0.9.4 material id
         }
     }
     batches_.clear();
     for(int t=0;t<TEX_COUNT;t++){
         if(data[t].empty()) continue;
-        BatchGroup g; g.tex=t; g.count=(int)(data[t].size()/17);
+        BatchGroup g; g.tex=t; g.count=(int)(data[t].size()/18);
         glGenVertexArrays(1,&g.vao); glBindVertexArray(g.vao);
         glGenBuffers(1,&g.vbo); glBindBuffer(GL_ARRAY_BUFFER,g.vbo);
         glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(data[t].size()*sizeof(float)), data[t].data(), GL_STATIC_DRAW);
-        const GLsizei stride = 17*sizeof(float);
+        const GLsizei stride = 18*sizeof(float);
         glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,(void*)0);
         glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,(void*)(3*sizeof(float)));
         glEnableVertexAttribArray(2); glVertexAttribPointer(2,2,GL_FLOAT,GL_FALSE,stride,(void*)(6*sizeof(float)));
         glEnableVertexAttribArray(3); glVertexAttribPointer(3,4,GL_FLOAT,GL_FALSE,stride,(void*)(8*sizeof(float)));
         glEnableVertexAttribArray(4); glVertexAttribPointer(4,2,GL_FLOAT,GL_FALSE,stride,(void*)(12*sizeof(float)));
         glEnableVertexAttribArray(5); glVertexAttribPointer(5,3,GL_FLOAT,GL_FALSE,stride,(void*)(14*sizeof(float)));
+        glEnableVertexAttribArray(6); glVertexAttribPointer(6,1,GL_FLOAT,GL_FALSE,stride,(void*)(17*sizeof(float)));
         batches_.push_back(g);
     }
     GLenum err=glGetError();
@@ -644,6 +675,22 @@ void Renderer::drawBatches(const Mat4& vp, const Vec3& eye){
     glUniform3f(bFog_,gFog[0],gFog[1],gFog[2]);
     glUniform3f(bSun_,gSun[0],gSun[1],gSun[2]);
     glUniform1f(bNight_,gNight);
+    glUniform1f(bTime_,gTime); glUniform1f(bRain_,rainF_); glUniform1f(bNightF_,gNight);
+    // 0.9.4 dynamic lamps: nearest 6 streetlights to the camera (night only)
+    {
+        float lp[18]={0}; int n=0;
+        if (worldPtr_ && gNight>0.05f) {
+            // simple nearest-6 selection (lamps ~100, once per frame)
+            float bestD[6]; for(int i=0;i<6;i++) bestD[i]=1e18f;
+            for (const auto& L : worldPtr_->lamps) {
+                float dx=L.x-eye.x, dy=L.y-eye.y, dz=L.z-eye.z; float d2=dx*dx+dy*dy+dz*dz;
+                int worst=0; for(int i=1;i<6;i++) if(bestD[i]>bestD[worst]) worst=i;
+                if (d2<bestD[worst]) { bestD[worst]=d2; lp[worst*3]=L.x; lp[worst*3+1]=L.y; lp[worst*3+2]=L.z; }
+            }
+            for(int i=0;i<6;i++) if(bestD[i]<1e17f) n++;
+        }
+        glUniform3fv(bLampPos_,6,lp); glUniform1i(bLampN_,n);
+    }
     glUniform1i(bTex_,0);
     glActiveTexture(GL_TEXTURE0);
     for(const auto& g: batches_){
@@ -660,7 +707,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     frameCount_++;
     if(frameCount_==1) LOGE("first frame");
     if(frameCount_>30) upgradeOneTexture(); // progressive 512 upgrade, 1/frame
-    gTime=st.time;
+    gTime=st.time; rainF_=st.rain?1.0f:0.0f; worldPtr_=&world;
     if(width_<=0||height_<=0) return;
     if(!sceneFbo_) { if(!makeFbos()) return; }
     // --- scene to FBO (MSAA renderbuffer if enabled, resolved later) ---
@@ -682,20 +729,7 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         gSun[0]=sunI; gSun[1]=sunI*(0.92f+0.08f*dayF); gSun[2]=sunI*(0.8f+0.2f*dayF);
     }
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    { // 0.6 sky: gradient + sun disc + procedural clouds (depth off, drawn first)
-        glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE);
-        glUseProgram(skyProg_);
-        float t2=st.dayTime; float dayF2=clampf(std::sin((t2-6.0f)/12.0f*3.14159f),0.0f,1.0f);
-        float dusk2=clampf(1.0f-std::abs(t2-18.5f)/1.5f,0.0f,1.0f);
-        glUniform3f(glGetUniformLocation(skyProg_,"uTop"), 0.05f+0.25f*dayF2, 0.08f+0.38f*dayF2, 0.25f+0.5f*dayF2);
-        glUniform3f(glGetUniformLocation(skyProg_,"uBot"), gFog[0],gFog[1],gFog[2]);
-        float sunU=clampf((t2-6.0f)/12.0f,0.0f,1.0f);
-        glUniform2f(glGetUniformLocation(skyProg_,"uSunPos"), sunU, 0.35f+0.5f*dayF2);
-        glUniform1f(glGetUniformLocation(skyProg_,"uTime"), st.time);
-        glUniform1f(glGetUniformLocation(skyProg_,"uDay"), std::max(dayF2,dusk2*0.7f));
-        glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
-        glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
-    }
+    // 0.9.4: sky is drawn AFTER the camera is known (see below, world-fixed sky).
     float aspect=height_>0?float(width_)/height_:1;
     float fov = st.ads?0.55f:1.05f;
     Mat4 proj=Mat4::perspective(fov,aspect,0.1f,3500.0f); // 0.9: 1:1 HK map far plane (near stays 0.1)
@@ -705,7 +739,11 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         // FIRST PERSON (ported from extraction_game): forward=(sin yaw, cos yaw) in NOVA convention.
         // NOTE: extraction_game Java used forward=(-sin,-cos); do NOT copy its formula here.
         float cp=std::cos(st.fpPitch), sp=std::sin(st.fpPitch);
-        eye = {st.playerPos.x, st.playerPos.y+1.62f, st.playerPos.z};
+        // 0.9.4: stance eye height + landing dip + ragdoll fall drop the eye;
+        // lean shifts the eye sideways (Engine wall-clamps the offset).
+        float eyeH = st.eyeH - st.landDip - (st.dying ? 0.85f : 0.0f);
+        float rx=-std::cos(st.camYaw), rz=std::sin(st.camYaw); // right=(-cos,sin)
+        eye = {st.playerPos.x + rx*st.lean, st.playerPos.y+eyeH, st.playerPos.z + rz*st.lean};
         Vec3 fwd{std::sin(st.camYaw)*cp, sp, std::cos(st.camYaw)*cp};
         target = eye + fwd;
     } else if (st.driving && car) {
@@ -782,7 +820,39 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
             }
         }
     }
-    Mat4 vp = proj * lookAt(eye,target,{0,1,0});
+    // 0.9.4 lean roll: tilt the up vector sideways by the lean amount (FP only)
+    Vec3 upV{0,1,0};
+    if (st.firstPerson && !st.driving && st.lean!=0) {
+        float rx=-std::cos(st.camYaw), rz=std::sin(st.camYaw);
+        float roll=st.lean*0.35f; // ~8 degrees at full lean
+        upV={rx*std::sin(roll), std::cos(roll), rz*std::sin(roll)};
+    }
+    Mat4 vp = proj * lookAt(eye,target,upV);
+    { // 0.9.4 world-fixed sky: gradient + sun disc at the WORLD sun direction +
+      // clouds on a world plane (parallax from camera position, slow drift).
+      // Drawn first with depth off; the scene overdraws it. (Old screen-uv sky
+      // made clouds follow the camera 1:1 — user device report.)
+        glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE);
+        glUseProgram(skyProg_);
+        float t2=st.dayTime; float dayF2=clampf(std::sin((t2-6.0f)/12.0f*3.14159f),0.0f,1.0f);
+        float dusk2=clampf(1.0f-std::abs(t2-18.5f)/1.5f,0.0f,1.0f);
+        Vec3 fwd=(target-eye).normalized();
+        Vec3 right=cross(fwd,{0,1,0}).normalized();
+        Vec3 up2=cross(right,fwd);
+        glUniform3f(glGetUniformLocation(skyProg_,"uTop"), 0.05f+0.25f*dayF2, 0.08f+0.38f*dayF2, 0.25f+0.5f*dayF2);
+        glUniform3f(glGetUniformLocation(skyProg_,"uBot"), gFog[0],gFog[1],gFog[2]);
+        glUniform3f(glGetUniformLocation(skyProg_,"uSunDir"), gSunDir[0],gSunDir[1],gSunDir[2]);
+        glUniform3f(glGetUniformLocation(skyProg_,"uFwd"), fwd.x,fwd.y,fwd.z);
+        glUniform3f(glGetUniformLocation(skyProg_,"uRight"), right.x,right.y,right.z);
+        glUniform3f(glGetUniformLocation(skyProg_,"uUp"), up2.x,up2.y,up2.z);
+        glUniform3f(glGetUniformLocation(skyProg_,"uCamPos"), eye.x,eye.y,eye.z);
+        glUniform1f(glGetUniformLocation(skyProg_,"uTanFov"), std::tan(fov*0.5f));
+        glUniform1f(glGetUniformLocation(skyProg_,"uAspect"), aspect);
+        glUniform1f(glGetUniformLocation(skyProg_,"uTime"), st.time);
+        glUniform1f(glGetUniformLocation(skyProg_,"uDay"), std::max(dayF2,dusk2*0.7f));
+        glBindVertexArray(quadVao_); glDrawArrays(GL_TRIANGLES,0,6);
+        glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
+    }
     glUseProgram(sceneProg_); glUniform3f(uCam_,eye.x,eye.y,eye.z);
     if(!batchBuilt_ && !batchFailed_) buildBatches(world); // 0.9.1: one-time static batch bake
     if(!batchFailed_ && !batches_.empty()){
@@ -815,7 +885,9 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
     }
     { bool night2 = st.dayTime<6.5f||st.dayTime>18.5f;
       if(night2){ float pool[4]={0.5f,0.44f,0.28f,1}; float warm[4]={1.0f,0.85f,0.55f,1};
-        for (const auto& lp : world.lamps) drawCylE(vp, Mat4::translation(lp.x,0.11f,lp.z)*Mat4::scale(4.6f,0.02f,4.6f), pool, TEX_NONE, 0.18f, warm); } }
+        // 0.9.4 wet-road feel: rain makes lamp pools bigger/brighter (puddle reflections)
+        float ps = st.rain?6.2f:4.6f; float pe = st.rain?0.32f:0.18f;
+        for (const auto& lp : world.lamps) drawCylE(vp, Mat4::translation(lp.x,0.11f,lp.z)*Mat4::scale(ps,0.02f,ps), pool, TEX_NONE, pe, warm); } }
     // traffic lights (cycle by time) + night lamp glow
     for (const auto& tl : world.trafficLights) {
         float pole[4]={0.2f,0.2f,0.22f,1};
@@ -844,11 +916,18 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         }
         float duskF = clampf(1.0f-std::abs(st.dayTime-18.5f)/1.5f,0.0f,1.0f)+clampf(1.0f-std::abs(st.dayTime-6.2f)/1.2f,0.0f,1.0f);
         if (duskF>0.25f) {
+            // 0.9.4 fix (device report "天上这些建模"): shafts were positioned
+            // relative to the EYE, so 26m glowing slabs floated in the sky and
+            // followed the camera. They are now anchored to fixed lamp posts
+            // (world positions), shorter, and only near detailed streets.
             float shaft[4]={0.5f,0.38f,0.22f,1}; float warm[4]={1.0f,0.7f,0.4f,1};
-            for (int i=0;i<6;i++) {
-                float sx2 = eye.x + ((i*67)%160)-80.0f, sz2 = eye.z + ((i*41)%160)-80.0f;
-                if (std::abs(sz2)<500.0f) continue; // over land only
-                drawBoxE(vp, Mat4::translation(sx2,14.0f,sz2)*Mat4::rotationZ(0.6f)*Mat4::scale(3.0f,26.0f,3.0f), shaft, TEX_NONE, 1.0f, 0.10f*duskF, warm);
+            int drawn=0;
+            for (const auto& lp : world.lamps) {
+                if (drawn>=6) break;
+                float dx=lp.x-eye.x, dz=lp.z-eye.z;
+                if (dx*dx+dz*dz > 140.0f*140.0f) continue;
+                drawBoxE(vp, Mat4::translation(lp.x,5.2f,lp.z)*Mat4::rotationZ(0.45f)*Mat4::scale(1.6f,9.0f,1.6f), shaft, TEX_NONE, 1.0f, 0.08f*duskF, warm);
+                drawn++;
             }
         }
     }
@@ -905,14 +984,53 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         drawBox(vp, Mat4::translation(t.pos)*Mat4::rotationY(t.spin)*Mat4::rotationX(t.spin*0.7f)*Mat4::scale(0.34f,0.24f,0.34f), tint);
     }
     // 0.9.3: blood spray particles + fading ground decals (stylised, capped)
-    { float blood[4]={0.55f,0.06f,0.06f,1};
-      for (const auto& pt : world.particles)
-          drawBox(vp, Mat4::translation(pt.pos)*Mat4::scale(0.09f,0.09f,0.09f), blood);
+    // 0.9.4: particle kinds — 0 blood, 1 brass casing, 2 grey debris, 3 splash
+    { float blood[4]={0.55f,0.06f,0.06f,1}; float brass[4]={0.85f,0.65f,0.2f,1};
+      float debris[4]={0.45f,0.45f,0.48f,1}; float splash[4]={0.75f,0.88f,1.0f,1}; float dust[4]={0.8f,0.72f,0.55f,1};
+      for (const auto& pt : world.particles) {
+          const float* pc = pt.kind==1?brass:(pt.kind==2?debris:(pt.kind==3?splash:(pt.kind==4?dust:blood)));
+          float sz = pt.kind==1?0.045f:0.09f;
+          drawBox(vp, Mat4::translation(pt.pos)*Mat4::rotationY(pt.spin)*Mat4::scale(sz,sz,sz), pc);
+      }
       for (const auto& dc : world.decals) {
           float fade = clampf(dc.life/20.0f,0.0f,1.0f);
-          float dcCol[4]={0.3f+0.25f*fade,0.04f,0.04f,1};
-          drawCyl(vp, Mat4::translation(dc.pos)*Mat4::scale(dc.size,0.015f,dc.size), dcCol, TEX_NONE);
+          if (dc.kind==1) { // 0.9.4 tire skid mark: dark streak, fades out
+              float sk[4]={0.05f,0.05f,0.06f,1};
+              drawBox(vp, Mat4::translation(dc.pos)*Mat4::rotationY(dc.yaw)*Mat4::scale(0.22f,0.012f,dc.size), sk);
+          } else {
+              float dcCol[4]={0.3f+0.25f*fade,0.04f,0.04f,1};
+              drawCyl(vp, Mat4::translation(dc.pos)*Mat4::scale(dc.size,0.015f,dc.size), dcCol, TEX_NONE);
+          }
       } }
+    // 0.9.4: dynamic props (crates/barrels/cones/bins), distance-culled 160m.
+    // Rotation = yaw + tilt (knock-over); cones render as stacked shrinking
+    // boxes, barrels as cylinders, crates/bins as textured boxes.
+    for (const auto& pr : world.props) {
+        float dx=pr.pos.x-eye.x, dz=pr.pos.z-eye.z;
+        if (dx*dx+dz*dz > 160.0f*160.0f) continue;
+        float tint[4]={pr.color[0],pr.color[1],pr.color[2],1};
+        Mat4 pm = Mat4::translation(pr.pos.x, pr.pos.y+pr.half.y, pr.pos.z) * Mat4::rotationY(pr.yaw) * Mat4::rotationX(pr.tiltX) * Mat4::rotationZ(pr.tiltZ);
+        if (pr.kind==1) { // barrel
+            drawCyl(vp, pm*Mat4::scale(0.64f,0.9f,0.64f), tint, TEX_METAL);
+            float band[4]={0.85f,0.85f,0.85f,1};
+            drawCyl(vp, pm*Mat4::translation(0,0.12f,0)*Mat4::scale(0.66f,0.08f,0.66f), band, TEX_METAL);
+        } else if (pr.kind==2) { // traffic cone: base + tapered stack + white band
+            float white[4]={0.95f,0.95f,0.95f,1};
+            drawBox(vp, pm*Mat4::translation(0,-0.32f,0)*Mat4::scale(0.44f,0.06f,0.44f), tint);
+            drawBox(vp, pm*Mat4::translation(0,-0.12f,0)*Mat4::scale(0.34f,0.36f,0.34f), tint);
+            drawBox(vp, pm*Mat4::translation(0,0.08f,0)*Mat4::scale(0.26f,0.12f,0.26f), white);
+            drawBox(vp, pm*Mat4::translation(0,0.26f,0)*Mat4::scale(0.17f,0.26f,0.17f), tint);
+        } else if (pr.kind==3) { // bin: body + lid
+            drawBoxTex(vp, pm*Mat4::scale(0.7f,0.95f,0.7f), tint, TEX_METAL, 1.0f);
+            float lid[4]={0.15f,0.15f,0.17f,1};
+            drawBox(vp, pm*Mat4::translation(0,0.52f,0)*Mat4::scale(0.76f,0.08f,0.76f), lid);
+        } else { // crate: wood box + edge battens
+            drawBoxTex(vp, pm*Mat4::scale(0.8f,0.8f,0.8f), tint, TEX_WOOD, 1.0f);
+            float bat[4]={0.45f,0.33f,0.2f,1};
+            drawBox(vp, pm*Mat4::translation(0,0.36f,0.41f)*Mat4::scale(0.82f,0.09f,0.03f), bat);
+            drawBox(vp, pm*Mat4::translation(0,-0.36f,0.41f)*Mat4::scale(0.82f,0.09f,0.03f), bat);
+        }
+    }
     for (const auto& v : world.vehicles) drawVehicle(vp, v);
     if (st.npcsEnabled && (world.policeCar.pos.x!=0 || world.policeCar.pos.z!=0)) drawVehicle(vp, world.policeCar);
     if (st.npcsEnabled) for (const auto& p : world.peds) drawPed(vp, p, st.time);
@@ -929,12 +1047,15 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         drawBox(vp, Mat4::translation(st.markerX,5.0f,st.markerZ)*Mat4::scale(0.6f,10.0f,0.6f), tint);
         drawBox(vp, Mat4::translation(st.markerX,0.2f,st.markerZ)*Mat4::scale(3.0f,0.15f,3.0f), tint);
     }
-    // 0.9.3: user waypoint beam (cyan, taller so it reads across the harbour)
+    // 0.9.3: user waypoint beam; 0.9.4: 300m tall + emissive so fog can't
+    // wash it out across the 1km harbour (device: "标记点不显示"). Emissive
+    // is added before the fog mix in the shader, so a high emissive value
+    // still reads at distance. Plus a pulsing ground ring.
     if (st.wpOn) {
         float tint[4]={0.25f,0.9f,1.0f,1};
         float pulse = 0.5f + 0.5f*std::sin(st.time*2.2f);
-        drawBox(vp, Mat4::translation(st.wpX,40.0f,st.wpZ)*Mat4::scale(1.2f,80.0f,1.2f), tint);
-        drawBox(vp, Mat4::translation(st.wpX,0.25f,st.wpZ)*Mat4::scale(3.0f+pulse*2.0f,0.18f,3.0f+pulse*2.0f), tint);
+        drawBoxE(vp, Mat4::translation(st.wpX,150.0f,st.wpZ)*Mat4::scale(2.0f,300.0f,2.0f), tint, TEX_NONE, 1.0f, 3.0f, tint);
+        drawBoxE(vp, Mat4::translation(st.wpX,0.25f,st.wpZ)*Mat4::scale(4.0f+pulse*3.0f,0.18f,4.0f+pulse*3.0f), tint, TEX_NONE, 1.0f, 2.0f, tint);
     }
     // character from skeleton (third person only; FP hides body)
     if (!st.driving && !st.firstPerson) {
@@ -967,93 +1088,108 @@ void Renderer::render(const RenderState& st, const World& world, const Skeleton&
         Vec3 fwd{std::sin(st.camYaw)*cp, sp, std::cos(st.camYaw)*cp};
         Vec3 right{-std::cos(st.camYaw),0,std::sin(st.camYaw)}; // R = cross(F,up) in NOVA convention
         Vec3 upv = cross(right, fwd);
-        float adsShift = st.ads?0.0f:0.22f;
+        float adsShift = st.ads?0.0f:0.26f;
         float bob = std::sin(st.time*8.0f)*0.008f;
         // 0.9.3 pickup dip: arms+gun reach down toward the loot (sin curve)
         float dip = st.pickupT>=0.0f ? std::sin(std::min(st.pickupT,1.0f)*3.14159f) : 0.0f;
-        Vec3 gp = eye + fwd*(0.55f-st.gunKick+dip*0.18f) + right*adsShift + upv*(-0.18f+bob-dip*0.3f);
+        Vec3 gp = eye + fwd*(0.6f-st.gunKick+dip*0.18f) + right*adsShift + upv*(-0.22f+bob-dip*0.3f);
         Mat4 gunBase = Mat4::translation(gp) * Mat4::rotationY(st.camYaw) * Mat4::rotationX(-st.fpPitch);
-        float dark[4]={0.24f,0.24f,0.27f,1}; float mid[4]={0.45f,0.46f,0.5f,1}; // 0.9.3 lightened: FP gun read as black slab at night
-        float wood[4]={0.45f,0.3f,0.16f,1};
-        float glove[4]={0.25f,0.22f,0.18f,1}; float steel[4]={0.55f,0.58f,0.62f,1};
+        // 0.9.4: viewmodel parts are self-lit (emissive fill) so the gun reads
+        // as a gun at night instead of a dark slab (device screenshot). dvm =
+        // draw viewmodel box with emissive tint.
+        auto dvm = [&](const Mat4& m, const float* c){ drawBoxE(vp, m, c, TEX_NONE, 1.0f, 0.45f, c); };
+        float dark[4]={0.34f,0.34f,0.38f,1}; float mid[4]={0.62f,0.63f,0.67f,1}; // two-tone, night-readable
+        float wood[4]={0.55f,0.38f,0.2f,1};
+        float glove[4]={0.35f,0.3f,0.24f,1}; float steel[4]={0.7f,0.73f,0.77f,1};
         int wi=st.weaponIdx; // 0 akm 1 m4a1 2 mp5 3 s12k 4 mosin 5 pistol 6 knife
         // 0.9.3 first-person arms/hands: skin-tone hands + outfit sleeves.
         float skin[4]={0.85f,0.62f,0.45f,1}; float sleeve[4]={0.2f,0.3f,0.55f,1};
         auto armR=[&](float hx,float hy,float hz){ // right hand at grip + forearm toward camera
-            drawBox(vp, gunBase*Mat4::translation(hx,hy,hz)*Mat4::scale(0.075f,0.075f,0.11f), skin);
-            drawBox(vp, gunBase*Mat4::translation(hx+0.02f,hy-0.13f,hz-0.22f)*Mat4::rotationX(0.5f)*Mat4::scale(0.07f,0.09f,0.42f), sleeve);
+            dvm(gunBase*Mat4::translation(hx,hy,hz)*Mat4::scale(0.075f,0.075f,0.11f), skin);
+            dvm(gunBase*Mat4::translation(hx+0.02f,hy-0.13f,hz-0.22f)*Mat4::rotationX(0.5f)*Mat4::scale(0.07f,0.09f,0.42f), sleeve);
         };
         auto armL=[&](float hx,float hy,float hz){ // left hand (handguard / support) + forearm
-            drawBox(vp, gunBase*Mat4::translation(hx,hy,hz)*Mat4::scale(0.075f,0.075f,0.11f), skin);
-            drawBox(vp, gunBase*Mat4::translation(hx-0.03f,hy-0.14f,hz-0.2f)*Mat4::rotationX(0.55f)*Mat4::scale(0.07f,0.09f,0.4f), sleeve);
+            dvm(gunBase*Mat4::translation(hx,hy,hz)*Mat4::scale(0.075f,0.075f,0.11f), skin);
+            dvm(gunBase*Mat4::translation(hx-0.03f,hy-0.14f,hz-0.2f)*Mat4::rotationX(0.55f)*Mat4::scale(0.07f,0.09f,0.4f), sleeve);
         };
-        if (st.phoneOut) { // 0.9.3: phone viewmodel (both hands, glowing screen)
-            float phB[4]={0.04f,0.04f,0.06f,1}; float scr[4]={0.3f,0.7f,1.0f,1};
-            drawBox(vp, gunBase*Mat4::translation(0.0f,0.02f,0.5f)*Mat4::scale(0.1f,0.19f,0.015f), phB);
-            drawBoxE(vp, gunBase*Mat4::translation(0.0f,0.02f,0.49f)*Mat4::scale(0.086f,0.17f,0.004f), scr, TEX_NONE, 1.0f, 0.9f, scr);
-            drawBox(vp, gunBase*Mat4::translation(-0.045f,-0.09f,0.5f)*Mat4::scale(0.06f,0.07f,0.05f), skin);
-            drawBox(vp, gunBase*Mat4::translation(0.045f,-0.09f,0.5f)*Mat4::scale(0.06f,0.07f,0.05f), skin);
-            drawBox(vp, gunBase*Mat4::translation(-0.06f,-0.2f,0.32f)*Mat4::rotationX(0.5f)*Mat4::scale(0.06f,0.08f,0.36f), sleeve);
-            drawBox(vp, gunBase*Mat4::translation(0.06f,-0.2f,0.32f)*Mat4::rotationX(0.5f)*Mat4::scale(0.06f,0.08f,0.36f), sleeve);
+        if (st.phoneOut) { // 0.9.3 phone viewmodel; 0.9.4: held lower + screen shows mini app grid
+            float phB[4]={0.08f,0.08f,0.1f,1}; float scr[4]={0.16f,0.3f,0.55f,1};
+            // held low-centre (was floating mid-screen as a cyan board)
+            dvm(gunBase*Mat4::translation(0.0f,-0.1f,0.42f)*Mat4::scale(0.1f,0.19f,0.015f), phB);
+            drawBoxE(vp, gunBase*Mat4::translation(0.0f,-0.1f,0.41f)*Mat4::scale(0.086f,0.17f,0.004f), scr, TEX_NONE, 1.0f, 0.55f, scr);
+            // mini NOVA OS home screen: status bar + 4x3 app icons + dock
+            float bar[4]={0.9f,0.92f,0.95f,1};
+            drawBoxE(vp, gunBase*Mat4::translation(0.0f,-0.028f,0.407f)*Mat4::scale(0.08f,0.012f,0.002f), bar, TEX_NONE, 1.0f, 0.8f, bar);
+            static const float IC[12][3]={{0.3f,0.8f,0.4f},{0.95f,0.6f,0.2f},{0.35f,0.6f,1.0f},{0.9f,0.35f,0.4f},
+                                          {0.6f,0.45f,0.95f},{0.25f,0.75f,0.85f},{0.95f,0.8f,0.3f},{0.5f,0.85f,0.5f},
+                                          {0.85f,0.5f,0.75f},{0.4f,0.55f,0.95f},{0.95f,0.45f,0.3f},{0.55f,0.6f,0.65f}};
+            for (int r=0;r<3;r++) for (int c=0;c<4;c++) {
+                float ic[4]={IC[r*4+c][0],IC[r*4+c][1],IC[r*4+c][2],1};
+                drawBoxE(vp, gunBase*Mat4::translation(-0.03f+c*0.02f,-0.06f-r*0.028f,0.407f)*Mat4::scale(0.014f,0.014f,0.002f), ic, TEX_NONE, 1.0f, 0.8f, ic);
+            }
+            dvm(gunBase*Mat4::translation(-0.045f,-0.21f,0.42f)*Mat4::scale(0.06f,0.07f,0.05f), skin);
+            dvm(gunBase*Mat4::translation(0.045f,-0.21f,0.42f)*Mat4::scale(0.06f,0.07f,0.05f), skin);
+            dvm(gunBase*Mat4::translation(-0.06f,-0.32f,0.24f)*Mat4::rotationX(0.5f)*Mat4::scale(0.06f,0.08f,0.36f), sleeve);
+            dvm(gunBase*Mat4::translation(0.06f,-0.32f,0.24f)*Mat4::rotationX(0.5f)*Mat4::scale(0.06f,0.08f,0.36f), sleeve);
         } else if(wi==6){ // knife
-            drawBox(vp, gunBase*Mat4::translation(0,-0.02f,0.02f)*Mat4::scale(0.04f,0.05f,0.16f), dark);
-            drawBox(vp, gunBase*Mat4::translation(0,0.0f,0.22f)*Mat4::scale(0.015f,0.06f,0.26f), steel);
-            drawBox(vp, gunBase*Mat4::translation(0,-0.06f,-0.04f)*Mat4::scale(0.07f,0.08f,0.12f), glove);
+            dvm(gunBase*Mat4::translation(0,-0.02f,0.02f)*Mat4::scale(0.04f,0.05f,0.16f), dark);
+            dvm(gunBase*Mat4::translation(0,0.0f,0.22f)*Mat4::scale(0.015f,0.06f,0.26f), steel);
+            dvm(gunBase*Mat4::translation(0,-0.06f,-0.04f)*Mat4::scale(0.07f,0.08f,0.12f), glove);
             armR(0,-0.06f,-0.04f); // 0.9.3 visible hand+forearm
-            drawBox(vp, gunBase*Mat4::translation(0,-0.01f,0.1f)*Mat4::scale(0.07f,0.07f,0.03f), mid); // guard (0.8)
-            drawBox(vp, gunBase*Mat4::translation(0.009f,0.0f,0.22f)*Mat4::scale(0.002f,0.02f,0.2f), dark); // fuller line
+            dvm(gunBase*Mat4::translation(0,-0.01f,0.1f)*Mat4::scale(0.07f,0.07f,0.03f), mid); // guard (0.8)
+            dvm(gunBase*Mat4::translation(0.009f,0.0f,0.22f)*Mat4::scale(0.002f,0.02f,0.2f), dark); // fuller line
         } else if(wi==5){ // pistol
-            drawBox(vp, gunBase*Mat4::translation(0,0.02f,0.1f)*Mat4::scale(0.055f,0.07f,0.24f), dark);
-            drawBox(vp, gunBase*Mat4::translation(0,-0.09f,0.0f)*Mat4::scale(0.05f,0.16f,0.07f), mid);
-            drawBox(vp, gunBase*Mat4::translation(0,-0.05f,-0.02f)*Mat4::scale(0.07f,0.09f,0.1f), glove);
+            dvm(gunBase*Mat4::translation(0,0.02f,0.1f)*Mat4::scale(0.055f,0.07f,0.24f), dark);
+            dvm(gunBase*Mat4::translation(0,-0.09f,0.0f)*Mat4::scale(0.05f,0.16f,0.07f), mid);
+            dvm(gunBase*Mat4::translation(0,-0.05f,-0.02f)*Mat4::scale(0.07f,0.09f,0.1f), glove);
             armR(0,-0.05f,-0.02f); armL(0,-0.14f,-0.02f); // 0.9.3 two-hand grip
-            drawBox(vp, gunBase*Mat4::translation(0,0.02f,-0.02f)*Mat4::scale(0.06f,0.05f,0.03f), mid); // slide serrations (0.8)
-            drawBox(vp, gunBase*Mat4::translation(0,0.02f,0.03f)*Mat4::scale(0.06f,0.05f,0.02f), mid);
+            dvm(gunBase*Mat4::translation(0,0.02f,-0.02f)*Mat4::scale(0.06f,0.05f,0.03f), mid); // slide serrations (0.8)
+            dvm(gunBase*Mat4::translation(0,0.02f,0.03f)*Mat4::scale(0.06f,0.05f,0.02f), mid);
             { float dot[4]={0.3f,1.2f,0.4f,1}; float grn[4]={0.3f,1.0f,0.4f,1};
               drawBoxE(vp, gunBase*Mat4::translation(0,0.07f,0.2f)*Mat4::scale(0.012f,0.02f,0.012f), dot, TEX_NONE, 1.0f, 1.2f, grn); } // fiber front sight
-            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; drawBox(vp, gunBase*Mat4::translation(0,0.02f,0.28f)*Mat4::scale(0.12f,0.12f,0.12f), fl); }
+            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; dvm(gunBase*Mat4::translation(0,0.02f,0.28f)*Mat4::scale(0.12f,0.12f,0.12f), fl); }
         } else {
             float blen = wi==4?0.62f:(wi==2?0.22f:(wi==3?0.34f:0.3f));
             float bw = wi==3?0.1f:0.06f;
-            drawBox(vp, gunBase*Mat4::translation(0,0,0.05f)*Mat4::scale(0.09f,0.13f,0.42f), wi==0?wood:dark); // receiver
-            drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.26f+blen/2)*Mat4::scale(bw,0.08f,blen), mid);       // barrel/handguard
-            drawBox(vp, gunBase*Mat4::translation(0,-0.11f,0.02f)*Mat4::scale(0.07f,0.16f,0.1f), wi==0?wood:mid); // mag
-            drawBox(vp, gunBase*Mat4::translation(0,0.09f,0.05f)*Mat4::scale(0.05f,0.06f,0.12f), dark);          // sight
-            drawBox(vp, gunBase*Mat4::translation(0,-0.02f,-0.22f)*Mat4::scale(0.08f,0.1f,0.18f), wi==0||wi==4?wood:dark); // stock
-            drawBox(vp, gunBase*Mat4::translation(0,-0.1f,-0.06f)*Mat4::scale(0.06f,0.12f,0.07f), dark);          // grip
-            drawBox(vp, gunBase*Mat4::translation(0,-0.07f,-0.05f)*Mat4::scale(0.08f,0.08f,0.11f), glove);        // hand
+            dvm(gunBase*Mat4::translation(0,0,0.05f)*Mat4::scale(0.09f,0.13f,0.42f), wi==0?wood:dark); // receiver
+            dvm(gunBase*Mat4::translation(0,0.01f,0.26f+blen/2)*Mat4::scale(bw,0.08f,blen), mid);       // barrel/handguard
+            dvm(gunBase*Mat4::translation(0,-0.11f,0.02f)*Mat4::scale(0.07f,0.16f,0.1f), wi==0?wood:mid); // mag
+            dvm(gunBase*Mat4::translation(0,0.09f,0.05f)*Mat4::scale(0.05f,0.06f,0.12f), dark);          // sight
+            dvm(gunBase*Mat4::translation(0,-0.02f,-0.22f)*Mat4::scale(0.08f,0.1f,0.18f), wi==0||wi==4?wood:dark); // stock
+            dvm(gunBase*Mat4::translation(0,-0.1f,-0.06f)*Mat4::scale(0.06f,0.12f,0.07f), dark);          // grip
+            dvm(gunBase*Mat4::translation(0,-0.07f,-0.05f)*Mat4::scale(0.08f,0.08f,0.11f), glove);        // hand
             armR(0,-0.08f,-0.05f); armL(0,-0.06f,0.3f); // 0.9.3 grip hand + handguard hand with forearms
-            if(wi==4) drawBox(vp, gunBase*Mat4::translation(0,0.13f,0.08f)*Mat4::scale(0.05f,0.05f,0.3f), dark);  // scope
-            if(wi==3) drawBox(vp, gunBase*Mat4::translation(0,-0.05f,0.3f)*Mat4::scale(0.09f,0.09f,0.2f), wood);  // pump
-            if(wi==2) drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.52f)*Mat4::scale(0.05f,0.05f,0.16f), dark); // suppressor-ish
+            if(wi==4) dvm(gunBase*Mat4::translation(0,0.13f,0.08f)*Mat4::scale(0.05f,0.05f,0.3f), dark);  // scope
+            if(wi==3) dvm(gunBase*Mat4::translation(0,-0.05f,0.3f)*Mat4::scale(0.09f,0.09f,0.2f), wood);  // pump
+            if(wi==2) dvm(gunBase*Mat4::translation(0,0.01f,0.52f)*Mat4::scale(0.05f,0.05f,0.16f), dark); // suppressor-ish
             // 0.8 per-gun details
             if(wi==0){ // AKM: gas tube, front sight post, muzzle brake, charging handle
-                drawBox(vp, gunBase*Mat4::translation(0,0.06f,0.3f)*Mat4::scale(0.04f,0.04f,0.28f), wood);
-                drawBox(vp, gunBase*Mat4::translation(0,0.07f,0.52f)*Mat4::scale(0.02f,0.06f,0.03f), dark);
-                drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.58f)*Mat4::scale(0.07f,0.09f,0.06f), mid);
-                drawBox(vp, gunBase*Mat4::translation(0.05f,0.02f,0.12f)*Mat4::scale(0.03f,0.03f,0.08f), steel);
+                dvm(gunBase*Mat4::translation(0,0.06f,0.3f)*Mat4::scale(0.04f,0.04f,0.28f), wood);
+                dvm(gunBase*Mat4::translation(0,0.07f,0.52f)*Mat4::scale(0.02f,0.06f,0.03f), dark);
+                dvm(gunBase*Mat4::translation(0,0.01f,0.58f)*Mat4::scale(0.07f,0.09f,0.06f), mid);
+                dvm(gunBase*Mat4::translation(0.05f,0.02f,0.12f)*Mat4::scale(0.03f,0.03f,0.08f), steel);
             }
             if(wi==1){ // M4A1: carry handle + front triangle sight
-                drawBox(vp, gunBase*Mat4::translation(0,0.11f,0.02f)*Mat4::scale(0.05f,0.05f,0.26f), dark);
-                drawBox(vp, gunBase*Mat4::translation(0,0.08f,0.42f)*Mat4::scale(0.02f,0.07f,0.04f), dark);
-                drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.56f)*Mat4::scale(0.06f,0.08f,0.05f), mid); // birdcage
+                dvm(gunBase*Mat4::translation(0,0.11f,0.02f)*Mat4::scale(0.05f,0.05f,0.26f), dark);
+                dvm(gunBase*Mat4::translation(0,0.08f,0.42f)*Mat4::scale(0.02f,0.07f,0.04f), dark);
+                dvm(gunBase*Mat4::translation(0,0.01f,0.56f)*Mat4::scale(0.06f,0.08f,0.05f), mid); // birdcage
             }
             if(wi==2){ // MP5: front grip + rear diopter
-                drawBox(vp, gunBase*Mat4::translation(0,-0.09f,0.3f)*Mat4::scale(0.05f,0.1f,0.06f), dark);
-                drawBox(vp, gunBase*Mat4::translation(0,0.09f,-0.06f)*Mat4::scale(0.05f,0.05f,0.06f), dark);
+                dvm(gunBase*Mat4::translation(0,-0.09f,0.3f)*Mat4::scale(0.05f,0.1f,0.06f), dark);
+                dvm(gunBase*Mat4::translation(0,0.09f,-0.06f)*Mat4::scale(0.05f,0.05f,0.06f), dark);
             }
             if(wi==3){ // S12K: heat-shield vents + bead sight
-                for(int vi=0;vi<3;vi++) drawBox(vp, gunBase*Mat4::translation(0,0.055f,0.34f+vi*0.09f)*Mat4::scale(0.06f,0.02f,0.05f), dark);
-                drawBox(vp, gunBase*Mat4::translation(0,0.06f,0.6f)*Mat4::scale(0.015f,0.03f,0.015f), steel);
+                for(int vi=0;vi<3;vi++) dvm(gunBase*Mat4::translation(0,0.055f,0.34f+vi*0.09f)*Mat4::scale(0.06f,0.02f,0.05f), dark);
+                dvm(gunBase*Mat4::translation(0,0.06f,0.6f)*Mat4::scale(0.015f,0.03f,0.015f), steel);
             }
             if(wi==4){ // Mosin: bolt handle + bayonet lug
-                drawBox(vp, gunBase*Mat4::translation(0.06f,0.0f,0.06f)*Mat4::scale(0.04f,0.03f,0.1f), steel);
-                drawBox(vp, gunBase*Mat4::translation(0,-0.04f,0.8f)*Mat4::scale(0.03f,0.04f,0.08f), dark);
+                dvm(gunBase*Mat4::translation(0.06f,0.0f,0.06f)*Mat4::scale(0.04f,0.03f,0.1f), steel);
+                dvm(gunBase*Mat4::translation(0,-0.04f,0.8f)*Mat4::scale(0.03f,0.04f,0.08f), dark);
             }
             { float dot[4]={1.2f,0.3f,0.3f,1}; float red[4]={1.0f,0.25f,0.25f,1}; // red front-sight dot (all rifles)
               float fz = wi==4?0.86f:(wi==2?0.58f:0.55f);
               drawBoxE(vp, gunBase*Mat4::translation(0,0.1f,fz)*Mat4::scale(0.012f,0.02f,0.012f), dot, TEX_NONE, 1.0f, 1.1f, red); }
-            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; drawBox(vp, gunBase*Mat4::translation(0,0.01f,0.3f+blen)*Mat4::scale(0.16f,0.16f,0.16f), fl); }
+            if (st.gunKick>0.015f) { float fl[4]={1.4f,1.1f,0.4f,1}; dvm(gunBase*Mat4::translation(0,0.01f,0.3f+blen)*Mat4::scale(0.16f,0.16f,0.16f), fl); }
         }
     }
     // --- MSAA resolve into sceneTex ---

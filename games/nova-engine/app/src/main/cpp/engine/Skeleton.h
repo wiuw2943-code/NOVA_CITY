@@ -24,12 +24,17 @@ public:
     void setOutfit(float r, float g, float b);
     // state: 0 idle, 1 walk, 2 run, 3 jump ; speed01 for blend
     // 0.9.3: bend 0..1 = pickup bend-over pose (spine pitches forward, arms reach down)
-    void update(float time, int state, float speed01, float dt, float bend = 0.0f, float limp = 0.0f);
+    // 0.9.4: ragdoll 0..1 = ragdoll-lite death flail (limbs go limp with
+    // joint-limited decaying oscillation; stylised, no constraint solver)
+    // 0.9.4: stance 0 stand, 1 crouch, 2 prone, 3 dive (pelvis height + poses)
+    void update(float time, int state, float speed01, float dt, float bend = 0.0f, float limp = 0.0f, float ragdoll = 0.0f, int stance = 0);
     const std::vector<Bone>& bones() const { return bones_; }
 private:
     std::vector<Bone> bones_;
     float blend_{0};      // 0 idle .. 1 locomotion
     float airBlend_{0};   // 0 ground .. 1 airborne
+    float pelvisY_{0.95f}; // 0.9.4 smoothed pelvis height by stance
+    float stanceBlend_{0}; // 0 stand .. 1 stance pose
     int idx(const char* n) const;
     void setRot(const char* n, float rx, float ry, float rz);
 };

@@ -94,6 +94,18 @@ private:
     std::string pendingShop_; std::string soundEvent_;
     float outfit_[3]{0.12f,0.62f,0.78f}; int carColorIdx_{-1}; int carUpgrade_{0};
     float wantedDecayT_{0}; int escortPed_{-1};
+    // 0.9.4 physics pass state
+    float physAcc_{0};      // fixed-timestep accumulator (60 Hz physics)
+    float landDip_{0};      // landing camera dip (decays, fed to Renderer)
+    float dyingT_{-1};      // ragdoll-lite death fall timer before clinic respawn
+    // 0.9.4 stance/lean/dive
+    int stance_{0}; // 0 stand, 1 crouch, 2 prone
+    bool leanL_{false}, leanR_{false};
+    float leanAmt_{0}; // smoothed -1..1 (right positive)
+    float diveT_{-1};  // >=0 while diving (airtime + slide + recovery)
+    float stanceEye() const { return stance_==2?0.45f:(stance_==1?1.05f:1.62f); }
+    bool inWater_{false};   // player wading (shore shallows)
+    float splashT_{0};      // splash particle/sound cadence while wading
     // 0.9.3 interaction animations + phone + waypoint + gull cries
     float carAnimT_{-1}; bool carAnimEnter_{true}; int carAnimIdx_{-1}; Vec3 carAnimFrom_{};
     float pickupAnimT_{-1};

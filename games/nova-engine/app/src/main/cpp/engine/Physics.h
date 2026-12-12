@@ -15,8 +15,23 @@ struct Body {
     Vec3 vel;
     Vec3 half{0.35f, 0.9f, 0.35f}; // half extents, height 1.8
     bool grounded{false};
+    // 0.9.4 physics feedback (set by stepBodyOnce, read by Engine):
+    bool hitHead{false};   // upward motion blocked by a ceiling this step
+    bool landed{false};    // transitioned airborne -> grounded this step
+    float landSpeed{0};    // downward speed at landing (m/s, positive)
     AABB box() const { return AABB::fromCenterHalf({pos.x, pos.y + half.y, pos.z}, half); }
 };
+// 0.9.4: highest solid top at (x,z) that is at or below refY+stepTol. Used for
+// slope sampling (player uphill slowdown / steep slide) and vehicle ground
+// following (suspension over curbs). Returns -1e9 when nothing is below.
+inline float groundHeightAt(float x, float z, const std::vector<AABB>& solids, float refY, float stepTol = 0.65f) {
+    float best = -1e9f;
+    for (const auto& s : solids) {
+        if (x < s.min.x || x > s.max.x || z < s.min.z || z > s.max.z) continue;
+        if (s.max.y <= refY + stepTol && s.max.y > best) best = s.max.y;
+    }
+    return best;
+}
 // Push body out of every solid it overlaps, along the axis of least penetration.
 // Returns true if the body overlapped anything (used by unstuck detection).
 inline bool depenetrate(Body& b, const std::vector<AABB>& solids) {
@@ -46,12 +61,30 @@ inline bool bodyOverlaps(const Body& b, const std::vector<AABB>& solids) {
     for (const auto& s : solids) if (b.box().overlaps(s)) return true;
     return false;
 }
+// 0.9.4 step-up: when horizontal motion is blocked by a solid whose top is at
+// most STEP_H above the feet (curb / stair tread / pier deck edge), lift the
+// body onto it if the lifted position is free. Returns true when stepped up.
+inline bool tryStepUp(Body& b, const AABB& s, const std::vector<AABB>& solids) {
+    const float STEP_H = 0.55f;
+    if (s.max.y - b.pos.y > STEP_H || s.max.y <= b.pos.y) return false;
+    if (b.vel.y > 1.0f) return false; // jumping into a ledge stays blocked
+    Body probe = b; probe.pos.y = s.max.y + 0.002f; // +2mm: float rounding made the probe box min.y land a hair below the top
+    for (const auto& o : solids) if (probe.box().overlaps(o)) return false;
+    b.pos.y = s.max.y; b.grounded = true;
+    if (b.vel.y < 0) b.vel.y = 0;
+    return true;
+}
 inline void stepBodyOnce(Body& b, float dt, const std::vector<AABB>& solids, float gravity = -22.0f) {
     depenetrate(b, solids); // escape first if we start the frame inside geometry
+    bool wasGrounded = b.grounded;
+    float fallSpeed = -b.vel.y;
     b.vel.y += gravity * dt;
+    b.vel.y = std::max(b.vel.y, -38.0f); // 0.9.4 terminal velocity
     // X axis
     b.pos.x += b.vel.x * dt;
     for (const auto& s : solids) if (b.box().overlaps(s)) {
+        if (s.max.y - b.pos.y < 0.02f) continue; // standing on top of it (hairline overlap), Y resolve owns it
+        if (tryStepUp(b, s, solids)) continue;
         if (b.vel.x > 0) b.pos.x = s.min.x - b.half.x - 0.001f;
         else if (b.vel.x < 0) b.pos.x = s.max.x + b.half.x + 0.001f;
         b.vel.x = 0;
@@ -59,6 +92,8 @@ inline void stepBodyOnce(Body& b, float dt, const std::vector<AABB>& solids, flo
     // Z axis
     b.pos.z += b.vel.z * dt;
     for (const auto& s : solids) if (b.box().overlaps(s)) {
+        if (s.max.y - b.pos.y < 0.02f) continue; // standing on top of it (hairline overlap), Y resolve owns it
+        if (tryStepUp(b, s, solids)) continue;
         if (b.vel.z > 0) b.pos.z = s.min.z - b.half.z - 0.001f;
         else if (b.vel.z < 0) b.pos.z = s.max.z + b.half.z + 0.001f;
         b.vel.z = 0;
@@ -69,11 +104,12 @@ inline void stepBodyOnce(Body& b, float dt, const std::vector<AABB>& solids, flo
     b.grounded = false;
     for (const auto& s : solids) if (b.box().overlaps(s)) {
         if (b.vel.y <= 0 && prevFeet >= s.max.y - 0.05f) { b.pos.y = s.max.y; b.grounded = true; b.vel.y = 0; }
-        else if (b.vel.y > 0 && prevFeet + b.half.y * 2 <= s.min.y + 0.05f) { b.pos.y = s.min.y - b.half.y * 2 - 0.001f; b.vel.y = 0; }
+        else if (b.vel.y > 0 && prevFeet + b.half.y * 2 <= s.min.y + 0.05f) { b.pos.y = s.min.y - b.half.y * 2 - 0.001f; b.vel.y = 0; b.hitHead = true; }
         // else: side overlap - depenetrate below resolves it horizontally
     }
     if (b.pos.y <= 0) { b.pos.y = 0; b.vel.y = 0; b.grounded = true; }
     depenetrate(b, solids);
+    if (b.grounded && !wasGrounded) { b.landed = true; b.landSpeed = std::max(b.landSpeed, fallSpeed); }
 }
 // 0.8.1 anti-tunneling （穿模 fix): split the frame step into substeps so no substep
 // moves more than ~5cm horizontally (thin walls are ~0.2-0.3m; a sprinting player at

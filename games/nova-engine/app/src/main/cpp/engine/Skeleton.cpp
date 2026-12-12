@@ -37,7 +37,7 @@ void Skeleton::setOutfit(float r, float g, float b) {
             col(bone, r*0.45f, g*0.45f, b*0.5f);
     }
 }
-void Skeleton::update(float time, int state, float speed01, float dt, float bend, float limp) {
+void Skeleton::update(float time, int state, float speed01, float dt, float bend, float limp, float ragdoll, int stance) {
     float target = (state == 1 || state == 2) ? 1.0f : 0.0f;
     blend_ += (target - blend_) * std::min(1.0f, dt * 8.0f);
     float airTarget = state == 3 ? 1.0f : 0.0f;
@@ -58,6 +58,41 @@ void Skeleton::update(float time, int state, float speed01, float dt, float bend
     setRot("foreR", lerpf(-0.3f - std::max(0.0f, ph) * 0.4f * amp, -0.4f, airBlend_), 0, 0);
     setRot("spine", 0.08f * amp + idle * 0.5f, ph * 0.06f * amp, 0);
     setRot("head", -0.05f * amp, -ph * 0.05f * amp, 0);
+    // 0.9.4 stance poses: pelvis height eases to the stance; crouch = bent
+    // knees + forward spine; prone = body horizontal, head up, arms forward;
+    // dive = airborne lunge. Blended over locomotion (stylised).
+    {
+        float targetY = stance==2?0.30f:(stance==1?0.55f:(stance==3?0.70f:0.95f));
+        pelvisY_ += (targetY-pelvisY_) * std::min(1.0f, dt*9.0f);
+        int pi = idx("pelvis"); if (pi>=0) bones_[pi].offset.y = pelvisY_;
+        float sbT = stance==0?0.0f:1.0f;
+        stanceBlend_ += (sbT-stanceBlend_) * std::min(1.0f, dt*9.0f);
+        if (stanceBlend_ > 0.001f) {
+            float b = stanceBlend_;
+            auto mixS = [&](const char* n, float rx, float ry, float rz) {
+                int i = idx(n); if (i < 0) return;
+                bones_[i].rx = lerpf(bones_[i].rx, rx, b);
+                bones_[i].ry = lerpf(bones_[i].ry, ry, b);
+                bones_[i].rz = lerpf(bones_[i].rz, rz, b);
+            };
+            if (stance==1) { // crouch
+                mixS("legL", -1.45f, 0, 0.05f); mixS("legR", -1.25f, 0, -0.05f);
+                mixS("shinL", 1.65f, 0, 0); mixS("shinR", 1.45f, 0, 0);
+                mixS("spine", 0.30f, 0, 0); mixS("head", -0.15f, 0, 0);
+            } else if (stance==2) { // prone
+                mixS("spine", -1.40f, 0, 0); mixS("head", 0.95f, 0, 0);
+                mixS("armL", -1.30f, 0, 0.15f); mixS("armR", -1.30f, 0, -0.15f);
+                mixS("foreL", -0.5f, 0, 0); mixS("foreR", -0.5f, 0, 0);
+                mixS("legL", 0.12f, 0, 0.05f); mixS("legR", 0.12f, 0, -0.05f);
+                mixS("shinL", 0.1f, 0, 0); mixS("shinR", 0.1f, 0, 0);
+            } else if (stance==3) { // dive
+                mixS("spine", -0.85f, 0, 0); mixS("head", 0.4f, 0, 0);
+                mixS("armL", -1.8f, 0, 0.1f); mixS("armR", -1.8f, 0, -0.1f);
+                mixS("legL", 0.25f, 0, 0.05f); mixS("legR", 0.4f, 0, -0.05f);
+                mixS("shinL", 0.3f, 0, 0); mixS("shinR", 0.5f, 0, 0);
+            }
+        }
+    }
     // 0.9.3 pickup bend: spine pitches forward, both arms reach down-forward,
     // head looks down; blended over the locomotion pose (bend 0..1).
     if (bend > 0.001f) {
@@ -89,6 +124,27 @@ void Skeleton::update(float time, int state, float speed01, float dt, float bend
         mixRot2("foreR", -0.1f, 0, 0);
         mixRot2("legR", bones_[idx("legR")].rx * 0.35f, 0, -0.06f);
         mixRot2("spine", bones_[idx("spine")].rx + 0.12f, 0, 0.08f);
+    }
+    // 0.9.4 ragdoll-lite: limbs go limp — each joint gets a decaying flail
+    // oscillation around a collapsed pose, clamped to joint limits. This is a
+    // procedural approximation (no constraint solver), documented honestly.
+    if (ragdoll > 0.001f) {
+        float b = clampf(ragdoll, 0.0f, 1.0f);
+        float decay = std::exp(-time * 0.0f); // time here is anim clock; amplitude handled by caller blend
+        (void)decay;
+        auto flail = [&](const char* n, float base, float amp, float ph) {
+            int i = idx(n); if (i < 0) return;
+            float v = base + std::sin(time * 11.0f + ph) * amp;
+            bones_[i].rx = lerpf(bones_[i].rx, clampf(v, -2.6f, 2.6f), b);
+        };
+        flail("armL", -0.4f, 1.1f, 0.0f); flail("armR", 0.5f, 1.2f, 1.7f);
+        flail("foreL", -0.8f, 0.9f, 3.1f); flail("foreR", -0.5f, 1.0f, 4.4f);
+        flail("legL", 0.3f, 0.8f, 2.2f); flail("legR", -0.2f, 0.85f, 5.0f);
+        flail("shinL", 0.7f, 0.7f, 0.9f); flail("shinR", 0.5f, 0.75f, 3.8f);
+        flail("spine", 0.55f, 0.35f, 1.2f); flail("head", 0.4f, 0.4f, 2.8f);
+        // splay arms/legs outward (rz) as the body collapses
+        auto splay = [&](const char* n, float rz) { int i = idx(n); if (i >= 0) bones_[i].rz = lerpf(bones_[i].rz, rz, b); };
+        splay("armL", 0.85f); splay("armR", -0.95f); splay("legL", 0.3f); splay("legR", -0.38f);
     }
     // world matrices top-down (bones are stored parent-first)
     for (auto& b : bones_) {

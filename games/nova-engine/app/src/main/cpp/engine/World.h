@@ -3,13 +3,25 @@
 #include <vector>
 #include <string>
 namespace nova {
-struct StaticBox { Vec3 center, size; float color[4]; bool collider{true}; float rotX{0}, rotY{0}; int tex{0}; float uvScale{1.0f}; float emissive{0}; float emissiveNight{0}; }; // tex: Renderer TexId (0.6); emissive: constant glow (neon signs, 0.8); emissiveNight: glow scaled by night factor (lit windows)
+struct StaticBox { Vec3 center, size; float color[4]; bool collider{true}; float rotX{0}, rotY{0}; int tex{0}; float uvScale{1.0f}; float emissive{0}; float emissiveNight{0}; float mat{0}; }; // tex: Renderer TexId (0.6); emissive: constant glow (neon signs, 0.8); emissiveNight: glow scaled by night factor (lit windows); mat (0.9.4): 0 default, 1 glass, 2 concrete-rough, 3 asphalt/puddle, 4 water
 struct Door {
     Vec3 hinge; float width{1.1f}, height{2.2f};
     float angle{0}, target{0}; bool open{false};
+    float angVel{0}; // 0.9.4: swing momentum (spring-damper toward target, overshoots + settles)
     Vec3 color{0.45f,0.3f,0.16f};
     std::string name{"门"};
-    void update(float dt){ angle += (target-angle)*std::min(1.0f,dt*6.0f); }
+    // 0.9.4: damped spring (k=42, c=7) replaces the old exponential approach so
+    // doors swing with momentum, overshoot slightly and settle. Push impulses
+    // (player walking into the panel) add to angVel. Still substepped by
+    // World::update (<=1/60 chunks) so a fast swing cannot snap through the
+    // player; the door AABB collides at every angle (0.8.1 rule kept).
+    void update(float dt){
+        float acc = (target - angle) * 42.0f - angVel * 7.0f;
+        angVel += acc * dt;
+        angle += angVel * dt;
+        if (std::abs(target - angle) < 0.002f && std::abs(angVel) < 0.02f) { angle = target; angVel = 0; }
+        angle = clampf(angle, -0.25f, 2.1f);
+    }
     AABB box() const {
         float c=std::cos(angle), s=std::sin(angle);
         Vec3 mid{hinge.x + c*width*0.5f, hinge.y+height*0.5f, hinge.z - s*width*0.5f};
@@ -19,11 +31,20 @@ struct Door {
 };
 struct Vehicle {
     Vec3 pos{8,0,10}; float yaw{0}; float speed{0};
+    // 0.9.4 vehicle physics: world-space velocity vector (drift = lateral part),
+    // yaw spin from off-centre impacts, and a spring suspension (pitch/roll/bounce).
+    Vec3 vel{};          // m/s, world XZ (y unused; ground height drives pos.y)
+    float yawVel{0};     // rad/s spin imparted by collisions / handbrake slides
+    float suspPitch{0}, suspRoll{0}, suspY{0};       // rendered body attitude (rad, rad, m)
+    float suspPitchV{0}, suspRollV{0}, suspYV{0};    // spring velocities
+    float groundY{0};    // sampled ground height under the car (Engine updates)
+    float prevFwd{0};    // last frame forward speed (accel -> pitch)
     float color[4]{0.8f,0.2f,0.15f,1};
     std::string type{"sedan"}; std::string name{"轿车"};
     float maxSpeed{22}; bool police{false}; bool traffic{false};
     float steerVis{0}; float wheelRot{0}; float hp{100}; bool headlights{false}; int colorIdx{-1};
     float doorOpen{0}; // 0.9.3: driver-door swing 0..1 during enter/exit animation
+    float dwellT{0}; int lastStop{-1}; // 0.9.4 tram/ferry timetable dwell at stops
     // 0.9.3 collision boxes per type, rotated by yaw (old fixed axis-aligned
     // {1.0,0.6,2.1} box was wrong for bus/tram/ferry/moto and ignored heading,
     // so the player could clip through long vehicles parked sideways).
@@ -42,13 +63,39 @@ struct Vehicle {
         Vec3 rh{h.x*c+h.z*s, h.y, h.x*s+h.z*c}; // AABB of the yaw-rotated box
         return AABB::fromCenterHalf({pos.x,h.y,pos.z}, rh);
     }
-    void drive(float throttle, float steer, float brake, bool handbrake, float dt);
+    // grip: 1.0 dry, ~0.62 wet (rain). Default keeps old host-test calls valid.
+    void drive(float throttle, float steer, float brake, bool handbrake, float dt, float grip = 1.0f);
+    // 0.9.4: forward/lateral velocity split in the car frame (drift model).
+    Vec3 fwdVec() const { return {std::sin(yaw), 0, std::cos(yaw)}; }
+    Vec3 rightVec() const { return {-std::cos(yaw), 0, std::sin(yaw)}; }
+    float fwdSpeed() const { return dot(vel, fwdVec()); }
+    float latSpeed() const { return dot(vel, rightVec()); }
+};
+// 0.9.4 dynamic props: pushable/knockable street furniture with velocity,
+// friction, restitution, spin/tilt and sleep. kind: 0 crate, 1 barrel,
+// 2 traffic cone, 3 bin. Props never join the static collider list (the
+// player pushes through them); heavy crates still slow a car that hits them.
+struct Prop {
+    Vec3 pos, vel;
+    Vec3 half{0.4f,0.4f,0.4f};
+    float yaw{0}, yawVel{0};
+    float tiltX{0}, tiltZ{0}, tiltVX{0}, tiltVZ{0};
+    float tipTarget{0};      // cones stay tipped (~1.35 rad) once knocked hard
+    float mass{10};          // kg (push/impact feel)
+    float restitution{0.3f};
+    int kind{0};
+    float color[3]{0.6f,0.45f,0.28f};
+    bool sleeping{true};
+    float sleepT{0};
+    bool inWater{false};
+    AABB box() const { return AABB::fromCenterHalf({pos.x, pos.y + half.y, pos.z}, half); }
 };
 // 0.9.3: seagulls circling over the harbour (procedural, positions from time)
 struct Gull { Vec3 center; float radius{60}; float height{26}; float phase{0}; float speed{0.25f}; };
 struct Ped {
     Vec3 pos; float yaw{0}; float hp{100}; bool alive{true}; bool down{false};
     float downTimer{0}; bool hostile{false}; float shootCd{0}; float walkPhase{0};
+    float ragdollT{0}; float ragdollSeed{0}; // 0.9.4: limp-flail timer/phase after death
     float tx{0}, tz{0}; float retarget{0}; float color[3]{0.7f,0.5f,0.4f}; float fleeTimer{0};
 };
 struct Loot {
@@ -59,8 +106,10 @@ struct ShopZone { float x{0}, z{0}, r{4}; std::string type; std::string name; };
 // 0.9.3: discarded item tossed from the player (arc, lands, becomes pickup loot)
 struct Toss { Vec3 pos, vel; bool active{false}; float spin{0}; Loot loot; };
 // 0.9.3 hit effects (stylised): blood spray particles + fading ground decals
-struct Particle { Vec3 pos, vel; float life{0}; };
-struct Decal { Vec3 pos; float life{0}; float size{1}; };
+// 0.9.4: kind 0 blood, 1 shell casing (bounces), 2 impact debris (bounces),
+// 3 water splash. Gravity + ground bounce handled in World::update.
+struct Particle { Vec3 pos, vel; float life{0}; int kind{0}; float spin{0}; };
+struct Decal { Vec3 pos; float life{0}; float size{1}; int kind{0}; float yaw{0}; }; // 0 blood, 1 tire skid (0.9.4)
 class World {
 public:
     void build();
@@ -78,6 +127,19 @@ public:
     std::vector<Toss> tosses;  // 0.9.3 discarded items in flight
     std::vector<Particle> particles; // 0.9.3 blood spray (capped, quality-gated spawns)
     std::vector<Decal> decals;       // 0.9.3 fading ground blood decals
+    std::vector<Prop> props;         // 0.9.4 dynamic props (pushable street furniture)
+    // 0.9.4 water: harbour (z -500..500) + south sea (z>1600). Shore wading only;
+    // seawalls still block deep-water entry (documented honestly in README).
+    static constexpr float WATER_Y = 0.05f;
+    static bool inWaterRect(float x, float z) {
+        (void)x;
+        return (z > -500.0f && z < 500.0f) || z > 1595.0f;
+    }
+    // 0.9.4 prop physics step. cols = static colliders (+doors); player/car
+    // interaction impulses applied here. Props >80m from the player sleep.
+    void updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos, Vec3 playerVel,
+                     const Vehicle* car);
+    void addProp(float x, float z, int kind);
     Vehicle policeCar;
     int drivingIdx{-1}; // index into vehicles, -1 on foot
     bool driving() const { return drivingIdx>=0; }

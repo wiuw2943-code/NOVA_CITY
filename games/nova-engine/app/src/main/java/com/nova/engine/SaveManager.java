@@ -25,7 +25,8 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=13;
+    public int saveVersion=14;
+    public boolean touchDebug=false; // 0.9.4: on-screen touch pointer debug readout
     // 0.9.3: big-map waypoint (absent in old saves -> no waypoint)
     public double waypointX=0, waypointZ=0; public boolean hasWaypoint=false;
     public long currency=20000;
@@ -95,6 +96,7 @@ public class SaveManager {
             se.put("joySens",joySens); se.put("joyDeadzone",joyDeadzone); se.put("gyroMode",gyroMode);
             se.put("gyroSteer",gyroSteer); se.put("gyroInvert",gyroInvert);
             se.put("npcsEnabled",npcsEnabled); // 0.9.1
+            se.put("touchDebug",touchDebug); // 0.9.4
             o.put("settings",se);
             FileOutputStream fos=new FileOutputStream(file); fos.write(o.toString().getBytes("UTF-8")); fos.close();
         }catch(Exception ignored){}
@@ -149,6 +151,7 @@ public class SaveManager {
                 joyDeadzone=(float)se.optDouble("joyDeadzone",joyDeadzone); gyroMode=se.optInt("gyroMode",gyroMode);
                 gyroSteer=se.optBoolean("gyroSteer",gyroSteer); gyroInvert=se.optBoolean("gyroInvert",gyroInvert);
                 npcsEnabled=se.optBoolean("npcsEnabled",npcsEnabled); // 0.9.1, absent in old saves -> stays false
+                touchDebug=se.optBoolean("touchDebug",touchDebug); // 0.9.4, absent -> false
                 if(se.has("buttonLayoutJson")) buttonLayoutJson=se.optString("buttonLayoutJson","");
                 else if(se.has("buttonLayout")&&!se.isNull("buttonLayout")) buttonLayoutJson=se.getJSONObject("buttonLayout").toString(); // web layout import
             }
@@ -176,7 +179,7 @@ public class SaveManager {
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=13; // 0.9.3: waypoint fields added (default none); everything else preserved
+            saveVersion=14; // 0.9.4: touchDebug setting added (default off); everything else preserved
             return true;
         }catch(Exception e){ return false; }
     }

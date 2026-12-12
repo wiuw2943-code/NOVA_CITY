@@ -50,6 +50,7 @@ bool Engine::initGL(int w,int h){
         world_.build(); skeleton_.buildHumanoid();
         NOVA_LOGI("world built: %zu boxes %zu doors %zu vehicles", world_.boxes.size(), world_.doors.size(), world_.vehicles.size());
         placePlayer({SPAWN_X,0,SPAWN_Z}); // 0.7: validated open spawn (host test asserts no collider overlap)
+        camYaw_ = 3.14159f; // 0.9.4: spawn faces the TST city street (-Z), not the harbour
         // 0.9 HK mission targets: m1 SSP garage, m2 Central store, m3 collect, m4 timed to Wan Chai clinic,
         // m5 TST police, m6 escort to Central store, m7 timed meds to TST pharmacy
         missions_={{"m1",-600,-860,3000,0},{"m2",0,620,2500,0},{"m3",0,0,4000,1},{"m4",420,580,5000,0},{"m5",120,-600,3500,0},{"m6",0,620,4500,2},{"m7",-80,-580,6000,0}};
@@ -89,7 +90,7 @@ void Engine::placePlayer(Vec3 want) {
 void Engine::resetPosition() {
     world_.drivingIdx = -1;
     placePlayer({SPAWN_X, 0, SPAWN_Z});
-    camYaw_ = 0; fpPitch_ = 0;
+    camYaw_ = 3.14159f; fpPitch_ = 0; // face TST city street
     NOVA_LOGI("resetPosition to spawn");
 }
 void Engine::discard(const std::string& itemJson){
@@ -190,6 +191,19 @@ void Engine::setBtn(const char* id,bool down){
     else if(s=="horn"&&down){ soundEvent_="horn";
         for(auto& p: world_.peds){ float dx=p.pos.x-player_.pos.x, dz=p.pos.z-player_.pos.z;
             if(dx*dx+dz*dz<400) p.fleeTimer=2.5f; } }
+    // 0.9.4 stance/lean buttons (toggle crouch/prone; sprint+prone = dive)
+    else if(s=="crouch"&&down&&!world_.driving()){ stance_ = (stance_==1)?0:1; }
+    else if(s=="prone"&&down&&!world_.driving()){
+        float hsp=std::sqrt(player_.vel.x*player_.vel.x+player_.vel.z*player_.vel.z);
+        if(hsp>6.0f && stance_==0 && player_.grounded && diveT_<0){
+            float fs=std::sin(camYaw_), fc=std::cos(camYaw_);
+            player_.vel.x=fs*9.0f; player_.vel.z=fc*9.0f; player_.vel.y=3.2f;
+            player_.grounded=false; diveT_=0; stance_=2;
+            if(soundEvent_.empty()) soundEvent_="jump";
+        } else stance_ = (stance_==2)?0:2;
+    }
+    else if(s=="leanL") leanL_=down;
+    else if(s=="leanR") leanR_=down;
 }
 void Engine::action(const char* id){
     std::string s=id;
@@ -368,7 +382,9 @@ void Engine::damagePlayer(float dmg){
     spawnBlood(world_, {player_.pos.x,1.2f,player_.pos.z}, qualityTier_==0?5:12, rng_);
     if(rnd()<0.25f) bleed_=true;
     if(rnd()<0.15f) fracture_=true;
-    if(hp_<=0) respawnClinic();
+    // 0.9.4: death plays a short ragdoll-lite fall before the clinic respawn
+    // (respawnClinic still does the fee/position work when the timer ends).
+    if(hp_<=0 && dyingT_<0) dyingT_=0;
 }
 void Engine::respawnClinic(){
     hp_=100; bleed_=false; fracture_=false; pain_=0;
@@ -384,6 +400,7 @@ void Engine::hitPed(Ped& p,float dmg,bool /*head*/){
     spawnBlood(world_, {p.pos.x,1.2f,p.pos.z}, qualityTier_==0?6:14, rng_);
     if(p.hp<=0&&p.alive){
         p.alive=false; p.down=true; p.downTimer=8; kills_++;
+        p.ragdollT=0; p.ragdollSeed=rnd()*10.0f; // 0.9.4 limp flail (Renderer)
         if(!p.hostile) wanted_=std::min(5,wanted_+1);
     }
 }
@@ -399,6 +416,14 @@ void Engine::shoot(){
     }
     if(mag_[slot_]<=0){ doReload(); firing_=false; return; }
     mag_[slot_]--; fireCd_=d->rate; gunKick_=0.03f; soundEvent_="shot";
+    // 0.9.4: shell casing ejects right+up, arcs and bounces on the ground.
+    if(qualityTier_>0 && (int)world_.particles.size()<300){
+        float cs=std::sin(camYaw_), cc=std::cos(camYaw_);
+        Particle cas; cas.kind=1; cas.life=1.6f;
+        cas.pos={player_.pos.x+cs*0.4f-cc*0.25f, player_.pos.y+1.45f, player_.pos.z+cc*0.4f+cs*0.25f};
+        cas.vel={-cc*(1.2f+rnd()*0.6f), 1.8f+rnd()*0.5f, cs*(1.2f+rnd()*0.6f)};
+        world_.particles.push_back(cas);
+    }
     for(auto& p: world_.peds){ float dx=p.pos.x-player_.pos.x, dz=p.pos.z-player_.pos.z;
         if(!p.hostile&&dx*dx+dz*dz<1600) p.fleeTimer=3.0f; }
     if(!d->auto_) firing_=false;
@@ -409,6 +434,10 @@ void Engine::shoot(){
         fx=std::sin(camYaw_); fz=std::cos(camYaw_); fy=0;
     }
     float spread = attach_[0]?0.997f:0.985f; // reddot improves cone
+    // 0.9.4 stance stability: prone tightest, crouch in between (cone threshold)
+    if (stance_==2) spread = std::min(0.999f, spread+0.008f);
+    else if (stance_==1) spread = std::min(0.999f, spread+0.004f);
+    if (diveT_>=0) spread = std::max(0.96f, spread-0.015f); // diving = wild shots
     Ped* best=nullptr; float bestD=1e9f; bool head=false;
     Vec3 eye{player_.pos.x,player_.pos.y+1.62f,player_.pos.z};
     for(auto& p: world_.peds){
@@ -420,10 +449,37 @@ void Engine::shoot(){
         if(dot>spread&&dist<bestD){ bestD=dist; best=&p; head=dot>0.995f; }
     }
     if(best) hitPed(*best, head?d->dmg*2.2f:d->dmg, head);
+    // 0.9.4: bullets knock light props (cones/bins/light crates) + impact debris.
+    {
+        Prop* bp=nullptr; float bd=1e9f;
+        for(auto& pr: world_.props){
+            float dx=pr.pos.x-eye.x, dy=(pr.pos.y+pr.half.y)-eye.y, dz=pr.pos.z-eye.z;
+            float dist=std::sqrt(dx*dx+dy*dy+dz*dz);
+            if(dist>60||dist<0.01f) continue;
+            float dotv=(dx*fx+dy*fy+dz*fz)/dist;
+            if(dotv>0.985f&&dist<bd){ bd=dist; bp=&pr; }
+        }
+        if(bp && (!best || bd<bestD)){
+            if(bp->mass<26.0f){
+                float imp=140.0f/(bp->mass+6.0f);
+                bp->vel.x+=fx*imp; bp->vel.z+=fz*imp; bp->vel.y+=1.2f;
+                bp->yawVel+=(rnd()-0.5f)*6.0f;
+                bp->tiltVX+=fz*1.4f; bp->tiltVZ+=-fx*1.4f;
+                if(bp->kind==2) bp->tipTarget=1.35f;
+                bp->sleeping=false; bp->sleepT=0;
+            }
+            if(qualityTier_>0) for(int i=0;i<5&&(int)world_.particles.size()<300;i++){
+                Particle db; db.kind=2; db.life=0.7f+rnd()*0.5f;
+                db.pos={bp->pos.x,bp->pos.y+bp->half.y,bp->pos.z};
+                db.vel={(rnd()-0.5f)*3.5f, rnd()*3.0f, (rnd()-0.5f)*3.5f};
+                world_.particles.push_back(db);
+            }
+        }
+    }
 }
 void Engine::updatePeds(float dt){
     for(auto& p: world_.peds){
-        if(p.down){ p.downTimer-=dt; if(p.downTimer<=0){ p.down=false; p.alive=true; p.hp=std::max(30.0f,p.hp); } continue; }
+        if(p.down){ p.downTimer-=dt; p.ragdollT+=dt; if(p.downTimer<=0){ p.down=false; p.alive=true; p.hp=std::max(30.0f,p.hp); } continue; }
         if(!p.alive) continue;
         float dx=player_.pos.x-p.pos.x, dz=player_.pos.z-p.pos.z;
         float dist=std::sqrt(dx*dx+dz*dz);
@@ -499,7 +555,7 @@ void Engine::step(float dt){
     dmgFlash_=std::max(0.0f,dmgFlash_-dt*1.5f);
     hitmark_=std::max(0.0f,hitmark_-dt*4.0f);
     gunKick_*=0.8f;
-    if(bleed_){ hp_-=1.2f*dt; if(hp_<=0) respawnClinic(); }
+    if(bleed_){ hp_-=1.2f*dt; if(hp_<=0 && dyingT_<0) dyingT_=0; }
     pain_=std::max(0.0f,pain_-dt);
     // 0.9.3 pickup/door-reach arm animation timer (0.5s sin curve in Renderer/Skeleton)
     if (pickupAnimT_>=0) { pickupAnimT_ += dt/0.5f; if (pickupAnimT_>=1.0f) pickupAnimT_=-1; }
@@ -541,26 +597,57 @@ void Engine::step(float dt){
         // 28m/s with a frame spike a single step could jump through a thin wall.
         // Collision resolve runs after EVERY substep; cb.pos is refreshed per solid
         // (old code reused a stale box after pushing out).
+        // 0.9.4: momentum collision — the velocity component into the wall is
+        // reflected with restitution (bounce), tangential speed is kept (scrape),
+        // and off-centre hits add yaw spin. Rain lowers grip (longer braking).
         {
             auto cols=world_.colliders(false);
-            int n=(int)std::ceil(std::abs(car->speed)*dt/0.08f);
+            float grip = rain_ ? 0.62f : 1.0f;
+            int n=(int)std::ceil(car->vel.length()*dt/0.08f);
             n=std::max(n,(int)std::ceil(dt/(1.0f/120.0f)));
             n=std::max(1,std::min(n,32));
             float sdt=dt/n;
             for(int i=0;i<n;i++){
-                car->drive(throttle_, steer_, brake_, handbrake_, sdt);
+                car->drive(throttle_, steer_, brake_, handbrake_, sdt, grip);
                 Body cb; cb.pos={car->pos.x,0,car->pos.z}; cb.half={1.0f,0.6f,1.6f}; cb.vel={0,0,0};
                 for(auto& s: cols){
                     cb.pos={car->pos.x,0,car->pos.z}; // refresh after any push-out
                     if(!cb.box().overlaps(s)) continue;
-                    // push out along smallest penetration axis (XZ)
+                    // push out along smallest penetration axis (XZ); that axis is the hit normal
                     float px1=cb.box().max.x-s.min.x, px2=s.max.x-cb.box().min.x;
                     float pz1=cb.box().max.z-s.min.z, pz2=s.max.z-cb.box().min.z;
                     float m=std::min(std::min(px1,px2),std::min(pz1,pz2));
-                    if(m==px1) car->pos.x-=px1; else if(m==px2) car->pos.x+=px2;
-                    else if(m==pz1) car->pos.z-=pz1; else car->pos.z+=pz2;
-                    if(std::abs(car->speed)>4){ car->hp=std::max(0.0f,car->hp-std::abs(car->speed)*1.2f); soundEvent_="crash"; }
-                    car->speed*=0.4f;
+                    Vec3 nrm{0,0,0};
+                    if(m==px1){ car->pos.x-=px1; nrm={-1,0,0}; } else if(m==px2){ car->pos.x+=px2; nrm={1,0,0}; }
+                    else if(m==pz1){ car->pos.z-=pz1; nrm={0,0,-1}; } else { car->pos.z+=pz2; nrm={0,0,1}; }
+                    float vn = car->vel.x*nrm.x + car->vel.z*nrm.z;
+                    if(vn<0){
+                        float impact=-vn;
+                        car->vel.x -= nrm.x*vn*1.35f; // reflect with restitution 0.35
+                        car->vel.z -= nrm.z*vn*1.35f;
+                        car->vel.x*=0.92f; car->vel.z*=0.92f; // scrape loss
+                        // off-centre hit -> spin (lever arm approx by hit side)
+                        Vec3 f=car->fwdVec();
+                        float side = f.x*nrm.z - f.z*nrm.x; // cross Y component
+                        car->yawVel += side * impact * 0.06f;
+                        car->suspYV += impact*0.12f; // suspension jolt
+                        if(impact>4){ car->hp=std::max(0.0f,car->hp-impact*1.2f); soundEvent_="crash";
+                            if(qualityTier_>0) for(int di=0;di<6&&(int)world_.particles.size()<300;di++){
+                                Particle db; db.kind=2; db.life=0.8f;
+                                db.pos={car->pos.x,0.6f,car->pos.z};
+                                db.vel={(rnd()-0.5f)*4.0f, rnd()*3.0f, (rnd()-0.5f)*4.0f};
+                                world_.particles.push_back(db); } }
+                        car->speed = car->fwdSpeed();
+                    }
+                }
+            }
+            // ground following for suspension (curbs, pier deck, bridge deck)
+            float gy = groundHeightAt(car->pos.x, car->pos.z, cols, car->pos.y, 0.8f);
+            car->groundY = gy>-1e8f ? gy : 0.0f;
+            // heavy props slow the car a little (light ones just fly, in updateProps)
+            for(auto& pr: world_.props){
+                if(pr.mass>=30.0f && pr.box().overlaps(car->box()) && car->vel.length()>3.0f){
+                    car->vel.x*=0.94f; car->vel.z*=0.94f; car->speed=car->fwdSpeed();
                 }
             }
         }
@@ -568,7 +655,7 @@ void Engine::step(float dt){
         for(auto& p: world_.peds){
             if(p.alive&&!p.down&&std::abs(car->speed)>3){
                 float dx=car->pos.x-p.pos.x, dz=car->pos.z-p.pos.z;
-                if(dx*dx+dz*dz<4.8f){ p.down=true; p.downTimer=6; p.hp=std::max(10.0f,p.hp-30); if(!p.hostile) wanted_=std::min(5,wanted_+1); car->speed*=0.5f; }
+                if(dx*dx+dz*dz<4.8f){ p.down=true; p.downTimer=6; p.ragdollT=0; p.ragdollSeed=rnd()*10.0f; p.hp=std::max(10.0f,p.hp-30); if(!p.hostile) wanted_=std::min(5,wanted_+1); car->vel.x*=0.5f; car->vel.z*=0.5f; car->speed=car->fwdSpeed(); }
             }
         }
         if (actPressed_ && std::abs(car->speed) < 0.5f) {
@@ -580,31 +667,133 @@ void Engine::step(float dt){
             soundEvent_="door";
         }
         if(world_.driving()){ player_.pos = car->pos; camYaw_ = car->yaw; }
+        // 0.9.4 tire skid marks: hard lateral slide leaves fading streaks
+        if (world_.driving() && std::abs(car->latSpeed())>3.5f && std::abs(car->fwdSpeed())>6.0f && (int)world_.decals.size()<160) {
+            Decal sk; sk.kind=1; sk.life=14.0f; sk.size=1.6f; sk.yaw=car->yaw;
+            Vec3 f=car->fwdVec(); Vec3 r=car->rightVec();
+            sk.pos={car->pos.x - f.x*1.2f + r.x*0.7f, 0.07f, car->pos.z - f.z*1.2f + r.z*0.7f};
+            world_.decals.push_back(sk);
+            sk.pos={car->pos.x - f.x*1.2f - r.x*0.7f, 0.07f, car->pos.z - f.z*1.2f - r.z*0.7f};
+            world_.decals.push_back(sk);
+        }
         animState_ = 0; promptCode_=5;
     } else {
         // ---- FIXED movement (see test): F=(sin yaw,cos yaw), R=(-cos yaw,sin yaw) ----
         // joyY<0 (push up) => fwd>0. Old code used R=(+cos,-sin) = LEFT, inverting strafe.
+        // 0.9.4: velocity-based movement — horizontal velocity accelerates toward
+        // the input target (no instant start/stop), ground friction decelerates
+        // when input is released, air control is weaker. Top speeds unchanged.
         float fwd = -joyY_, right = joyX_;
         if(invertMove_) fwd=-fwd;
         float len = std::sqrt(fwd*fwd+right*right);
-        bool sprint = len>0.92f && stam_>5 && fwd>0 && !ads_;
+        bool sprint = len>0.92f && stam_>5 && fwd>0 && !ads_ && stance_==0;
         float speed = (sprint?8.5f:5.0f)*(fracture_?0.6f:1.0f)*(ads_?0.55f:1.0f)*(slots_[slot_]=="knife"?1.15f:1.0f);
+        // 0.9.4 stance: crouch slower+lower, prone crawl; collider height follows.
+        // Standing back up is blocked if the taller box would hit a ceiling.
+        {
+            float wantHalf = stance_==2?0.28f:(stance_==1?0.55f:0.9f);
+            if (wantHalf > player_.half.y) {
+                Body probe=player_; probe.half.y=wantHalf;
+                bool blocked=false;
+                for (const auto& s2 : world_.colliders(true)) if (probe.box().overlaps(s2)) { blocked=true; break; }
+                if (!blocked) player_.half.y=wantHalf; else stance_ = (player_.half.y>0.6f?0:(player_.half.y>0.35f?1:2));
+            } else player_.half.y=wantHalf;
+            speed *= stance_==2?0.25f:(stance_==1?0.5f:1.0f);
+            if (diveT_>=0) { diveT_+=dt; if (player_.grounded && diveT_>0.25f) { if (diveT_>0.65f) diveT_=-1; } speed*=0.3f; }
+            // lean: smooth toward held side, clamped later by wall raycast in render state
+            float leanT = (leanR_?1.0f:0.0f) - (leanL_?1.0f:0.0f);
+            leanAmt_ += (leanT-leanAmt_) * std::min(1.0f, dt*10.0f);
+            if (stance_==2) leanAmt_=0; // no lean while prone
+        }
         if(sprint&&len>0.12f) stam_=std::max(0.0f,stam_-18*dt); else stam_=std::min(100.0f,stam_+14*dt);
+        auto cols = world_.colliders(true);
+        // 0.9.4 slope handling: sample ground height ahead of the feet. Uphill
+        // (>0.15m rise over 0.7m) slows the target speed; a steep drop/rise
+        // across the body (>0.7m over 1m, terrace edges) slides the player
+        // downhill. AABB tops are flat, so "slope" = height difference (honest
+        // simplification, documented in README).
+        float groundHere = groundHeightAt(player_.pos.x, player_.pos.z, cols, player_.pos.y);
+        if (groundHere < -1e8f) groundHere = 0;
+        float slopeFactor = 1.0f;
+        Vec3 wishDir{0,0,0};
         if (len > 0.05f) { // 0.7: was 0.12, stacked with Java+native deadzones it ate small pushes
             float s = std::sin(camYaw_), c = std::cos(camYaw_);
             Vec3 wish{ fwd*s + right*(-c), 0, fwd*c + right*(s) };
             float wl = std::max(0.001f, wish.length());
-            float mag = speed * std::min(1.0f,len);
-            player_.vel.x = wish.x/wl * mag;
-            player_.vel.z = wish.z/wl * mag;
+            wishDir = {wish.x/wl, 0, wish.z/wl};
+            float ahead = groundHeightAt(player_.pos.x + wishDir.x*0.7f, player_.pos.z + wishDir.z*0.7f, cols, player_.pos.y);
+            if (ahead > -1e8f && ahead - groundHere > 0.15f) slopeFactor = 0.62f; // uphill slog
             playerYaw_ = firstPerson_ ? camYaw_ : std::atan2(wish.x, wish.z);
             animState_ = sprint ? 2 : 1;
-        } else { player_.vel.x = 0; player_.vel.z = 0; animState_ = 0; if(firstPerson_) playerYaw_=camYaw_; }
+        } else { animState_ = 0; if(firstPerson_) playerYaw_=camYaw_; }
+        // 0.9.4 water wading: in the shallows (beach / pier edges) movement is
+        // slowed and splashes spawn. Deep harbour entry stays blocked by the
+        // seawalls; there is no swimming (documented honestly).
+        // 0.9.4 dust/sand kicked up at the feet on the south beach + farm dirt
+        if (qualityTier_>0 && player_.grounded && (player_.pos.z>1520.0f || player_.pos.x<-1000.0f)) {
+            float hsp2 = std::sqrt(player_.vel.x*player_.vel.x + player_.vel.z*player_.vel.z);
+            if (hsp2>2.0f && rnd()<0.35f && (int)world_.particles.size()<300) {
+                Particle du; du.kind=4; du.life=0.5f;
+                du.pos={player_.pos.x,0.15f,player_.pos.z};
+                du.vel={(rnd()-0.5f)*0.8f, 0.5f+rnd()*0.5f, (rnd()-0.5f)*0.8f};
+                world_.particles.push_back(du);
+            }
+        }
+        inWater_ = World::inWaterRect(player_.pos.x, player_.pos.z) && player_.pos.y < 0.35f;
+        if (inWater_) {
+            slopeFactor *= 0.55f;
+            splashT_ -= dt;
+            float hsp = std::sqrt(player_.vel.x*player_.vel.x + player_.vel.z*player_.vel.z);
+            if (splashT_ <= 0 && hsp > 0.8f) {
+                splashT_ = 0.28f;
+                if (soundEvent_.empty()) soundEvent_ = "splash";
+                if (qualityTier_ > 0) for (int i = 0; i < 4 && (int)world_.particles.size() < 300; i++) {
+                    Particle sp; sp.kind = 3; sp.life = 0.45f;
+                    sp.pos = {player_.pos.x, 0.12f, player_.pos.z};
+                    sp.vel = {(rnd()-0.5f)*1.6f, 1.0f+rnd()*0.8f, (rnd()-0.5f)*1.6f};
+                    world_.particles.push_back(sp);
+                }
+            }
+        }
+        {
+            float mag = speed * std::min(1.0f, len) * slopeFactor;
+            Vec3 target{ wishDir.x * mag, 0, wishDir.z * mag };
+            if (len <= 0.05f) target = {0,0,0};
+            float accel = player_.grounded ? (len > 0.05f ? 26.0f : (rain_ ? 16.0f : 30.0f)) : 6.0f;
+            float dvx = target.x - player_.vel.x, dvz = target.z - player_.vel.z;
+            float dvLen = std::sqrt(dvx*dvx + dvz*dvz);
+            float maxDv = accel * dt;
+            if (dvLen > maxDv && dvLen > 0.001f) { dvx *= maxDv/dvLen; dvz *= maxDv/dvLen; }
+            player_.vel.x += dvx; player_.vel.z += dvz;
+            // steep-slope slide: strong height difference across 1m pushes downhill
+            if (player_.grounded) {
+                float gF = groundHeightAt(player_.pos.x + std::sin(camYaw_), player_.pos.z + std::cos(camYaw_), cols, player_.pos.y);
+                float gB = groundHeightAt(player_.pos.x - std::sin(camYaw_), player_.pos.z - std::cos(camYaw_), cols, player_.pos.y);
+                if (gF > -1e8f && gB > -1e8f && std::abs(gF - gB) > 0.7f) {
+                    float dir = (gF < gB) ? 1.0f : -1.0f; // toward the lower side
+                    player_.vel.x += std::sin(camYaw_) * dir * 6.0f * dt;
+                    player_.vel.z += std::cos(camYaw_) * dir * 6.0f * dt;
+                }
+            }
+        }
         if (jumpQueued_ && player_.grounded) { player_.vel.y = 8.5f; player_.grounded = false; }
         jumpQueued_=false;
         if (!player_.grounded) animState_ = 3;
-        auto cols = world_.colliders(true);
+        player_.landed = false; player_.landSpeed = 0; player_.hitHead = false;
         stepBody(player_, dt, cols);
+        // 0.9.4 landing impact: camera dip + thud; falls above ~11 m/s hurt,
+        // above ~16 m/s also risk a fracture (existing medical system).
+        if (player_.landed && player_.landSpeed > 5.0f) {
+            landDip_ = std::min(0.32f, player_.landSpeed * 0.018f);
+            if (soundEvent_.empty()) soundEvent_ = "land";
+            if (player_.landSpeed > 11.0f) {
+                float dmg = (player_.landSpeed - 11.0f) * 4.0f;
+                hp_ -= dmg; dmgFlash_ = 1.0f;
+                if (player_.landSpeed > 16.0f && rnd() < 0.5f) fracture_ = true;
+                if (hp_ <= 0 && dyingT_ < 0) dyingT_ = 0;
+            }
+        }
+        if (player_.hitHead && soundEvent_.empty()) soundEvent_ = "land";
         player_.pos.x=clampf(player_.pos.x,-1480,1480); player_.pos.z=clampf(player_.pos.z,-1580,1680); // 0.9 HK bounds
         // 0.7 unstuck: still overlapping solid after depenetration for >0.5s -> teleport out
         if (bodyOverlaps(player_, cols)) {
@@ -634,6 +823,30 @@ void Engine::step(float dt){
         }
     }
     actPressed_ = false;
+    // 0.9.4: dynamic props step (player/car impulses inside). Colliders here
+    // exclude cars (props rest on static geometry only).
+    {
+        auto pcols = world_.colliders(false);
+        const Vehicle* pcar = world_.driving() ? world_.curCar() : nullptr;
+        world_.updateProps(dt, pcols, player_.pos, player_.vel, pcar);
+    }
+    // 0.9.4: walking into a door panel shoves it (momentum); the spring in
+    // Door::update swings it back toward its open/closed target and settles.
+    if (!world_.driving()) {
+        Door* pd = world_.nearestDoor(player_.pos, 1.6f);
+        if (pd && player_.box().overlaps(pd->box())) {
+            float hsp = std::sqrt(player_.vel.x*player_.vel.x + player_.vel.z*player_.vel.z);
+            if (hsp > 1.0f) pd->angVel += (pd->open ? -1.0f : 1.0f) * hsp * 0.55f;
+        }
+    }
+    landDip_ = std::max(0.0f, landDip_ - dt * 1.4f);
+    // 0.9.4 ragdoll-lite death: fall for ~1.1s (Skeleton flail via ragdoll
+    // blend in frame()), then the clinic respawn runs as before.
+    if (dyingT_ >= 0) {
+        dyingT_ += dt;
+        player_.vel.x = 0; player_.vel.z = 0;
+        if (dyingT_ >= 1.1f) { dyingT_ = -1; respawnClinic(); }
+    }
     // 0.9.1: NPCs (pedestrians, hostiles, police) are OFF by default for map testing.
     // Wanted stars may still accumulate from vehicle hits but no police spawns/chases
     // while disabled; re-enable via settings toggle 行人/NPC.
@@ -646,7 +859,8 @@ void Engine::step(float dt){
     float speed01 = world_.driving() ? 0 : clampf(std::sqrt(player_.vel.x*player_.vel.x+player_.vel.z*player_.vel.z)/5.2f,0,1);
     float bend = pickupAnimT_>=0 ? std::sin(std::min(pickupAnimT_,1.0f)*3.14159f) : 0.0f;
     float limp = (fracture_ || hp_<35.0f) ? 1.0f : 0.0f; // 0.9.3 injured pose
-    skeleton_.update(animTime_, animState_, speed01, dt, bend, limp);
+    float rag = dyingT_ >= 0 ? clampf(dyingT_ * 2.2f, 0.0f, 1.0f) : 0.0f;
+    skeleton_.update(animTime_, animState_, speed01, dt, bend, limp, rag, diveT_>=0?3:stance_);
 }
 void Engine::frame(float dt){
     if(!initialized_) return;
@@ -658,7 +872,14 @@ void Engine::frame(float dt){
     dt=std::min(dt,0.05f);
     if(dt>0.0001f) fpsSmooth_ = fpsSmooth_*0.95f + (1.0f/dt)*0.05f;
     time_+=dt;
-    step(dt);
+    // 0.9.4: fixed-timestep physics (60 Hz accumulator, max 4 steps/frame) so
+    // movement/vehicle/prop physics feel identical at any render frame rate.
+    // Rendering stays decoupled (one render per frame() call).
+    physAcc_ += dt;
+    const float FIXED = 1.0f / 60.0f;
+    int steps = 0;
+    while (physAcc_ >= FIXED && steps < 4) { step(FIXED); physAcc_ -= FIXED; steps++; }
+    if (steps == 4) physAcc_ = 0; // drop backlog instead of spiralling
     RenderState st; st.time=time_; st.playerPos=player_.pos; st.playerYaw=playerYaw_;
     st.camYaw=camYaw_; st.camPitch=camPitch_; st.fpPitch=fpPitch_;
     st.firstPerson=firstPerson_; st.ads=ads_; st.gunKick=gunKick_;
@@ -679,6 +900,24 @@ void Engine::frame(float dt){
     st.phoneOut=phoneOut_; st.pickupT=pickupAnimT_;
     st.carAnim=carAnimT_; st.carAnimEnter=carAnimEnter_; st.carAnimIdx=carAnimIdx_;
     st.wpOn=wpOn_; st.wpX=wpX_; st.wpZ=wpZ_;
+    st.landDip=landDip_; st.dying=dyingT_>=0; // 0.9.4 landing dip + ragdoll fall
+    // 0.9.4 stance/lean: eye height by stance; lean offset (m, right+) clamped
+    // by sampling the lean path against colliders so the eye never enters a wall.
+    st.stance=stance_; st.eyeH=stanceEye(); st.dive=diveT_>=0;
+    {
+        float want = leanAmt_*0.4f;
+        float rx=-std::cos(camYaw_), rz=std::sin(camYaw_); // right=( -cos, sin )
+        Vec3 eye0{player_.pos.x, player_.pos.y+stanceEye(), player_.pos.z};
+        float allowed=want;
+        auto cols2=world_.colliders(true);
+        for (float t=0.1f;t<=1.01f;t+=0.15f){
+            Vec3 p{eye0.x+rx*want*t, eye0.y, eye0.z+rz*want*t};
+            bool hit=false;
+            for (const auto& s2: cols2) if (p.x>s2.min.x-0.12f&&p.x<s2.max.x+0.12f&&p.y>s2.min.y&&p.y<s2.max.y&&p.z>s2.min.z-0.12f&&p.z<s2.max.z+0.12f){ hit=true; break; }
+            if (hit){ allowed=want*(t-0.15f); break; }
+        }
+        st.lean=allowed;
+    }
     renderer_.render(st, world_, skeleton_);
 }
 std::string Engine::stateJson(){

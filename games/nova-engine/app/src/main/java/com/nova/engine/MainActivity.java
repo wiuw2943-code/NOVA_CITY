@@ -53,18 +53,18 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.3"; public static final int VERSION_CODE=13;
+    public static final String VERSION="0.9.4"; public static final int VERSION_CODE=14;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
     private LinearLayout subBody;
-    private TextView subTitle, hudHp, hudInfo, hudWeapon, hudPrompt, hudMission, hudStars, hudSpeed, hudFps, homeStats, loadTip;
+    private TextView subTitle, hudHp, hudInfo, hudWeapon, hudPrompt, hudMission, hudStars, hudSpeed, hudFps, homeStats, loadTip, hudTouch;
     private TextView hudClock, hudWp;
     private LinearLayout hudStatusRow; private View chipBleed, chipFracture, chipPain;
     private String lastWid="";
     private android.media.SoundPool soundPool; private int sndShot=0,sndHorn=0,sndCrash=0,sndSwing=0,sndBusted=0;
     // 0.9.3 ambient/driving audio (loops + one-shots)
-    private int sndEngine=0,sndRoad=0,sndWind=0,sndCity=0,sndSea=0,sndJoint=0,sndGull=0,sndStep=0,sndDoor=0;
+    private int sndEngine=0,sndRoad=0,sndWind=0,sndCity=0,sndSea=0,sndJoint=0,sndGull=0,sndStep=0,sndDoor=0,sndLand=0,sndSplash=0;
     private int strEngine=0,strRoad=0,strWind=0,strCity=0,strSea=0;
     private float lastJointZ=0; private long lastStepMs=0;
     private ProgressBar loadBar;
@@ -306,16 +306,34 @@ public class MainActivity extends Activity {
         if(inGame) pullNativeToSave(); if(save!=null) save.save(); }
     @Override protected void onResume(){ super.onResume(); glView.onResume(); hideBars();
         if(sensorMgr!=null&&gyroSensor!=null) sensorMgr.registerListener(gyroListener,gyroSensor,SensorManager.SENSOR_DELAY_GAME); }
-    // ---------- 0.9.3 multi-touch look (Activity level) ----------
+    // ---------- 0.9.3 multi-touch look (Activity level), 0.9.4 hardened ----------
     // Observes every MotionEvent before views consume them. A pointer that
     // lands on empty screen (not on joystick/buttons/minimap) becomes the
     // look pointer, tracked by ID; its MOVE deltas go to nativeLook and ADD
     // with gyro in C++. Works whether joystick or look finger goes down first.
+    //
+    // 0.9.4 device-failure audit (JER-AN20: "走的时候又不能转动视角了，然后
+    // 一直转动不了" — mirror test passed, real device failed). Root causes
+    // found in the 0.9.3 code:
+    //  (a) STUCK lookId: the whole handler was gated by `inGame&&!paused`, so
+    //      if the look finger lifted while a pause/settings transition flipped
+    //      `paused`, the UP was never processed and lookId stayed set forever;
+    //      every later finger was then ignored (lookId>=0) — "一直转动不了".
+    //      ACTION_CANCEL had the same hole (its actionIndex is 0, so a look
+    //      pointer with any other ID was never cleared).
+    //  (b) COORDINATE MISMATCH: onControl() added the decor view's screen
+    //      location to window-relative event coords. With the punch-hole
+    //      cutout + immersive mode on Huawei the decor offset is not reliably
+    //      (0,0), so the right-side look finger could be misclassified as
+    //      "on a button" (buttons are dense there) and never adopted.
+    // Fixes: raw screen coords everywhere (getRawX/Y vs getLocationOnScreen),
+    // unconditional clear on CANCEL / when not in game, and SELF-HEALING
+    // adoption: on every MOVE, if there is no valid look pointer, adopt any
+    // still-down non-control pointer. A missed DOWN can no longer wedge it.
     private int lookId=-1; private float lookLX=0, lookLY=0;
-    private boolean onControl(float wx,float wy){
+    private String touchDebugStr="";
+    private boolean onControlRaw(float sx,float sy){
         int[] loc=new int[2];
-        getWindow().getDecorView().getLocationOnScreen(loc);
-        float sx=wx+loc[0], sy=wy+loc[1];
         if(joystick!=null&&joystick.getVisibility()==View.VISIBLE){
             joystick.getLocationOnScreen(loc);
             if(sx>=loc[0]&&sx<=loc[0]+joystick.getWidth()&&sy>=loc[1]&&sy<=loc[1]+joystick.getHeight()) return true;
@@ -331,28 +349,41 @@ public class MainActivity extends Activity {
         }
         return false;
     }
+    private void adoptLook(MotionEvent e,int skipIdx){
+        for(int k=0;k<e.getPointerCount();k++){
+            if(k==skipIdx) continue;
+            if(!onControlRaw(e.getRawX(k),e.getRawY(k))){ lookId=e.getPointerId(k); lookLX=e.getRawX(k); lookLY=e.getRawY(k); return; }
+        }
+        lookId=-1;
+    }
     @Override public boolean dispatchTouchEvent(MotionEvent e){
-        if(inGame&&!paused&&NativeBridge.LOADED){
-            int act=e.getActionMasked();
-            if(act==MotionEvent.ACTION_DOWN||act==MotionEvent.ACTION_POINTER_DOWN){
-                int i=e.getActionIndex();
-                if(lookId<0&&!onControl(e.getX(i),e.getY(i))){
-                    lookId=e.getPointerId(i); lookLX=e.getX(i); lookLY=e.getY(i);
-                }
-            } else if(act==MotionEvent.ACTION_MOVE&&lookId>=0){
-                int i=e.findPointerIndex(lookId);
-                if(i>=0){ NativeBridge.nativeLook(e.getX(i)-lookLX,e.getY(i)-lookLY); lookLX=e.getX(i); lookLY=e.getY(i); }
-            } else if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_POINTER_UP||act==MotionEvent.ACTION_CANCEL){
-                int i=e.getActionIndex();
-                if(e.getPointerId(i)==lookId){
-                    lookId=-1;
-                    // hand over to another still-down non-control pointer if any
-                    for(int k=0;k<e.getPointerCount();k++){
-                        if(k==i) continue;
-                        if(!onControl(e.getX(k),e.getY(k))){ lookId=e.getPointerId(k); lookLX=e.getX(k); lookLY=e.getY(k); break; }
-                    }
-                }
+        int act=e.getActionMasked();
+        if(!inGame||paused||!NativeBridge.LOADED){
+            lookId=-1; // never carry a stale look pointer across pause/menu
+            return super.dispatchTouchEvent(e);
+        }
+        if(act==MotionEvent.ACTION_DOWN||act==MotionEvent.ACTION_POINTER_DOWN){
+            int i=e.getActionIndex();
+            if(lookId<0&&!onControlRaw(e.getRawX(i),e.getRawY(i))){
+                lookId=e.getPointerId(i); lookLX=e.getRawX(i); lookLY=e.getRawY(i);
             }
+        } else if(act==MotionEvent.ACTION_MOVE){
+            int i=lookId>=0?e.findPointerIndex(lookId):-1;
+            if(i<0){ adoptLook(e,-1); i=lookId>=0?e.findPointerIndex(lookId):-1; } // self-heal
+            if(i>=0){ NativeBridge.nativeLook(e.getRawX(i)-lookLX,e.getRawY(i)-lookLY); lookLX=e.getRawX(i); lookLY=e.getRawY(i); }
+        } else if(act==MotionEvent.ACTION_CANCEL){
+            lookId=-1;
+        } else if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_POINTER_UP){
+            int i=e.getActionIndex();
+            if(e.getPointerId(i)==lookId) adoptLook(e,i);
+        }
+        if(save!=null&&save.touchDebug){
+            StringBuilder sb=new StringBuilder("触控调试 lookId=").append(lookId).append(" 指针:");
+            for(int k=0;k<e.getPointerCount();k++)
+                sb.append(" [id").append(e.getPointerId(k)).append(onControlRaw(e.getRawX(k),e.getRawY(k))?" 控制":" 视角")
+                  .append(" ").append((int)e.getRawX(k)).append(",").append((int)e.getRawY(k)).append("]");
+            touchDebugStr=sb.toString();
+            if(hudTouch!=null) hudTouch.setText(touchDebugStr);
         }
         return super.dispatchTouchEvent(e);
     }
@@ -420,10 +451,13 @@ public class MainActivity extends Activity {
         hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,58,0,0));
         hudWp=mkText("",13,Color.rgb(120,230,255)); hudWp.setBackground(glass(60,100)); hudWp.setPadding(12,6,12,6);
         hudWp.setVisibility(View.GONE);
-        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,96,0,0));
+        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,252,0,0)); // 0.9.4: under minimap, away from top-centre buttons
         minimap.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showBigMap(); } }); // 0.9.3 tap minimap = big map
         hudFps=mkText("",12,Color.rgb(160,255,160));
         hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,16,0,0));
+        hudTouch=mkText("",12,Color.rgb(255,255,160)); hudTouch.setBackground(glass(80,140)); hudTouch.setPadding(10,6,10,6);
+        hudTouch.setVisibility(View.GONE);
+        hud.addView(hudTouch,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,44,0,0)); // 0.9.4 touch debug readout
         joystick=new JoystickView(this);
         int joyPx=(int)dp(72);
         hud.addView(joystick,lp(joyPx,joyPx,Gravity.LEFT|Gravity.BOTTOM,24,0,0,24));
@@ -439,6 +473,10 @@ public class MainActivity extends Activity {
         addTouchBtn("btnSwap","切枪",56,0);
         addTouchBtn("btnMed","医疗",56,0);
         addTouchBtn("btnView","视角",56,0);
+        addTouchBtn("btnCrouch","下蹲",56,0);   // 0.9.4 stance
+        addTouchBtn("btnProne","趴下",56,0);    // 0.9.4 stance (sprint+prone = dive)
+        addTouchBtn("btnLeanL","左探头",52,0);  // 0.9.4 lean
+        addTouchBtn("btnLeanR","右探头",52,0);  // 0.9.4 lean
         addTouchBtn("btnBag","背包",54,0);
         addTouchBtn("btnPause","暂停",50,0);
         addTouchBtn("btnSettings","设置",54,Color.argb(100,90,90,160));
@@ -474,6 +512,18 @@ public class MainActivity extends Activity {
                 else if(id.equals("btnHand")) NativeBridge.nativeSetBtn("hand",down);
                 else if(id.equals("btnHorn")&&down) NativeBridge.nativeSetBtn("horn",true);
                 else if(id.equals("btnJump")) NativeBridge.nativeSetBtn("jump",down);
+                else if(id.equals("btnCrouch")) NativeBridge.nativeSetBtn("crouch",down);
+                else if(id.equals("btnProne")) NativeBridge.nativeSetBtn("prone",down);
+                else if(id.equals("btnLeanL")) NativeBridge.nativeSetBtn("leanL",down);
+                else if(id.equals("btnLeanR")) NativeBridge.nativeSetBtn("leanR",down);
+                else if(id.equals("btnPhone")){
+                    // 0.9.4: short tap = raise/open, long press (>0.6s) = put away
+                    if(down) phoneDownT=System.currentTimeMillis();
+                    else if(up){
+                        if(System.currentTimeMillis()-phoneDownT>600){ lowerPhone(); toast("已收起手机"); }
+                        else onPhoneBtn();
+                    }
+                }
                 else if(down){
                     if(id.equals("btnAds")) NativeBridge.nativeSetBtn("ads",true);
                     else if(id.equals("btnDoor")) NativeBridge.nativeAction("door");
@@ -486,7 +536,6 @@ public class MainActivity extends Activity {
                     else if(id.equals("btnBag")) showBag();
                     else if(id.equals("btnPause")) pauseGame();
                     else if(id.equals("btnSettings")){ settingsFromGame=true; paused=true; showSettings(); }
-                    else if(id.equals("btnPhone")) onPhoneBtn();
                 }
                 return true;
             }
@@ -497,13 +546,21 @@ public class MainActivity extends Activity {
     private JSONObject defaultLayout(){
         try{
             JSONObject o=new JSONObject();
-            // 0.9.3: default layout spread like a normal mobile FPS (user: buttons
-            // were clustered on the right). Only the DEFAULT changed — a saved
-            // custom layout in the save file is kept untouched.
-            putL(o,"joy",11,80,1,1); putL(o,"btnFire",88,74,1,1); putL(o,"btnAds",76,66,1,1); putL(o,"btnJump",79,87,1,1);
-            putL(o,"btnDoor",68,52,1,1); putL(o,"btnCar",68,38,1,1); putL(o,"btnLoot",88,50,1,1); putL(o,"btnReload",78,48,1,1);
-            putL(o,"btnSwap",89,34,1,1); putL(o,"btnMed",79,33,1,1); putL(o,"btnView",66,18,1,1); putL(o,"btnBag",54,14,1,1); putL(o,"btnPause",48,10,1,1); putL(o,"btnPhone",58,26,1,1); putL(o,"btnSettings",40,10,1,1);
-            putL(o,"btnGas",90,76,1,1); putL(o,"btnBrake",77,78,1,1); putL(o,"btnReverse",77,62,1,1); putL(o,"btnLeft",12,76,1,1); putL(o,"btnRight",25,76,1,1); putL(o,"btnHand",90,56,1,1); putL(o,"btnHorn",78,46,1,1);
+            // 0.9.4: full re-spread (device screenshots showed top-centre
+            // 设置/暂停/背包/航点 overlapping and right-side crowding; btnPhone
+            // at (58,26) sat under btnBag (54,14) — "手机拿不出来").
+            // Grid: columns x=66/78/90, rows y=88/70/52/34/16 on the right;
+            // top row y=8 spaced 8% apart; nothing overlaps at 2340x1080.
+            putL(o,"joy",10,78,1,1);
+            putL(o,"btnFire",90,70,1,1); putL(o,"btnAds",78,70,1,1); putL(o,"btnJump",90,88,1,1);
+            putL(o,"btnCrouch",78,88,1,1); putL(o,"btnProne",66,88,1,1);
+            putL(o,"btnLeanL",66,70,1,1); putL(o,"btnLeanR",66,52,1,1);
+            putL(o,"btnLoot",78,52,1,1); putL(o,"btnReload",90,52,1,1);
+            putL(o,"btnDoor",66,34,1,1); putL(o,"btnMed",78,34,1,1); putL(o,"btnSwap",90,34,1,1);
+            putL(o,"btnView",66,16,1,1); putL(o,"btnCar",90,16,1,1);
+            putL(o,"btnSettings",36,8,1,1); putL(o,"btnPause",44,8,1,1); putL(o,"btnBag",56,8,1,1); putL(o,"btnPhone",64,8,1,1);
+            putL(o,"btnGas",90,74,1,1); putL(o,"btnBrake",78,78,1,1); putL(o,"btnReverse",78,58,1,1);
+            putL(o,"btnLeft",12,78,1,1); putL(o,"btnRight",24,78,1,1); putL(o,"btnHand",90,54,1,1); putL(o,"btnHorn",78,40,1,1);
             return o;
         }catch(Exception e){ return new JSONObject(); }
     }
@@ -514,6 +571,24 @@ public class MainActivity extends Activity {
         if(layoutObj!=null) return layoutObj;
         try{ if(save.buttonLayoutJson!=null&&save.buttonLayoutJson.length()>2) layoutObj=new JSONObject(save.buttonLayoutJson); }catch(Exception ignored){}
         if(layoutObj==null) layoutObj=defaultLayout();
+        // 0.9.4 one-time layout refresh: pre-0.9.4 saved layouts have no
+        // crouch/prone/lean keys and the old default overlapped buttons
+        // (btnPhone under btnBag = "手机拿不出来"). If the saved layout is
+        // the old default (btnPhone at 58,26) replace it wholesale; custom
+        // layouts keep their positions and only gain the missing new keys.
+        try{
+            if(!layoutObj.has("btnCrouch")){
+                JSONObject def=defaultLayout();
+                JSONObject ph=layoutObj.optJSONObject("btnPhone");
+                boolean oldDefault = ph!=null && Math.abs(ph.optDouble("x")-58)<0.6 && Math.abs(ph.optDouble("y")-26)<0.6;
+                if(oldDefault){ layoutObj=def; }
+                else {
+                    java.util.Iterator<String> it=def.keys();
+                    while(it.hasNext()){ String k=it.next(); if(!layoutObj.has(k)) layoutObj.put(k,def.get(k)); }
+                }
+                save.buttonLayoutJson=layoutObj.toString(); save.save();
+            }
+        }catch(Exception ignored){}
         return layoutObj;
     }
     private void applyLayout(){
@@ -604,6 +679,9 @@ public class MainActivity extends Activity {
                         hudFps.setText(save.showFps?Math.round(s.optDouble("fps"))+" FPS":"");
                         updateControlVisibility();
                         minimap.invalidate();
+                        // 0.9.4: keep the big map live while open (0.9.3 froze it
+                        // on the snapshot from open time, hiding the new pin)
+                        if(mapScreen!=null&&mapScreen.getVisibility()==View.VISIBLE){ mapView.state=s; mapView.invalidate(); }
                     }
                 }catch(Exception ignored){}
             }
@@ -1022,6 +1100,7 @@ public class MainActivity extends Activity {
         final CheckBox fpCb=new CheckBox(this); fpCb.setText("第一人称（关=第三人称骨骼角色）"); fpCb.setTextColor(Color.WHITE); fpCb.setChecked(save.firstPerson); subBody.addView(fpCb);
         final CheckBox glassCb=new CheckBox(this); glassCb.setText("液态玻璃真模糊+折射（关=假玻璃省电）"); glassCb.setTextColor(Color.WHITE); glassCb.setChecked(save.glassBlur); subBody.addView(glassCb);
         final CheckBox npcCb=new CheckBox(this); npcCb.setText("行人/NPC（测试版默认关，测地图时关着更流畅）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.1
+        final CheckBox touchCb=new CheckBox(this); touchCb.setText("触控调试（显示指针ID/区域，截图反馈用）"); touchCb.setTextColor(Color.WHITE); touchCb.setChecked(save.touchDebug); subBody.addView(touchCb); // 0.9.4
         subBody.addView(rowText("更新服务器地址（version.json）"));
         final EditText urlEt=new EditText(this); urlEt.setText(save.updateUrl); urlEt.setTextColor(Color.WHITE); subBody.addView(urlEt);
         Button saveBtn=rowBtn("保存设置");
@@ -1030,6 +1109,7 @@ public class MainActivity extends Activity {
             save.firstPerson=fpCb.isChecked(); save.glassBlur=glassCb.isChecked();
             save.gyroSteer=gyroSteerCb.isChecked(); save.gyroInvert=gyroInvCb.isChecked();
             save.npcsEnabled=npcCb.isChecked(); // 0.9.1
+            save.touchDebug=touchCb.isChecked(); if(hudTouch!=null) hudTouch.setVisibility(save.touchDebug?View.VISIBLE:View.GONE); // 0.9.4
             String u=urlEt.getText().toString().trim(); if(u.length()>0) save.updateUrl=u;
             save.save(); pushSettingsToNative(); toast("设置已保存"); } });
         subBody.addView(saveBtn);
@@ -1073,6 +1153,8 @@ public class MainActivity extends Activity {
             sndGull=soundPool.load(writeWav("gull.wav",genGull()),1);
             sndStep=soundPool.load(writeWav("step.wav",genNoise(0.07,0.5,700)),1);
             sndDoor=soundPool.load(writeWav("door.wav",genThump()),1);
+            sndLand=soundPool.load(writeWav("land.wav",genThump()),1);   // 0.9.4 landing thump
+            sndSplash=soundPool.load(writeWav("splash.wav",genNoise(0.18,0.55,500)),1); // 0.9.4 shore splash
         }catch(Exception ignored){}
     }
     /** Looped filtered noise (seamless-ish: crossfaded ends). */
@@ -1196,7 +1278,7 @@ public class MainActivity extends Activity {
     private void put16(byte[] b,int o,int v){ b[o]=(byte)v; b[o+1]=(byte)(v>>8); }
     private void playSound(String s){
         if(soundPool==null) return;
-        int id=s.equals("shot")?sndShot:s.equals("horn")?sndHorn:s.equals("crash")?sndCrash:s.equals("swing")?sndSwing:s.equals("busted")?sndBusted:s.equals("gull")?sndGull:s.equals("door")?sndDoor:0;
+        int id=s.equals("shot")?sndShot:s.equals("horn")?sndHorn:s.equals("crash")?sndCrash:s.equals("swing")?sndSwing:s.equals("busted")?sndBusted:s.equals("gull")?sndGull:s.equals("door")?sndDoor:s.equals("land")?sndLand:s.equals("splash")?sndSplash:0;
         if(id!=0) soundPool.play(id,save.vol,save.vol,1,0,1.0f);
     }
 
@@ -1296,12 +1378,13 @@ public class MainActivity extends Activity {
     }
     // ---------- 0.9.3 phone: raise 3D phone -> NOVA OS apps UI ----------
     private boolean phoneRaised=false;
+    private long phoneDownT=0;
     private void onPhoneBtn(){
         if(!inGame) return;
         if(!phoneRaised){
             phoneRaised=true;
             NativeBridge.nativeSetPhoneOut(true);
-            toast("已掏出手机，再按一次打开 NOVA OS");
+            toast("已掏出手机，再按一次打开 NOVA OS（长按收起）");
         } else {
             showNovaPhone();
         }
@@ -1470,20 +1553,25 @@ public class MainActivity extends Activity {
         mapScreen=new FrameLayout(this); mapScreen.setBackgroundColor(Color.argb(230,8,12,10));
         mapView=new MapView(this);
         mapView.listener=new MapView.OnWaypoint(){ public void onWaypoint(float wx,float wz){
+            if(Float.isNaN(wx)){ // tap on existing pin = clear (0.9.4)
+                save.hasWaypoint=false; save.save(); NativeBridge.nativeSetWaypoint(0,0,false);
+                toast("航点已清除"); return;
+            }
             save.waypointX=wx; save.waypointZ=wz; save.hasWaypoint=true; save.save();
             NativeBridge.nativeSetWaypoint(wx,wz,true);
-            toast("航点已设：青色光柱 + 小地图标记");
+            toast("航点已设：跟着青色光柱和箭头走");
         }};
         mapScreen.addView(mapView,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL);
         Button clr=rowBtn("清除航点");
         clr.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
-            save.hasWaypoint=false; save.save(); NativeBridge.nativeSetWaypoint(0,0,false); mapView.invalidate(); toast("航点已清除"); } });
+            save.hasWaypoint=false; save.save(); NativeBridge.nativeSetWaypoint(0,0,false); mapView.wpSet=false; mapView.invalidate(); toast("航点已清除"); } });
         Button cls=rowBtn("关闭地图");
         cls.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
             mapScreen.setVisibility(View.GONE); paused=false; lowerPhone(); } });
         bar.addView(clr); bar.addView(cls);
-        mapScreen.addView(bar,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,20));
+        // 0.9.4: top-right corner so buttons never cover the map/pin (device screenshot)
+        mapScreen.addView(bar,lp(-2,-2,Gravity.TOP|Gravity.RIGHT,0,10,12,0));
         mapScreen.setVisibility(View.GONE);
         root.addView(mapScreen,new FrameLayout.LayoutParams(-1,-1));
     }
@@ -1492,6 +1580,7 @@ public class MainActivity extends Activity {
         paused=true;
         subScreen.setVisibility(View.GONE);
         mapView.state=lastState;
+        mapView.wpSet=save.hasWaypoint; mapView.wpWX=(float)save.waypointX; mapView.wpWZ=(float)save.waypointZ;
         mapScreen.setVisibility(View.VISIBLE);
         mapView.invalidate();
     }

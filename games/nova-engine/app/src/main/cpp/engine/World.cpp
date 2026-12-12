@@ -21,6 +21,8 @@ static int texForBox(Vec3 c, Vec3 s, float r, float g, float b){
 void World::box(Vec3 c, Vec3 s, float r, float g, float b, bool col) {
     StaticBox sb; sb.center=c; sb.size=s; sb.color[0]=r; sb.color[1]=g; sb.color[2]=b; sb.color[3]=1; sb.collider=col;
     sb.tex=texForBox(c,s,r,g,b); sb.uvScale=std::max(1.0f, std::max(s.x,s.z)*0.35f);
+    // 0.9.4 material by texture family: asphalt gets puddle spec, concrete/walls rough
+    if (sb.tex==1) sb.mat=3; else if (sb.tex==2||sb.tex==3||sb.tex==4||sb.tex==11) sb.mat=2;
     boxes.push_back(sb);
 }
 void World::boxR(Vec3 c, Vec3 s, float r, float g, float b, float rotX, float rotY, bool col) {
@@ -31,7 +33,7 @@ void World::boxR(Vec3 c, Vec3 s, float r, float g, float b, float rotX, float ro
 // 0.8: window glass that lights up warm at night (emissiveNight)
 static void winBox(World& w, Vec3 c, Vec3 s){
     StaticBox sb; sb.center=c; sb.size=s; sb.color[0]=0.16f; sb.color[1]=0.28f; sb.color[2]=0.42f; sb.color[3]=1;
-    sb.collider=false; sb.tex=0; sb.emissiveNight=0.95f;
+    sb.collider=false; sb.tex=0; sb.emissiveNight=0.95f; sb.mat=1; // 0.9.4 glass material
     w.boxes.push_back(sb);
 }
 void World::addLoot(float x,float z,const char* n,int v,float w,int gw,int gh,int r,const char* ic){
@@ -207,7 +209,7 @@ void World::build() {
     // colliders, no interiors) to be filled district-by-district in later versions.
     // Landmark-inspired shapes are original stylized interpretations, not copies.
     boxes.clear(); doors.clear(); vehicles.clear(); peds.clear(); loots.clear(); shops.clear(); lamps.clear(); trafficLights.clear();
-    gulls.clear(); tosses.clear();
+    gulls.clear(); tosses.clear(); props.clear(); particles.clear(); decals.clear();
     // 0.9.3: seagull flocks circling over Victoria Harbour (few, distance-culled in Renderer)
     { const float gc[5][4]={{-60,-120,70,30},{120,80,55,24},{-260,200,80,34},{240,-260,65,28},{0,0,90,38}};
       for(int i=0;i<10;i++){ Gull g; g.center={gc[i%5][0]+(i/5)*30.0f, 0, gc[i%5][1]+(i/5)*-40.0f};
@@ -221,9 +223,9 @@ void World::build() {
     box({0,-0.1f,1050}, {3000,0.2f,1100}, 0.16f,0.3f,0.14f, false);   // HK Island land z 500..1600
     box({0,-0.1f,-1050}, {3000,0.2f,1100}, 0.16f,0.3f,0.14f, false);  // Kowloon land z -1600..-500
     box({0,0.02f,0}, {3000,0.05f,1000}, 0.08f,0.32f,0.55f, false);    // Victoria Harbour
-    boxes.back().emissive=0.25f; boxes.back().tex=0;
+    boxes.back().emissive=0.25f; boxes.back().tex=0; boxes.back().mat=4; // 0.9.4 water material
     box({0,0.015f,1650}, {3000,0.03f,100}, 0.08f,0.32f,0.55f, false); // south sea
-    boxes.back().emissive=0.25f; boxes.back().tex=0;
+    boxes.back().emissive=0.25f; boxes.back().tex=0; boxes.back().mat=4;
     box({0,0.03f,1560}, {3000,0.06f,80}, 0.86f,0.76f,0.55f, false);   // south beach sand
     box({0,0.04f,1598}, {3000,0.02f,0.4f}, 0.95f,0.97f,1.0f, false);  // foam line
     boxes.back().emissive=0.2f; boxes.back().tex=0;
@@ -312,14 +314,14 @@ void World::build() {
         box({sx+1.5f,1.25f,-557.2f}, {0.1f,2.5f,0.1f}, 0.35f,0.35f,0.38f, false); }
     // ===== DETAILED DISTRICT: Central + Wan Chai (HK Island north shore) =====
     // IFC-inspired tapered tower (stylized, ~120m gameplay height, stacked shrinking tiers)
-    box({-120,20,580}, {26,40,26}, 0.55f,0.62f,0.7f);
-    box({-120,55,580}, {21,30,21}, 0.58f,0.65f,0.72f);
-    box({-120,82,580}, {16,24,16}, 0.6f,0.67f,0.74f);
-    box({-120,102,580}, {11,16,11}, 0.62f,0.69f,0.76f);
-    box({-120,114,580}, {6,8,6}, 0.65f,0.72f,0.78f);
+    box({-120,20,580}, {26,40,26}, 0.55f,0.62f,0.7f); boxes.back().mat=1; // 0.9.4 glass curtain
+    box({-120,55,580}, {21,30,21}, 0.58f,0.65f,0.72f); boxes.back().mat=1;
+    box({-120,82,580}, {16,24,16}, 0.6f,0.67f,0.74f); boxes.back().mat=1;
+    box({-120,102,580}, {11,16,11}, 0.62f,0.69f,0.76f); boxes.back().mat=1;
+    box({-120,114,580}, {6,8,6}, 0.65f,0.72f,0.78f); boxes.back().mat=1;
     boxes.back().emissiveNight=0.4f;
     // Bank-of-China-inspired triangular-braced tower (stylized: shaft + diagonal braces + pointed top)
-    box({80,45,590}, {18,90,18}, 0.6f,0.66f,0.72f);
+    box({80,45,590}, {18,90,18}, 0.6f,0.66f,0.72f); boxes.back().mat=1; // glass curtain
     for(int i=0;i<4;i++){ float y=12+i*22.0f;
         boxR({80,y,599.2f}, {20,2.2f,0.4f}, 0.3f,0.34f,0.4f, 0, 0); boxes.back().rotX=0.6f;
         boxR({80,y,580.8f}, {20,2.2f,0.4f}, 0.3f,0.34f,0.4f, 0, 0); boxes.back().rotX=-0.6f; }
@@ -341,8 +343,13 @@ void World::build() {
     box({-30,2.35f,562}, {5.6f,0.2f,3.6f}, 0.15f,0.15f,0.18f, false);
     sign(-30,1.7f,563.6f, 4.5f,1.1f, 7);
     // Peak Tram inclined track visual (from Central toward the Peak, decorative)
+    // 0.9.4 fix (device report "天上这些建模"): the track slabs floated in mid-air
+    // up to y=39 with nothing under them. Support pillars now run from the
+    // ground to every segment (visual only, no collider change).
     for(int i=0;i<10;i++){ float t=i/9.0f; float tx=-60+t*180.0f, tz=660+t*300.0f, ty=1.0f+t*38.0f;
-        box({tx,ty,tz}, {2.2f,0.25f,36}, 0.35f,0.3f,0.28f, false); boxes.back().rotX=0.12f; boxes.back().rotY=0.54f; }
+        box({tx,ty,tz}, {2.2f,0.25f,36}, 0.35f,0.3f,0.28f, false); boxes.back().rotX=0.12f; boxes.back().rotY=0.54f;
+        if (ty > 1.2f) box({tx,ty/2,tz}, {0.7f,ty,0.7f}, 0.42f,0.4f,0.38f, false); // support pillar
+    }
     box({30,20,810}, {2.6f,2.6f,6}, 0.75f,0.2f,0.15f, false); // tram car on the incline (decorative)
     // ===== DETAILED: Mong Kok (dense tong lau + gun shop + market) =====
     building(0,-860, 12,10, 7, 0.7f,0.6f,0.5f, true, "槍店");          // gun shop
@@ -492,12 +499,12 @@ void World::build() {
         Vehicle v; v.pos={x,0,z}; v.yaw=yaw; v.type=type; v.name=name; v.color[0]=r;v.color[1]=g;v.color[2]=b;v.color[3]=1; v.maxSpeed=ms; v.police=pol; v.traffic=traf; vehicles.push_back(v);
     };
     addCar(14,-535,1.57f,"sedan","轿车",0.8f,0.2f,0.15f,46);
-    addCar(-24,-535,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,46);
+    addCar(-24,-535,1.57f,"taxi","的士",0.78f,0.07f,0.07f,46);
     addCar(30,535,-1.57f,"suv","SUV",0.3f,0.3f,0.35f,42);
     addCar(-18,535,-1.57f,"pickup","皮卡",0.25f,0.45f,0.7f,40);
     addCar(10,-870,0,"moto","摩托车",0.85f,0.35f,0.1f,52);
     addCar(-580,-845,1.57f,"sedan","轿车",0.2f,0.6f,0.3f,46);
-    addCar(430,565,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,46);
+    addCar(430,565,1.57f,"taxi","的士",0.78f,0.07f,0.07f,46);
     addCar(112,-588,0.5f,"police","警车",0.9f,0.9f,0.95f,48,true);
     addCar(-60,-528,1.57f,"bus","双层巴士",0.85f,0.65f,0.15f,28);      // parked double-decker (TST)
     addCar(90,528,-1.57f,"bus","双层巴士",0.75f,0.2f,0.15f,28);       // parked double-decker (Central)
@@ -506,6 +513,9 @@ void World::build() {
     addCar(-300,-300,0,"ferry","渡轮",0.94f,0.94f,0.92f,8,false,true);    // harbour ferry (decorative route)
     addCar(3,-200,0,"sedan","轿车",0.6f,0.6f,0.65f,46,false,true);    // bridge traffic
     addCar(-3,240,3.14f,"sedan","轿车",0.25f,0.45f,0.7f,46,false,true);
+    addCar(3,-700,0,"taxi","的士",0.78f,0.07f,0.07f,46,false,true);   // 0.9.4 red HK taxi traffic (Nathan Rd)
+    addCar(-3,-1000,3.14159f,"taxi","的士",0.78f,0.07f,0.07f,46,false,true);
+    addCar(-400,548.5f,1.5708f,"bus","双层巴士",0.75f,0.2f,0.15f,28,false,true); // island shore bus traffic
     policeCar.pos={112,0,-588}; policeCar.yaw=0.5f; policeCar.police=true; policeCar.type="police"; policeCar.name="警车";
     policeCar.color[0]=0.9f;policeCar.color[1]=0.9f;policeCar.color[2]=0.95f;policeCar.color[3]=1; policeCar.maxSpeed=48;
     // ===== pedestrians (detailed districts only) =====
@@ -534,6 +544,109 @@ void World::build() {
     addLoot(60,-528,"現金",1800,0.5f,1,1,0,"💵");
     addLoot(-120,580,"顯卡",8000,1,1,1,3,"🎮");
     addLoot(80,590,"加密U盤",15000,0.3f,1,1,4,"💾");
+    // ===== 0.9.4 street-density pass (real HK street feel, all procedural) =====
+    // Reference: public street-scene knowledge of Nathan Road / Mong Kok /
+    // Central — continuous shopfront rows, perpendicular neon signboards,
+    // zebra crossings, bus stops. Streets feel enclosed, no open grass in
+    // city districts. Rows keep clear of existing shop doors/zones and the
+    // bridge corridor (|x|<10 at the waterfront roads).
+    {
+        const char* rowNames[6] = {"唐樓","茶餐廳","唐樓","電器行","唐樓","金舖"};
+        // Nathan Road axis (x=0): tong-lau rows both sides, TST -> Mong Kok
+        int ri=0;
+        for (float z=-575; z>=-745; z-=17, ri++) {
+            float h1=9+((ri*37)%7), h2=9+((ri*53)%8);
+            building(-16, z, 11, 12, h1, 0.7f,0.6f,0.5f, false, rowNames[ri%6]);
+            building( 16, z-8, 11, 12, h2, 0.66f,0.6f,0.55f, false, rowNames[(ri+3)%6]);
+            // classic HK perpendicular signboards over the pavement
+            sign(-9.2f, 5.2f, z, 1.1f, 3.4f, ri%16, 1.5708f);
+            sign( 9.2f, 5.6f, z-8, 1.1f, 3.4f, (ri+2)%16, 1.5708f);
+            sign(-10.4f, 3.4f, z, 6.5f, 1.4f, (ri+1)%16, 1.5708f); // shopfront band
+            sign( 10.4f, 3.4f, z-8, 6.5f, 1.4f, (ri+4)%16, 1.5708f);
+        }
+        // Mong Kok E-W street (z=-850): rows north+south of the road
+        for (float x=-135; x<=135; x+=18) {
+            if (std::abs(x)<14) continue; // keep gun-shop frontage clear
+            building(x, -872, 12, 11, 10+((int)(x*7)%6+6)%6, 0.68f,0.59f,0.5f, false, "唐樓");
+            building(x+8, -828, 12, 11, 10+((int)(x*11)%6+6)%6, 0.7f,0.62f,0.52f, false, "唐樓");
+            sign(x, 5.4f, -865.5f, 1.1f, 3.2f, ((int)x/18+16)%16, 0.0f);
+            sign(x+8, 5.4f, -834.5f, 1.1f, 3.2f, ((int)x/18+19)%16, 3.14159f);
+        }
+        // Central north-shore row (z=545 road, buildings at z~578)
+        for (float x=-170; x<=170; x+=19) {
+            if (std::abs(x)<12) continue; // keep convenience-store frontage clear
+            building(x, 578, 12, 11, 11+((int)(x*5)%7+7)%7, 0.66f,0.62f,0.6f, false, "寫字樓");
+            sign(x, 5.0f, 571.5f, 1.1f, 3.2f, ((int)x/19+16)%16, 3.14159f);
+        }
+        // zebra crossings (flat white stripes, no collider)
+        auto zebra=[&](float cx,float cz,bool alongX){
+            for (int i=-2;i<=2;i++){
+                if (alongX) box({cx+i*2.4f,0.06f,cz},{1.4f,0.02f,5.5f},0.92f,0.92f,0.9f,false);
+                else box({cx,0.06f,cz+i*2.4f},{5.5f,0.02f,1.4f},0.92f,0.92f,0.9f,false);
+            }
+        };
+        zebra(0,-545,true); zebra(0,545,true); zebra(0,-850,true); zebra(0,-700,false);
+        // bus stops: posts + roof + bench + sign pole (posts collide, rest visual)
+        auto busStop=[&](float x,float z,float rotY){
+            box({x-1.8f,1.3f,z},{0.15f,2.6f,0.15f},0.35f,0.37f,0.4f);
+            box({x+1.8f,1.3f,z},{0.15f,2.6f,0.15f},0.35f,0.37f,0.4f);
+            box({x,2.7f,z},{4.4f,0.12f,1.8f},0.2f,0.45f,0.3f,false);
+            box({x,0.55f,z},{3.6f,0.1f,0.5f},0.5f,0.38f,0.24f,false);
+            box({x+2.6f,1.5f,z},{0.1f,3.0f,0.1f},0.35f,0.37f,0.4f,false);
+            sign(x+2.6f,2.9f,z,1.2f,0.7f,7,rotY);
+        };
+        busStop(-11,-560,1.5708f); busStop(11,-620,1.5708f); busStop(-11,560,1.5708f); busStop(11,-838,0.0f);
+        // parked cars along Nathan Road + Central shore (clear of lanes/doors)
+        addCar(5.2f,-585,0,"sedan","轿车",0.3f,0.5f,0.8f,46);
+        addCar(-5.2f,-635,3.14159f,"taxi","的士",0.78f,0.07f,0.07f,46);
+        addCar(5.2f,-685,0,"suv","SUV",0.55f,0.55f,0.6f,42);
+        addCar(-60,540.5f,1.5708f,"sedan","轿车",0.7f,0.25f,0.2f,46);
+        addCar(120,540.5f,1.5708f,"pickup","皮卡",0.25f,0.45f,0.7f,40);
+        addCar(-45,-845.5f,1.5708f,"taxi","的士",0.78f,0.07f,0.07f,46);
+        // extra lamps on Nathan Road so the spawn street reads lit at night
+        for (float z=-570; z>=-740; z-=42) {
+            lamps.push_back({-8.5f,4.5f,z}); lamps.push_back({8.5f,4.5f,z-21});
+            box({-8.5f,2.2f,z},{0.18f,4.4f,0.18f},0.3f,0.3f,0.32f); box({-8.5f,4.5f,z},{0.5f,0.25f,0.5f},1.0f,0.95f,0.7f,false);
+            box({8.5f,2.2f,z-21},{0.18f,4.4f,0.18f},0.3f,0.3f,0.32f); box({8.5f,4.5f,z-21},{0.5f,0.25f,0.5f},1.0f,0.95f,0.7f,false);
+        }
+    }
+    // 0.9.4 sidewalk vending machines (glowing front) + road barriers
+    {
+        auto vending=[&](float x,float z,float rotY){
+            box({x,0.95f,z},{1.1f,1.9f,0.75f},0.75f,0.15f,0.15f); boxes.back().rotY=rotY;
+            box({x,1.05f,z},{0.85f,1.3f,0.78f},0.75f,0.9f,1.0f,false); boxes.back().rotY=rotY; boxes.back().emissive=0.85f; boxes.back().tex=0;
+        };
+        vending(-9,-588,1.5708f); vending(9,-660,1.5708f); vending(-9,-716,1.5708f);
+        vending(-60,-556,0); vending(120,-556,0); vending(-30,556,3.14159f); vending(60,-838,3.14159f); vending(-80,-838,3.14159f);
+        auto barrier=[&](float x,float z,float rotY){
+            box({x,0.5f,z},{2.2f,0.5f,0.35f},0.9f,0.45f,0.1f); boxes.back().rotY=rotY;
+            box({x,0.85f,z},{2.2f,0.18f,0.37f},0.95f,0.95f,0.92f,false); boxes.back().rotY=rotY;
+        };
+        barrier(12,-552,0); barrier(-12,-552,0); barrier(12,552,0); barrier(-12,552,0); barrier(18,-856,1.5708f); barrier(-18,-844,1.5708f);
+    }
+    // ===== 0.9.4 dynamic props (pushable street furniture) =====
+    // Crates near warehouses/shops, barrels at the factory/garage, cones along
+    // roads and the bridge, bins on the promenades. Spawned clear of doorways,
+    // shop zones and the bridge driving lane so they never block missions.
+    {
+        const float crateSpots[12][2] = {{-646,-884},{-642,-880},{-654,-886},{-588,-844},{-584,-840},
+            {-168,-604},{-172,-600},{-8,-846},{6,-846},{-90,-566},{96,-566},{-1142,-1304}};
+        for (auto& s : crateSpots) addProp(s[0], s[1], 0);
+        const float barrelSpots[10][2] = {{-662,-888},{-658,-892},{-666,-892},{-612,-842},{-616,-846},
+            {-206,-566},{-202,-562},{152,-604},{-1144,-1338},{-1140,-1334}};
+        for (auto& s : barrelSpots) addProp(s[0], s[1], 1);
+        for (float z = -420; z <= 420; z += 105) { addProp(-6.8f, z, 2); addProp(6.8f, z + 52, 2); } // bridge cones
+        const float coneSpots[10][2] = {{16,-540},{-28,-540},{34,540},{-22,540},{14,-866},{-16,-866},
+            {-574,-850},{-606,-850},{436,570},{112,-606}};
+        for (auto& s : coneSpots) addProp(s[0], s[1], 2);
+        const float binSpots[12][2] = {{-44,-526},{44,-526},{-44,526},{44,526},{-132,-526},{132,526},
+            {-60,-858},{60,-858},{-84,-574},{44,-594},{-28,624},{424,584}};
+        for (auto& s : binSpots) addProp(s[0], s[1], 3);
+        // a few beach props that can be knocked into the shallows (buoyancy demo)
+        addProp(-120, 1548, 1); addProp(140, 1552, 0); addProp(60, 1544, 2);
+        // pier-deck crates (can be pushed toward the water edge)
+        addProp(-306, -470, 0); addProp(-294, 470, 0);
+    }
     // outer boundary walls
     box({0,3,-1600}, {3000,6,2}, 0.4f,0.4f,0.42f);
     box({0,3,1700}, {3000,6,2}, 0.4f,0.4f,0.42f);
@@ -541,27 +654,147 @@ void World::build() {
     box({1500,3,50}, {2,6,3300}, 0.4f,0.4f,0.42f);
     drivingIdx=-1;
 }
+void World::addProp(float x, float z, int kind) {
+    Prop p; p.kind = kind; p.pos = {x, 0, z};
+    // Deterministic pseudo-variation from position (no RNG state to sync).
+    float h = std::fmod(std::abs(x * 0.37f + z * 0.73f), 1.0f);
+    p.yaw = h * 3.14f;
+    if (kind == 0) { p.half = {0.4f, 0.4f, 0.4f}; p.mass = 18 + h * 22; p.restitution = 0.25f;
+        p.color[0] = 0.62f; p.color[1] = 0.47f; p.color[2] = 0.28f; }              // wooden crate
+    else if (kind == 1) { p.half = {0.32f, 0.45f, 0.32f}; p.mass = 25; p.restitution = 0.35f;
+        p.color[0] = 0.25f; p.color[1] = 0.4f; p.color[2] = 0.7f; }                 // barrel
+    else if (kind == 2) { p.half = {0.22f, 0.35f, 0.22f}; p.mass = 3; p.restitution = 0.4f;
+        p.color[0] = 0.95f; p.color[1] = 0.45f; p.color[2] = 0.1f; }                // traffic cone
+    else { p.half = {0.35f, 0.5f, 0.35f}; p.mass = 12; p.restitution = 0.3f;
+        p.color[0] = 0.2f; p.color[1] = 0.45f; p.color[2] = 0.3f; }                 // bin
+    p.sleeping = true;
+    props.push_back(p);
+}
+void World::updateProps(float dt, const std::vector<AABB>& cols, Vec3 playerPos, Vec3 playerVel,
+                        const Vehicle* car) {
+    // 0.9.4 prop physics: gravity, ground/wall AABB resolve with restitution,
+    // ground friction, spin + tilt springs, water buoyancy, sleep. LOD: props
+    // farther than 80m from the player are skipped entirely (zero per-frame
+    // cost); the active set is capped by construction (~70 props in the world).
+    const float GRAV = -22.0f;
+    AABB playerBox = AABB::fromCenterHalf({playerPos.x, playerPos.y + 0.9f, playerPos.z}, {0.45f, 0.9f, 0.45f});
+    for (auto& p : props) {
+        float dx = p.pos.x - playerPos.x, dz = p.pos.z - playerPos.z;
+        if (dx * dx + dz * dz > 80.0f * 80.0f) continue; // physics LOD sleep
+        // --- interaction impulses (wake on contact) ---
+        if (!car && p.box().overlaps(playerBox)) {
+            float sp = std::sqrt(playerVel.x * playerVel.x + playerVel.z * playerVel.z);
+            if (sp > 0.4f) {
+                float push = sp * (18.0f / (p.mass + 10.0f));
+                p.vel.x += playerVel.x / sp * push * 2.2f;
+                p.vel.z += playerVel.z / sp * push * 2.2f;
+                p.yawVel += (playerVel.x * dz - playerVel.z * dx) * 0.35f;
+                p.tiltVX += playerVel.z * 0.22f; p.tiltVZ += -playerVel.x * 0.22f;
+                if (p.kind == 2 && sp > 3.0f) p.tipTarget = 1.35f; // cones tip over and stay down
+                p.sleeping = false; p.sleepT = 0;
+            }
+        }
+        if (car && p.box().overlaps(car->box())) {
+            float cs = car->vel.length();
+            if (cs > 0.5f) {
+                float f = (30.0f / (p.mass + 8.0f));
+                p.vel.x += car->vel.x * f; p.vel.z += car->vel.z * f;
+                p.vel.y += std::min(3.5f, cs * 0.18f);
+                p.yawVel += (car->vel.x * dz - car->vel.z * dx) * 0.5f;
+                p.tiltVX += car->vel.z * 0.4f; p.tiltVZ += -car->vel.x * 0.4f;
+                if (p.kind == 2) p.tipTarget = 1.35f;
+                p.sleeping = false; p.sleepT = 0;
+            }
+        }
+        if (p.sleeping) continue;
+        // --- integrate ---
+        p.inWater = inWaterRect(p.pos.x, p.pos.z) && p.pos.y < WATER_Y + 0.1f;
+        if (p.inWater) {
+            // Buoyancy: spring toward floating depth + heavy damping (bobbing).
+            float floatY = WATER_Y - p.half.y * 0.4f;
+            p.vel.y += ((floatY - p.pos.y) * 14.0f - p.vel.y * 3.5f) * dt;
+            p.vel.x *= std::exp(-2.2f * dt); p.vel.z *= std::exp(-2.2f * dt);
+        } else {
+            p.vel.y += GRAV * dt;
+            p.vel.y = std::max(p.vel.y, -30.0f);
+        }
+        p.pos += p.vel * dt;
+        p.yaw += p.yawVel * dt;
+        p.yawVel *= std::exp(-2.5f * dt);
+        // Tilt springs back upright (cones with tipTarget settle lying down).
+        float tipT = p.tipTarget;
+        p.tiltVX += ((tipT - p.tiltX) * 26.0f - p.tiltVX * 6.0f) * dt;
+        p.tiltVZ += ((0.0f - p.tiltZ) * 26.0f - p.tiltVZ * 6.0f) * dt;
+        p.tiltX += p.tiltVX * dt; p.tiltZ += p.tiltVZ * dt;
+        // --- ground (y=0 plane + solid tops under the prop) ---
+        float gy = 0.0f;
+        for (const auto& s : cols) {
+            if (p.pos.x < s.min.x - p.half.x || p.pos.x > s.max.x + p.half.x) continue;
+            if (p.pos.z < s.min.z - p.half.z || p.pos.z > s.max.z + p.half.z) continue;
+            if (s.max.y <= p.pos.y + 0.5f && s.max.y > gy) gy = s.max.y;
+        }
+        bool grounded = false;
+        if (p.pos.y <= gy) {
+            p.pos.y = gy; grounded = true;
+            if (p.vel.y < -0.9f) p.vel.y = -p.vel.y * p.restitution; // bounce
+            else p.vel.y = 0;
+            float fric = p.kind == 2 ? 3.5f : 5.0f; // cones slide a bit more
+            p.vel.x *= std::exp(-fric * dt); p.vel.z *= std::exp(-fric * dt);
+        }
+        // --- walls: axis push-out with restitution on the normal component ---
+        for (const auto& s : cols) {
+            if (!p.box().overlaps(s)) continue;
+            if (s.max.y <= p.pos.y + 0.05f) continue; // standing on it, handled above
+            float px1 = p.box().max.x - s.min.x, px2 = s.max.x - p.box().min.x;
+            float pz1 = p.box().max.z - s.min.z, pz2 = s.max.z - p.box().min.z;
+            float m = std::min(std::min(px1, px2), std::min(pz1, pz2));
+            if (m == px1) { p.pos.x -= px1; if (p.vel.x > 0) p.vel.x = -p.vel.x * p.restitution; }
+            else if (m == px2) { p.pos.x += px2; if (p.vel.x < 0) p.vel.x = -p.vel.x * p.restitution; }
+            else if (m == pz1) { p.pos.z -= pz1; if (p.vel.z > 0) p.vel.z = -p.vel.z * p.restitution; }
+            else { p.pos.z += pz2; if (p.vel.z < 0) p.vel.z = -p.vel.z * p.restitution; }
+            p.yawVel += 0.6f; // scrape spin
+        }
+        p.pos.x = clampf(p.pos.x, -1480, 1480); p.pos.z = clampf(p.pos.z, -1580, 1680);
+        // --- sleep when settled ---
+        float sp2 = p.vel.length();
+        if (grounded && sp2 < 0.12f && std::abs(p.yawVel) < 0.1f) {
+            p.sleepT += dt;
+            if (p.sleepT > 0.6f) { p.sleeping = true; p.vel = {}; p.yawVel = 0; }
+        } else p.sleepT = 0;
+    }
+}
 void World::update(float dt) {
     // 0.9.3: blood particles (gravity, short life) + decals (fade over ~20s)
+    // 0.9.4: casings/debris/splash share the pool; solid kinds bounce on ground.
     for (auto& pt : particles) {
         if (pt.life<=0) continue;
-        pt.life-=dt; pt.vel.y-=9.0f*dt; pt.pos+=pt.vel*dt;
-        if (pt.pos.y<0.05f) { pt.pos.y=0.05f; pt.vel={0,0,0}; }
+        pt.life-=dt; pt.vel.y-=9.0f*dt; pt.pos+=pt.vel*dt; pt.spin+=dt*9.0f;
+        if (pt.pos.y<0.05f) {
+            pt.pos.y=0.05f;
+            if (pt.kind==1 || pt.kind==2) { // casing / debris bounce + roll out
+                if (pt.vel.y < -0.6f) { pt.vel.y = -pt.vel.y * 0.45f; pt.vel.x *= 0.7f; pt.vel.z *= 0.7f; }
+                else { pt.vel = {}; pt.life = std::min(pt.life, 0.8f); }
+            } else pt.vel={0,0,0};
+        }
     }
     particles.erase(std::remove_if(particles.begin(),particles.end(),[](const Particle& q){ return q.life<=0; }),particles.end());
     for (auto& dc : decals) dc.life-=dt;
     decals.erase(std::remove_if(decals.begin(),decals.end(),[](const Decal& q){ return q.life<=0; }),decals.end());
     // 0.9.3: discarded items fly in an arc, land, and become pickup loot again
+    // 0.9.4: they bounce (restitution 0.35) and roll out before settling.
     for (auto& t : tosses) {
         if (!t.active) continue;
         t.vel.y -= 14.0f * dt;
         t.pos += t.vel * dt;
         t.spin += dt * 7.0f;
         if (t.pos.y <= 0.35f) {
-            t.active = false;
-            t.loot.pos = {t.pos.x, 0.6f, t.pos.z};
-            t.loot.taken = false;
-            loots.push_back(t.loot);
+            if (t.vel.y < -1.6f) { t.pos.y = 0.35f; t.vel.y = -t.vel.y * 0.35f; t.vel.x *= 0.65f; t.vel.z *= 0.65f; }
+            else {
+                t.active = false;
+                t.loot.pos = {t.pos.x, 0.6f, t.pos.z};
+                t.loot.taken = false;
+                loots.push_back(t.loot);
+            }
         }
     }
     // 0.8.1: substep door swing (<=1/60 chunks) so a frame spike can't snap a door
@@ -578,6 +811,15 @@ void World::update(float dt) {
         if(!v.traffic) continue;
         if((int)i==drivingIdx) continue;
         v.speed = v.type=="ferry"?8.0f:(v.type=="tram"?10.0f:12.0f);
+        // 0.9.4 timetable feel: trams dwell 3s at stops, ferry dwells 4s at piers
+        if (v.dwellT > 0) { v.dwellT -= dt; v.speed = 0; }
+        else if (v.type=="tram") {
+            static const float stops[4] = {-360,-120,120,360};
+            for (int si=0;si<4;si++) if (std::abs(v.pos.x-stops[si])<3.0f && v.lastStop!=si) { v.dwellT=3.0f; v.lastStop=si; v.speed=0; break; }
+            if (std::abs(v.pos.x)>500) v.lastStop=-1;
+        } else if (v.type=="ferry") {
+            if (std::abs(std::abs(v.pos.z)-460.0f)<4.0f && v.lastStop!= (v.pos.z>0?1:0)) { v.dwellT=4.0f; v.lastStop=(v.pos.z>0?1:0); v.speed=0; }
+        }
         v.pos.x += std::sin(v.yaw)*v.speed*dt;
         v.pos.z += std::cos(v.yaw)*v.speed*dt;
         // 0.9 route bounds per traffic type (tram: island shore; ferry: harbour crossing; cars: map)
@@ -637,28 +879,64 @@ int World::nearestShop(Vec3 p, float maxDist){
     }
     return best;
 }
-void Vehicle::drive(float throttle, float steer, float brake, bool handbrake, float dt) {
+void Vehicle::drive(float throttle, float steer, float brake, bool handbrake, float dt, float grip) {
     const float maxRev = -9.0f;
-    // 0.9.3 acceleration curve: strong low-end, tapering to zero at maxSpeed.
-    // Old model (speed += 9*dt; speed -= 0.6*speed*dt) equilibrated at 15 m/s
-    // (54 km/h) for EVERY vehicle — the reported "speed stops rising" bug.
-    float headroom = clampf(1.0f - speed / maxSpeed, 0.0f, 1.0f);
-    speed += throttle * 10.0f * headroom * dt;
-    speed -= speed * 0.02f * dt; // mild aero drag (equilibrium ~92-97% of maxSpeed, host-tested)
-    if (throttle == 0 && brake == 0) speed -= (speed > 0 ? 1.0f : (speed < 0 ? -1.0f : 0.0f)) * 0.6f * dt; // rolling resistance
-    // 0.9.3 reverse gear (GTA style): brake key brakes while moving forward;
-    // at standstill / crawling it becomes REVERSE (capped at maxRev -9 m/s).
-    // Old code had the sign wrong: brake at standstill accelerated FORWARD.
-    if (brake > 0) speed -= (speed > 0.3f ? 14.0f : 7.0f) * brake * dt;
-    if (handbrake) speed -= speed * 2.2f * dt;
-    speed = clampf(speed, maxRev, maxSpeed);
-    if (std::abs(speed) < 0.05f && throttle == 0) speed = 0;
+    grip = clampf(grip, 0.35f, 1.0f);
+    // 0.9.4: velocity-vector model. `speed` (the 0.9.3 scalar) is kept as the
+    // forward component so HUD/tests/reverse logic stay valid; vel carries the
+    // lateral drift component. Sync vel from speed when a caller (host test /
+    // traffic code) set speed directly with vel still zero.
+    Vec3 f = fwdVec(), r = rightVec();
+    float fwd = dot(vel, f), lat = dot(vel, r);
+    if (vel.length() < 0.001f && std::abs(speed) > 0.001f) { fwd = speed; lat = 0; }
+    // 0.9.3 acceleration curve kept (strong low-end, tapering at maxSpeed).
+    float headroom = clampf(1.0f - fwd / maxSpeed, 0.0f, 1.0f);
+    float accel = throttle * 10.0f * headroom;
+    fwd += accel * dt;
+    fwd -= fwd * 0.02f * dt; // mild aero drag (equilibrium ~92-97% of maxSpeed, host-tested)
+    if (throttle == 0 && brake == 0) fwd -= (fwd > 0 ? 1.0f : (fwd < 0 ? -1.0f : 0.0f)) * 0.6f * dt; // rolling resistance
+    // 0.9.3 reverse gear kept (brake at standstill = reverse, capped -9 m/s).
+    // 0.9.4: wet roads lengthen braking (grip scales brake force).
+    if (brake > 0) fwd -= (fwd > 0.3f ? 14.0f * grip : 7.0f) * brake * dt;
+    if (handbrake) fwd -= fwd * 2.2f * dt;
+    fwd = clampf(fwd, maxRev, maxSpeed);
+    if (std::abs(fwd) < 0.05f && throttle == 0 && brake == 0) fwd = 0;
+    // Tire grip: lateral velocity decays toward the heading at a rate set by
+    // grip; handbrake nearly kills lateral grip -> the car slides/drifts and
+    // extra yaw is fed in. Rain (grip<1) makes slides longer (documented).
+    float latGrip = handbrake ? 1.1f : 7.5f * grip;
+    lat *= std::exp(-latGrip * dt);
+    if (std::abs(lat) < 0.02f) lat = 0;
     steerVis = steer * 0.5f;
-    float turn = steer * clampf(speed / 6.0f, -1.0f, 1.0f) * (handbrake?1.8f:1.1f);
-    yaw += turn * dt;
-    pos.x += std::sin(yaw) * speed * dt;
-    pos.z += std::cos(yaw) * speed * dt;
-    wheelRot += speed * dt * 2.5f;
+    float turn = steer * clampf(fwd / 6.0f, -1.0f, 1.0f) * (handbrake ? 1.9f : 1.1f);
+    // Steering at speed also scrubs a little lateral velocity in (turn-in feel).
+    lat += -steer * clampf(std::abs(fwd) / 18.0f, 0.0f, 1.0f) * (handbrake ? 2.2f : 0.55f) * dt * 4.0f;
+    yawVel *= std::exp(-3.0f * dt); // collision spin decays (tires regain grip)
+    yaw += (turn + yawVel) * dt;
+    f = fwdVec(); r = rightVec();
+    vel = f * fwd + r * lat;
+    speed = fwd;
+    pos.x += vel.x * dt;
+    pos.z += vel.z * dt;
+    wheelRot += fwd * dt * 2.5f;
+    // Suspension (spring-damper): pitch from longitudinal accel (nose lifts on
+    // throttle, dives on brake), roll from steering load, bounce from ground
+    // height changes (curbs/steps sampled into groundY by Engine).
+    float longAccel = dt > 0 ? (fwd - prevFwd) / dt : 0;
+    prevFwd = fwd;
+    float pitchT = clampf(longAccel * 0.0045f, -0.07f, 0.07f);
+    float rollT = clampf(-steer * clampf(std::abs(fwd) / 22.0f, 0.0f, 1.0f) * 0.055f + lat * 0.004f, -0.09f, 0.09f);
+    auto spring = [&](float& x, float& v, float target, float k, float c) {
+        v += ((target - x) * k - v * c) * dt; x += v * dt;
+    };
+    spring(suspPitch, suspPitchV, pitchT, 55.0f, 9.0f);
+    spring(suspRoll, suspRollV, rollT, 55.0f, 9.0f);
+    // Vertical: body follows groundY with a soft spring; sudden ground steps
+    // (curb up/down) overshoot -> visible bounce. pos.y is the body offset.
+    float yT = groundY;
+    suspYV += ((yT - suspY) * 70.0f - suspYV * 11.0f) * dt;
+    suspY += suspYV * dt;
+    pos.y = suspY;
     pos.x = clampf(pos.x, -1480, 1480); pos.z = clampf(pos.z, -1580, 1680); // 0.9 HK map bounds
 }
 }
