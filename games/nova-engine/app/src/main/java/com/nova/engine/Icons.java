@@ -274,4 +274,107 @@ public class Icons {
             }
         }});
     }
+
+    // ---------------- 0.9.9 HUD button icons (no text labels on buttons) ----------------
+    // Original geometric icons, drawn in the same 100x100 design space.
+    public static Bitmap button(final String key, int size){
+        return make("b:"+key, size, new Drawer(){ public void draw(Canvas c, Paint p){
+            int W=Color.WHITE;
+            if(key.equals("fire")){ // crosshair
+                p.setStyle(Paint.Style.STROKE); p.setColor(Color.rgb(255,90,90)); p.setStrokeWidth(7);
+                c.drawCircle(50,50,30,p); p.setStyle(Paint.Style.FILL);
+                line(c,p,Color.rgb(255,90,90),50,6,50,26,7); line(c,p,Color.rgb(255,90,90),50,74,50,94,7);
+                line(c,p,Color.rgb(255,90,90),6,50,26,50,7); line(c,p,Color.rgb(255,90,90),74,50,94,50,7);
+                circ(c,p,Color.rgb(255,90,90),50,50,5);
+            } else if(key.equals("ads")){ // scope
+                p.setStyle(Paint.Style.STROKE); p.setColor(CYAN); p.setStrokeWidth(6);
+                c.drawCircle(50,50,34,p); p.setStyle(Paint.Style.FILL);
+                line(c,p,CYAN,50,16,50,84,4); line(c,p,CYAN,16,50,84,50,4);
+                circ(c,p,CYAN,50,50,4);
+            } else if(key.equals("jump")){ // up arrow over ground line
+                poly(c,p,Color.rgb(120,255,150), new float[]{50,12, 78,48, 60,48, 60,78, 40,78, 40,48, 22,48});
+                line(c,p,W,18,90,82,90,7);
+            } else if(key.equals("door")){
+                rrect(c,p,WOOD, 26,10, 48,80, 4);
+                rect(c,p,Color.rgb(190,130,80), 34,20, 32,26);
+                circ(c,p,GOLD, 66,52, 5);
+            } else if(key.equals("car")){
+                c.drawBitmap(menu("car",100),0,0,p);
+            } else if(key.equals("loot")){ // crate
+                rrect(c,p,ORANGE, 16,28, 68,52, 5);
+                line(c,p,Color.rgb(160,90,30),16,44,84,44,6);
+                line(c,p,Color.rgb(160,90,30),50,28,50,80,6);
+                rect(c,p,GOLD, 42,48, 16,12);
+            } else if(key.equals("reload")){ // circular arrow
+                p.setStyle(Paint.Style.STROKE); p.setColor(W); p.setStrokeWidth(9); p.setStrokeCap(Paint.Cap.ROUND);
+                c.drawArc(new RectF(18,18,82,82), -30, 270, false, p);
+                poly(c,p,W, new float[]{86,12, 62,26, 92,34});
+                p.setStyle(Paint.Style.FILL);
+            } else if(key.equals("swap")){ // two opposing arrows
+                line(c,p,CYAN,20,36,72,36,8); poly(c,p,CYAN, new float[]{72,24, 88,36, 72,48});
+                line(c,p,PINK,80,64,28,64,8); poly(c,p,PINK, new float[]{28,52, 12,64, 28,76});
+            } else if(key.equals("med")){ // cross
+                rect(c,p,Color.rgb(255,80,80), 40,16, 20,68);
+                rect(c,p,Color.rgb(255,80,80), 16,40, 68,20);
+            } else if(key.equals("view")){ // eye
+                Path e=new Path(); e.moveTo(8,50); e.cubicTo(28,22, 72,22, 92,50); e.cubicTo(72,78, 28,78, 8,50); e.close();
+                p.setStyle(Paint.Style.FILL); p.setColor(W); c.drawPath(e,p);
+                circ(c,p,CYAN,50,50,13); circ(c,p,BODY,50,50,6);
+            } else if(key.equals("crouch")){ // down arrow
+                poly(c,p,Color.rgb(120,200,255), new float[]{50,88, 22,52, 40,52, 40,22, 60,22, 60,52, 78,52});
+                line(c,p,W,18,12,82,12,7);
+            } else if(key.equals("bag")){ // backpack
+                rrect(c,p,Color.rgb(90,140,255), 24,26, 52,58, 10);
+                rrect(c,p,Color.rgb(60,100,200), 36,12, 28,18, 8);
+                rrect(c,p,Color.rgb(160,200,255), 36,48, 28,24, 5);
+            } else if(key.equals("place")){ // cube + plus
+                poly(c,p,Color.rgb(120,220,120), new float[]{50,14, 82,32, 50,50, 18,32});
+                poly(c,p,Color.rgb(70,170,80), new float[]{18,32, 50,50, 50,84, 18,66});
+                poly(c,p,Color.rgb(95,195,100), new float[]{82,32, 50,50, 50,84, 82,66});
+                rect(c,p,W, 72,62, 8,24); rect(c,p,W, 64,70, 24,8);
+            } else if(key.equals("dig")){ // pickaxe
+                line(c,p,WOOD,30,78,66,34,9);
+                Path pk=new Path(); pk.moveTo(24,30); pk.cubicTo(50,10, 78,16, 90,36); pk.cubicTo(74,30, 46,32, 24,44); pk.close();
+                p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(200,210,220)); c.drawPath(pk,p);
+            } else if(key.equals("pause")){
+                rect(c,p,W, 28,18, 16,64); rect(c,p,W, 56,18, 16,64);
+            } else if(key.equals("settings")){
+                c.drawBitmap(menu("settings",100),0,0,p);
+            } else if(key.equals("horn")){ // speaker + waves
+                poly(c,p,GOLD, new float[]{16,40, 34,40, 56,22, 56,78, 34,60, 16,60});
+                p.setStyle(Paint.Style.STROKE); p.setColor(GOLD); p.setStrokeWidth(6); p.setStrokeCap(Paint.Cap.ROUND);
+                c.drawArc(new RectF(52,30,84,70), -50, 100, false, p);
+                c.drawArc(new RectF(58,22,94,78), -50, 100, false, p);
+                p.setStyle(Paint.Style.FILL);
+            } else if(key.equals("gas")){ // pedal up arrow
+                poly(c,p,Color.rgb(120,255,150), new float[]{50,10, 80,44, 62,44, 62,74, 38,74, 38,44, 20,44});
+                rrect(c,p,Color.rgb(60,180,90), 30,80, 40,10, 4);
+            } else if(key.equals("brake")){ // octagon
+                float[] pts=new float[16];
+                for(int i=0;i<8;i++){ double a=Math.PI/8+i*Math.PI/4; pts[i*2]=50+(float)Math.cos(a)*38; pts[i*2+1]=50+(float)Math.sin(a)*38; }
+                poly(c,p,Color.rgb(230,60,60), pts);
+                rect(c,p,W, 30,44, 40,12);
+            } else if(key.equals("reverse")){ // down arrow (reverse)
+                poly(c,p,ORANGE, new float[]{50,90, 20,56, 38,56, 38,26, 62,26, 62,56, 80,56});
+                rrect(c,p,Color.rgb(200,110,40), 30,12, 40,10, 4);
+            } else if(key.equals("left")){
+                poly(c,p,W, new float[]{70,16, 28,50, 70,84});
+            } else if(key.equals("right")){
+                poly(c,p,W, new float[]{30,16, 72,50, 30,84});
+            } else if(key.equals("hand")){ // handbrake: P in circle
+                p.setStyle(Paint.Style.STROKE); p.setColor(W); p.setStrokeWidth(7);
+                c.drawCircle(50,50,36,p); p.setStyle(Paint.Style.FILL);
+                p.setColor(W); p.setTextSize(52); p.setTextAlign(Paint.Align.CENTER);
+                p.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                c.drawText("P",50,68,p);
+            } else if(key.equals("flyup")){
+                poly(c,p,CYAN, new float[]{50,8, 76,40, 58,40, 58,64, 42,64, 42,40, 24,40});
+                line(c,p,CYAN,26,80,74,80,6); line(c,p,CYAN,34,92,66,92,6);
+            } else if(key.equals("flydown")){
+                poly(c,p,CYAN, new float[]{50,92, 24,60, 42,60, 42,36, 58,36, 58,60, 76,60});
+                line(c,p,CYAN,26,20,74,20,6); line(c,p,CYAN,34,8,66,8,6);
+            } else {
+                circ(c,p,CYAN, 50,50, 30);
+            }
+        }});}
 }

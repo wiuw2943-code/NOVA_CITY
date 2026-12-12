@@ -1,1 +1,1 @@
-{"apkUrl": "https://example.com/nova/NOVA_ENGINE_0.9.8-debug.apk", "changelog": "CGTE Engine 0.9.8：新地图「中央对掏场」——删掉大部分房子，中间一栋楼两边对打，简单小屋作掩体，蓝衣靶子人默认开；修走路自动抬头和边走边转视角；买枪进仓库、仓库里手动装备；圆角收敛保留方块感；联机接口预留（暂未开放，不联网）。覆盖安装存档自动保留。", "version": "0.9.8", "versionCode": 18}
+{"apkUrl": "https://example.com/nova/NOVA_ENGINE_0.9.9-debug.apk", "changelog": "CGTE Engine 0.9.9：游戏转向我的世界方向——平地测试世界（默认）、方块合成/熔炉/附魔、创造/生存模式、物品栏、工具与矿石、动物与夜晚怪物、局域网联机、glTF模型（素材加密）、方块人物；取消金钱/商店/手机/地图，按钮改方形图标。覆盖安装存档自动保留。", "version": "0.9.9", "versionCode": 19}

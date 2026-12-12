@@ -25,8 +25,10 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=18;
+    public int saveVersion=19;
     public boolean touchDebug=false; // 0.9.4: on-screen touch pointer debug readout
+    // 0.9.9: glTF 2.0 models (demo rifle + CC0 gun viewmodels), default ON
+    public boolean gltfTest=true;
     // 0.9.6 CGTE engine demos (dormant modules; absent in old saves -> all off)
     public boolean demoTerrain=false, demoVoxel=false, chunkDebug=false;
     // 0.9.3: big-map waypoint (absent in old saves -> no waypoint)
@@ -67,6 +69,14 @@ public class SaveManager {
     public float adminWalk=1f, adminSprint=1f, adminScale=1f, adminFlySpeed=12f, adminJump=1f, adminGrav=1f;
     public boolean adminFly=false, adminGod=false, adminInfAmmo=false, adminWindow=false;
     public String updateUrl="https://example.com/nova/version.json";
+    // 0.9.9 Minecraft pivot (absent in old saves -> defaults below)
+    public int worldMode=1;   // 0 中央对掏场 arena, 1 平地测试 flat (0.9.9 default entry)
+    public int gameMode=0;    // 0 生存 survival (default), 1 创造 creative
+    public int xp=0;
+    public int[] blockInv=new int[64], chestInv=new int[64], toolDur=new int[64];
+    public String enchJson="[]"; // [[type,level],...] by item id, native-owned format
+    public double bedX=0, bedZ=0; public boolean hasBed=false;
+    public String playerName="玩家"; // LAN display name
     public String buttonLayoutJson=""; // serialized layout, "" = default
 
     private final File file;
@@ -109,10 +119,17 @@ public class SaveManager {
             se.put("npcsEnabled",npcsEnabled); // 0.9.1
             se.put("touchDebug",touchDebug); // 0.9.4
             se.put("demoTerrain",demoTerrain); se.put("demoVoxel",demoVoxel); se.put("chunkDebug",chunkDebug); // 0.9.6 CGTE demos
+            se.put("gltfTest",gltfTest); // 0.9.9 glTF models
             se.put("adminWalk",adminWalk); se.put("adminSprint",adminSprint); se.put("adminScale",adminScale);
             se.put("adminFlySpeed",adminFlySpeed); se.put("adminJump",adminJump); se.put("adminGrav",adminGrav);
             se.put("adminFly",adminFly); se.put("adminGod",adminGod); se.put("adminInfAmmo",adminInfAmmo); se.put("adminWindow",adminWindow);
             o.put("settings",se);
+            // 0.9.9 Minecraft pivot fields (root level; native parses by key name)
+            o.put("worldMode",worldMode); o.put("gameMode",gameMode); o.put("xp",xp);
+            o.put("blockInv",new JSONArray(blockInv)); o.put("chestInv",new JSONArray(chestInv)); o.put("toolDur",new JSONArray(toolDur));
+            try{ o.put("ench",new JSONArray(enchJson)); }catch(Exception e2){ o.put("ench",new JSONArray()); }
+            if(hasBed){ o.put("bedX",bedX); o.put("bedZ",bedZ); }
+            o.put("playerName",playerName);
             FileOutputStream fos=new FileOutputStream(file); fos.write(o.toString().getBytes("UTF-8")); fos.close();
         }catch(Exception ignored){}
     }
@@ -169,6 +186,7 @@ public class SaveManager {
                 npcsEnabled=se.optBoolean("npcsEnabled",npcsEnabled); // 0.9.1, absent in old saves -> stays false
                 touchDebug=se.optBoolean("touchDebug",touchDebug); // 0.9.4, absent -> false
                 demoTerrain=se.optBoolean("demoTerrain",demoTerrain); demoVoxel=se.optBoolean("demoVoxel",demoVoxel); chunkDebug=se.optBoolean("chunkDebug",chunkDebug); // 0.9.6, absent -> off
+                gltfTest=se.optBoolean("gltfTest",gltfTest); // 0.9.9, absent -> on (default)
                 adminWalk=(float)se.optDouble("adminWalk",adminWalk); adminSprint=(float)se.optDouble("adminSprint",adminSprint);
                 adminScale=(float)se.optDouble("adminScale",adminScale); adminFlySpeed=(float)se.optDouble("adminFlySpeed",adminFlySpeed);
                 adminJump=(float)se.optDouble("adminJump",adminJump); adminGrav=(float)se.optDouble("adminGrav",adminGrav);
@@ -207,7 +225,18 @@ public class SaveManager {
             // defaults to the loadout preset ("" = preset). Currency,
             // warehouse, owned weapons, meds, settings and layout preserved.
             if(incomingVersion<18){ playerX=0; playerZ=-42; hasPos=true; npcsEnabled=true; }
-            saveVersion=18;
+            // 0.9.9 migration (18 -> 19): glTF models on by default (gltfTest
+            // absent in old saves -> true). Minecraft pivot: worldMode defaults
+            // to flat test world (1), gameMode to survival (0); currency/shop/
+            // phone fields in old saves are simply ignored (kept in file, unused).
+            worldMode=o.optInt("worldMode",worldMode); gameMode=o.optInt("gameMode",gameMode);
+            xp=o.optInt("xp",xp); playerName=o.optString("playerName",playerName);
+            JSONArray bi=o.optJSONArray("blockInv"); if(bi!=null) for(int i=0;i<Math.min(64,bi.length());i++) blockInv[i]=bi.optInt(i,0);
+            JSONArray ci=o.optJSONArray("chestInv"); if(ci!=null) for(int i=0;i<Math.min(64,ci.length());i++) chestInv[i]=ci.optInt(i,0);
+            JSONArray td=o.optJSONArray("toolDur"); if(td!=null) for(int i=0;i<Math.min(64,td.length());i++) toolDur[i]=td.optInt(i,0);
+            JSONArray en=o.optJSONArray("ench"); if(en!=null) enchJson=en.toString();
+            if(o.has("bedX")){ bedX=o.optDouble("bedX",0); bedZ=o.optDouble("bedZ",0); hasBed=true; }
+            saveVersion=19;
             return true;
         }catch(Exception e){ return false; }
     }

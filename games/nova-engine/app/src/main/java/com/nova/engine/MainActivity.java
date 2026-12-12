@@ -53,7 +53,7 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.8"; public static final int VERSION_CODE=18;
+    public static final String VERSION="0.9.9"; public static final int VERSION_CODE=19;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
@@ -69,7 +69,11 @@ public class MainActivity extends Activity {
     private int strEngine=0,strRoad=0,strWind=0,strCity=0,strSea=0,strRain=0; private long nextThunderMs=0; private float lastCrashVol=0.6f;
     private float lastJointZ=0; private long lastStepMs=0;
     private ProgressBar loadBar;
-    private MinimapView minimap;
+    private MinimapView minimap; // 0.9.9: minimap removed from HUD (kept dormant)
+    private LinearLayout hotbar; private Button[] hotSlots=new Button[9]; // 0.9.9 Minecraft-style hotbar
+    private static final int[] HOT_IDS={1,2,3,4,7,6,8,12,9};
+    private static final String[] HOT_NAMES={"草","泥土","石头","原木","木板","沙子","玻璃","圆石","砖块"};
+    private long lastDigToastMs=0;
     private JoystickView joystick;
     private final Map<String,Button> touchBtns=new HashMap<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
@@ -210,6 +214,8 @@ public class MainActivity extends Activity {
         try{ NativeBridge.nativeSetSafeMode(safeMode); }catch(Throwable ignored){}
         try{ NativeBridge.nativeSetNpcsEnabled(save.npcsEnabled); }catch(Throwable ignored){}
         try{ NativeBridge.nativeSetDemoMode(save.demoTerrain?1:(save.demoVoxel?2:0), save.chunkDebug); }catch(Throwable ignored){} // 0.9.6 CGTE demos
+        try{ NativeBridge.nativeSetGltfEnabled(save.gltfTest); }catch(Throwable ignored){} // 0.9.9 glTF models
+        try{ NativeBridge.nativeSetWorldMode(save.worldMode); NativeBridge.nativeSetGameMode(save.gameMode); }catch(Throwable ignored){} // 0.9.9 modes
         try{ NativeBridge.nativeSetAdmin(save.adminWalk,save.adminSprint,save.adminScale,save.adminFly,save.adminFlySpeed,save.adminJump,save.adminGrav,save.adminGod,save.adminInfAmmo); }catch(Throwable ignored){} // 0.9.8 admin
         NativeBridge.nativeSetSettingsEx(save.sens, save.sensAds, save.gyroSens, save.gyroSensAds,
             save.joySens, save.joyDeadzone, hasGyro?save.gyroMode:0, save.gyroSteer, save.gyroInvert,
@@ -221,6 +227,50 @@ public class MainActivity extends Activity {
         try{ NativeBridge.nativeApplySave(save.exportText()); }catch(Throwable ignored){}
         try{ NativeBridge.nativeSetWaypoint((float)save.waypointX,(float)save.waypointZ,save.hasWaypoint); }catch(Throwable ignored){}
         pushSettingsToNative();
+    }
+    /** 0.9.9: load glTF models from APK assets/models/. Files are grouped by
+     *  stem: <name>.glb|.gltf (+ .cga encrypted variant) is the main file,
+     *  <name>.bin / <name>.png / <name>.jpg are aux files. Decryption of .cga
+     *  happens in native code (AssetCrypt.h); failures are logged and ignored
+     *  (procedural fallback). */
+    private void loadGltfAssets(){
+        if(!NativeBridge.LOADED) return;
+        try{
+            android.content.res.AssetManager am=getAssets();
+            String[] files=am.list("models");
+            if(files==null) return;
+            java.util.Map<String,String> mains=new java.util.HashMap<String,String>();
+            java.util.Map<String,java.util.List<String>> auxs=new java.util.HashMap<String,java.util.List<String>>();
+            for(String f: files){
+                String lf=f.toLowerCase();
+                String stem=f;
+                boolean enc=lf.endsWith(".cga");
+                if(enc) stem=f.substring(0,f.length()-4);
+                int dot=stem.lastIndexOf('.'); if(dot<=0) continue;
+                String base=stem.substring(0,dot), ext=stem.substring(dot+1).toLowerCase();
+                if(ext.equals("glb")||ext.equals("gltf")) mains.put(base,f);
+                else { if(!auxs.containsKey(base)) auxs.put(base,new java.util.ArrayList<String>()); auxs.get(base).add(f); }
+            }
+            for(java.util.Map.Entry<String,String> e: mains.entrySet()){
+                String base=e.getKey();
+                byte[] main=readAsset(am,"models/"+e.getValue());
+                if(main==null) continue;
+                java.util.List<String> al=auxs.get(base);
+                String[] anames=new String[al==null?0:al.size()]; byte[][] adata=new byte[anames.length][];
+                for(int i=0;i<anames.length;i++){
+                    String af=al.get(i);
+                    anames[i]=af.endsWith(".cga")?af.substring(0,af.length()-4):af; // native aux lookup uses plain names
+                    adata[i]=readAsset(am,"models/"+af);
+                }
+                boolean ok=NativeBridge.nativeLoadGltf(base,main,anames,adata);
+                android.util.Log.i("NOVA_ENGINE","glTF "+base+" load="+(ok?"ok":"FAILED (procedural fallback)"));
+            }
+        }catch(Throwable t){ android.util.Log.e("NOVA_ENGINE","loadGltfAssets failed",t); }
+    }
+    private byte[] readAsset(android.content.res.AssetManager am,String path){
+        try{ java.io.InputStream in=am.open(path); java.io.ByteArrayOutputStream bo=new java.io.ByteArrayOutputStream();
+            byte[] buf=new byte[65536]; int n; while((n=in.read(buf))>0) bo.write(buf,0,n); in.close(); return bo.toByteArray();
+        }catch(Exception e){ return null; }
     }
     /** Merge native gameplay export (currency/kills/bag/missions) into Java save. */
     private void pullNativeToSave(){
@@ -237,6 +287,14 @@ public class MainActivity extends Activity {
             save.activeMission=o.optString("activeMission",save.activeMission);
             JSONArray cm=o.optJSONArray("completedMissions");
             if(cm!=null){ save.completedMissions.clear(); for(int i=0;i<cm.length();i++) save.completedMissions.add(cm.getString(i)); }
+            // 0.9.9 Minecraft pivot: merge native-owned inventory/XP/enchants
+            save.worldMode=o.optInt("worldMode",save.worldMode); save.gameMode=o.optInt("gameMode",save.gameMode);
+            save.xp=o.optInt("xp",save.xp);
+            JSONArray bi=o.optJSONArray("blockInv"); if(bi!=null) for(int i=0;i<Math.min(64,bi.length());i++) save.blockInv[i]=bi.optInt(i,0);
+            JSONArray ci=o.optJSONArray("chestInv"); if(ci!=null) for(int i=0;i<Math.min(64,ci.length());i++) save.chestInv[i]=ci.optInt(i,0);
+            JSONArray td=o.optJSONArray("toolDur"); if(td!=null) for(int i=0;i<Math.min(64,td.length());i++) save.toolDur[i]=td.optInt(i,0);
+            JSONArray en=o.optJSONArray("ench"); if(en!=null) save.enchJson=en.toString();
+            if(o.has("bedX")){ save.bedX=o.optDouble("bedX",0); save.bedZ=o.optDouble("bedZ",0); save.hasBed=true; }
             JSONArray bag=o.optJSONArray("bagItems");
             if(bag!=null) for(int i=0;i<bag.length();i++){
                 SaveManager.Item it=SaveManager.Item.fromJson(bag.getJSONObject(i));
@@ -284,6 +342,7 @@ public class MainActivity extends Activity {
                     boolean ok=NativeBridge.nativeInit(w>0?w:2340,h>0?h:1080);
                     android.util.Log.i("NOVA_ENGINE","nativeInit ok="+ok);
                     pushSaveToNative();
+                    loadGltfAssets(); // 0.9.9: glTF models from assets/models (encrypted .cga or plain)
                     lastFrameNs=System.nanoTime();
                 }catch(Throwable t){ android.util.Log.e("NOVA_ENGINE","onSurfaceCreated failed",t); }
             }
@@ -374,6 +433,10 @@ public class MainActivity extends Activity {
         if(adminBubble!=null&&adminBubble.getVisibility()==View.VISIBLE){
             adminBubble.getLocationOnScreen(loc);
             if(sx>=loc[0]&&sx<=loc[0]+adminBubble.getWidth()&&sy>=loc[1]&&sy<=loc[1]+adminBubble.getHeight()) return true;
+        }
+        if(hotbar!=null&&hotbar.getVisibility()==View.VISIBLE){
+            hotbar.getLocationOnScreen(loc);
+            if(sx>=loc[0]&&sx<=loc[0]+hotbar.getWidth()&&sy>=loc[1]&&sy<=loc[1]+hotbar.getHeight()) return true;
         }
         if(adminPanel!=null&&adminPanel.getVisibility()==View.VISIBLE){
             adminPanel.getLocationOnScreen(loc);
@@ -483,15 +546,14 @@ public class MainActivity extends Activity {
     }
     private void buildHud(){
         hud=new FrameLayout(this); hud.setVisibility(View.GONE);
-        minimap=new MinimapView(this);
-        hud.addView(minimap,lp(220,220,Gravity.TOP|Gravity.LEFT,14,14,0,0));
+        // 0.9.9: minimap + big map removed (more view area). MinimapView class kept dormant.
         hudHp=mkText("",13,Color.WHITE); hudHp.setBackground(glass(60,100)); hudHp.setPadding(14,8,14,8);
         iconLeft(hudHp,Icons.status("heart",36),8);
         hud.addView(hudHp,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,190));
         hudInfo=mkText("",13,Color.WHITE); hudInfo.setBackground(glass(60,100)); hudInfo.setPadding(14,8,14,8);
         hud.addView(hudInfo,lp(-2,-2,Gravity.TOP|Gravity.RIGHT,0,14,14,0));
         hudWeapon=mkText("",14,Color.rgb(255,233,168)); hudWeapon.setBackground(glass(60,100)); hudWeapon.setPadding(16,8,16,8); hudWeapon.setGravity(Gravity.CENTER);
-        hud.addView(hudWeapon,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,14));
+        hud.addView(hudWeapon,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,64)); // 0.9.9 above hotbar
         hudPrompt=mkText("",14,Color.WHITE); hudPrompt.setBackground(glass(70,120)); hudPrompt.setPadding(16,8,16,8);
         hud.addView(hudPrompt,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,120));
         hudMission=mkText("",13,Color.rgb(255,233,168)); hudMission.setBackground(glass(60,100)); hudMission.setPadding(14,8,14,8);
@@ -510,71 +572,80 @@ public class MainActivity extends Activity {
         hudClock=mkText("",13,Color.WHITE); hudClock.setBackground(glass(60,100)); hudClock.setPadding(12,6,12,6);
         // 0.9.5: clock moved under the minimap (was top-centre at y=58, where
         // it overlapped the 暂停/背包 buttons in the device screenshot).
-        hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,238,0,0));
+        hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,14,0,0));
         hudScore=mkText("",14,Color.WHITE); hudScore.setBackground(glass(60,100)); hudScore.setPadding(14,8,14,8);
         hud.addView(hudScore,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,88,0,0)); // 0.9.8 arena score
         hudWp=mkText("",13,Color.rgb(120,230,255)); hudWp.setBackground(glass(60,100)); hudWp.setPadding(12,6,12,6);
         hudWp.setVisibility(View.GONE);
-        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,276,0,0)); // under minimap+clock, away from top-centre buttons
-        minimap.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showBigMap(); } }); // 0.9.3 tap minimap = big map
+        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.LEFT,14,52,0,0));
         hudFps=mkText("",12,Color.rgb(160,255,160));
-        hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,16,0,0));
+        hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,150,16,0,0));
         hudTouch=mkText("",12,Color.rgb(255,255,160)); hudTouch.setBackground(glass(80,140)); hudTouch.setPadding(10,6,10,6);
         hudTouch.setVisibility(View.GONE);
-        hud.addView(hudTouch,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,44,0,0)); // 0.9.4 touch debug readout
+        hud.addView(hudTouch,lp(-2,-2,Gravity.TOP|Gravity.LEFT,150,44,0,0)); // 0.9.4 touch debug readout
         joystick=new JoystickView(this);
         int joyPx=(int)dp(72);
         hud.addView(joystick,lp(joyPx,joyPx,Gravity.LEFT|Gravity.BOTTOM,24,0,0,24));
         // 0.7: sizes are dp now (old px values rendered ~58px = 22dp circles, labels truncated
         // to a single character in the screenshot). Min 54dp, fire 76dp, full 2-char labels.
-        addTouchBtn("btnFire","开火",76,Color.argb(90,200,60,60));
-        addTouchBtn("btnAds","开镜",60,0);
-        addTouchBtn("btnJump","跳跃",60,0);
-        addTouchBtn("btnDoor","开门",60,Color.argb(90,60,170,110));
-        addTouchBtn("btnCar","上车",60,Color.argb(90,70,110,200));
-        addTouchBtn("btnLoot","搜刮",56,0);
-        addTouchBtn("btnReload","换弹",56,0);
-        addTouchBtn("btnSwap","切枪",56,0);
-        addTouchBtn("btnMed","医疗",56,0);
-        addTouchBtn("btnView","视角",56,0);
-        addTouchBtn("btnCrouch","下蹲",56,0);   // 0.9.4 stance
-        addTouchBtn("btnProne","趴下",56,0);    // 0.9.4 stance (sprint+prone = dive)
-        addTouchBtn("btnLeanL","左探头",52,0);  // 0.9.4 lean
-        addTouchBtn("btnLeanR","右探头",52,0);  // 0.9.4 lean
-        addTouchBtn("btnBag","背包",54,0);
-        addTouchBtn("btnPlace","放置",54,0); // 0.9.8 搭方块
-        addTouchBtn("btnDig","挖掘",54,0);
-        addTouchBtn("btnPause","暂停",50,0);
-        addTouchBtn("btnSettings","设置",54,Color.argb(100,90,90,160));
-        addTouchBtn("btnPhone","手机",54,0);
-        addTouchBtn("btnHorn","喇叭",58,0);
-        addTouchBtn("btnGas","油门",72,Color.argb(90,60,170,110));
-        addTouchBtn("btnBrake","刹车",64,Color.argb(90,200,60,60));
-        addTouchBtn("btnReverse","倒车",64,Color.argb(90,200,140,40)); // 0.9.3: same brake input, GTA-style reverse at standstill
-        addTouchBtn("btnLeft","◀",64,0);
-        addTouchBtn("btnRight","▶",64,0);
-        addTouchBtn("btnHand","手刹",58,0);
+        // 0.9.9: square compact icon buttons (no Chinese text on buttons;
+        // long-press shows the name). Removed: 手机 (phone gone), 趴下/探头
+        // (useless for now; swim uses jump in water). Sizes reduced for view area.
+        addTouchBtn("btnFire","开火",64,Color.argb(90,200,60,60));
+        addTouchBtn("btnAds","开镜",52,0);
+        addTouchBtn("btnJump","跳跃",52,0);
+        addTouchBtn("btnDoor","开门",52,Color.argb(90,60,170,110));
+        addTouchBtn("btnCar","上车",52,Color.argb(90,70,110,200));
+        addTouchBtn("btnLoot","搜刮",48,0);
+        addTouchBtn("btnReload","换弹",48,0);
+        addTouchBtn("btnSwap","切枪",48,0);
+        addTouchBtn("btnMed","医疗",48,0);
+        addTouchBtn("btnView","视角",48,0);
+        addTouchBtn("btnCrouch","下蹲",48,0);
+        addTouchBtn("btnBag","背包",48,0);
+        addTouchBtn("btnPlace","放置",48,0);
+        addTouchBtn("btnDig","挖掘",48,0);
+        addTouchBtn("btnPause","暂停",44,0);
+        addTouchBtn("btnSettings","设置",48,Color.argb(100,90,90,160));
+        addTouchBtn("btnHorn","喇叭",50,0);
+        addTouchBtn("btnGas","油门",64,Color.argb(90,60,170,110));
+        addTouchBtn("btnBrake","刹车",56,Color.argb(90,200,60,60));
+        addTouchBtn("btnReverse","倒车",56,Color.argb(90,200,140,40));
+        addTouchBtn("btnLeft","左转",56,0);
+        addTouchBtn("btnRight","右转",56,0);
+        addTouchBtn("btnHand","手刹",50,0);
+        buildHotbar();
         applyLayout();
         root.addView(hud,new FrameLayout.LayoutParams(-1,-1));
     }
     private void addTouchBtn(final String id,String label,int sizeDp,int bgColor){
-        int size=(int)dp(sizeDp); // 0.7: dp -> px so buttons are finger-sized on JER-AN20
-        Button b=mkBtn(label,14);
-        if(bgColor!=0){ // tinted liquid glass: colour body + rim + specular
+        int size=(int)dp(sizeDp);
+        // 0.9.9: SQUARE buttons (small corner radius) with self-drawn icons,
+        // no Chinese text on the button face; long-press shows the name.
+        Button b=mkBtn("",14);
+        b.setContentDescription(label);
+        String iconKey=id.replace("btn","").toLowerCase();
+        android.graphics.Bitmap ic=Icons.button(iconKey,(int)dp(30));
+        android.graphics.drawable.BitmapDrawable bd=new android.graphics.drawable.BitmapDrawable(getResources(),ic);
+        b.setCompoundDrawablesWithIntrinsicBounds(null,bd,null,null);
+        b.setPadding(0,(int)dp(4),0,0);
+        b.setOnLongClickListener(new View.OnLongClickListener(){ public boolean onLongClick(View v){ toast(label); return true; } });
+        int rad=(int)dp(8);
+        if(bgColor!=0){
             GradientDrawable body=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{bgColor, bgColor}); body.setCornerRadius(999);
+                new int[]{bgColor, bgColor}); body.setCornerRadius(rad);
             GradientDrawable rim=new GradientDrawable(); rim.setColor(Color.TRANSPARENT);
-            rim.setCornerRadius(999); rim.setStroke(2,Color.argb(200,255,255,255));
+            rim.setCornerRadius(rad); rim.setStroke(2,Color.argb(200,255,255,255));
             GradientDrawable spec=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.argb(120,255,255,255),Color.argb(0,255,255,255)}); spec.setCornerRadius(999);
+                new int[]{Color.argb(120,255,255,255),Color.argb(0,255,255,255)}); spec.setCornerRadius(rad);
             android.graphics.drawable.LayerDrawable l=new android.graphics.drawable.LayerDrawable(
                 new android.graphics.drawable.Drawable[]{body,spec,rim});
-            l.setLayerInset(1,3,3,3,999);
+            l.setLayerInset(1,3,3,3,rad);
             StateListDrawable st=new StateListDrawable();
-            st.addState(new int[]{android.R.attr.state_pressed},liquidGlass(150,999));
+            st.addState(new int[]{android.R.attr.state_pressed},liquidGlass(150,rad));
             st.addState(new int[]{},l); b.setBackground(st);
         }
-        else b.setBackground(liquidBtnBg(999));
+        else b.setBackground(liquidBtnBg(rad));
         b.setTag(id);
         b.setOnTouchListener(new View.OnTouchListener(){
             public boolean onTouch(View v,MotionEvent e){
@@ -593,17 +664,7 @@ public class MainActivity extends Activity {
                 else if(id.equals("btnHorn")&&down) NativeBridge.nativeSetBtn("horn",true);
                 else if(id.equals("btnJump")) NativeBridge.nativeSetBtn("jump",down);
                 else if(id.equals("btnCrouch")) NativeBridge.nativeSetBtn("crouch",down);
-                else if(id.equals("btnProne")) NativeBridge.nativeSetBtn("prone",down);
-                else if(id.equals("btnLeanL")) NativeBridge.nativeSetBtn("leanL",down);
-                else if(id.equals("btnLeanR")) NativeBridge.nativeSetBtn("leanR",down);
-                else if(id.equals("btnPhone")){
-                    // 0.9.4: short tap = raise/open, long press (>0.6s) = put away
-                    if(down) phoneDownT=System.currentTimeMillis();
-                    else if(up){
-                        if(System.currentTimeMillis()-phoneDownT>600){ lowerPhone(); toast("已收起手机"); }
-                        else onPhoneBtn();
-                    }
-                }
+                // 0.9.9: prone/lean/phone buttons removed (native paths dormant)
                 else if(down){
                     if(id.equals("btnAds")) NativeBridge.nativeSetBtn("ads",true);
                     else if(id.equals("btnDoor")) NativeBridge.nativeAction("door");
@@ -625,6 +686,45 @@ public class MainActivity extends Activity {
         touchBtns.put(id,b);
         hud.addView(b,lp(size,size,Gravity.TOP|Gravity.LEFT,0,0,0,0));
     }
+    // 0.9.9 Minecraft-style hotbar: 9 square slots at bottom centre, tap to
+    // select the block to place; counts from native state (creative = ∞).
+    private void buildHotbar(){
+        hotbar=new LinearLayout(this); hotbar.setOrientation(LinearLayout.HORIZONTAL);
+        hotbar.setBackground(glass(60,120)); hotbar.setPadding(4,4,4,4);
+        int sz=(int)dp(44);
+        for(int i=0;i<9;i++){
+            final int idx=i;
+            Button b=new Button(this); b.setText(HOT_NAMES[i]); b.setTextSize(11); b.setTextColor(Color.WHITE);
+            b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); b.setShadowLayer(3,0,1,Color.BLACK);
+            b.setMinWidth(0); b.setMinHeight(0); b.setMinimumWidth(0); b.setMinimumHeight(0);
+            b.setPadding(1,1,1,1); b.setAllCaps(false);
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                NativeBridge.nativeAction("selBlock"+HOT_IDS[idx]); updateHotbar(); } });
+            b.setOnLongClickListener(new View.OnLongClickListener(){ public boolean onLongClick(View v){ toast(HOT_NAMES[idx]); return true; } });
+            LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(sz,sz); pp.setMargins(2,0,2,0);
+            hotbar.addView(b,pp); hotSlots[i]=b;
+        }
+        hud.addView(hotbar,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,8));
+        updateHotbar();
+    }
+    private void updateHotbar(){
+        if(hotbar==null) return;
+        int sel=lastState!=null?lastState.optInt("selBlock",7):7;
+        boolean creative=lastState!=null&&lastState.optInt("gameMode",0)==1;
+        JSONArray inv=lastState!=null?lastState.optJSONArray("blockInv"):null;
+        for(int i=0;i<9;i++){
+            Button b=hotSlots[i]; if(b==null) continue;
+            int cnt=inv!=null?inv.optInt(HOT_IDS[i],0):0;
+            b.setText(HOT_NAMES[i]+"\n"+(creative?"∞":String.valueOf(cnt)));
+            boolean on=HOT_IDS[i]==sel;
+            GradientDrawable g=new GradientDrawable();
+            g.setCornerRadius(dp(6));
+            g.setColor(on?Color.argb(170,255,209,102):Color.argb(90,30,34,44));
+            g.setStroke(on?3:1,on?Color.WHITE:Color.argb(120,255,255,255));
+            b.setBackground(g);
+            b.setTextColor(on?Color.BLACK:Color.WHITE);
+        }
+    }
     private JSONObject defaultLayout(){
         try{
             JSONObject o=new JSONObject();
@@ -635,12 +735,11 @@ public class MainActivity extends Activity {
             // top row y=8 spaced 8% apart; nothing overlaps at 2340x1080.
             putL(o,"joy",10,78,1,1);
             putL(o,"btnFire",90,70,1,1); putL(o,"btnAds",78,70,1,1); putL(o,"btnJump",90,88,1,1);
-            putL(o,"btnCrouch",78,88,1,1); putL(o,"btnProne",66,88,1,1);
-            putL(o,"btnLeanL",66,70,1,1); putL(o,"btnLeanR",66,52,1,1);
+            putL(o,"btnCrouch",78,88,1,1);
             putL(o,"btnLoot",78,52,1,1); putL(o,"btnReload",90,52,1,1);
             putL(o,"btnDoor",66,34,1,1); putL(o,"btnMed",78,34,1,1); putL(o,"btnSwap",90,34,1,1);
             putL(o,"btnView",66,16,1,1); putL(o,"btnCar",90,16,1,1);
-            putL(o,"btnSettings",36,8,1,1); putL(o,"btnPause",44,8,1,1); putL(o,"btnBag",56,8,1,1); putL(o,"btnPhone",64,8,1,1);
+            putL(o,"btnSettings",36,8,1,1); putL(o,"btnPause",44,8,1,1); putL(o,"btnBag",56,8,1,1);
             putL(o,"btnPlace",10,52,1,1); putL(o,"btnDig",10,36,1,1); // 0.9.8 搭方块 buttons
             putL(o,"btnGas",90,74,1,1); putL(o,"btnBrake",78,78,1,1); putL(o,"btnReverse",78,58,1,1);
             putL(o,"btnLeft",12,78,1,1); putL(o,"btnRight",24,78,1,1); putL(o,"btnHand",90,54,1,1); putL(o,"btnHorn",78,40,1,1);
@@ -654,6 +753,14 @@ public class MainActivity extends Activity {
         if(layoutObj!=null) return layoutObj;
         try{ if(save.buttonLayoutJson!=null&&save.buttonLayoutJson.length()>2) layoutObj=new JSONObject(save.buttonLayoutJson); }catch(Exception ignored){}
         if(layoutObj==null) layoutObj=defaultLayout();
+        // 0.9.9 layout migration: phone/prone/lean buttons were removed;
+        // strip their keys so old saved layouts stay clean (no dangling refs).
+        try{
+            boolean stripped=false;
+            for(String k:new String[]{"btnPhone","btnProne","btnLeanL","btnLeanR"})
+                if(layoutObj.has(k)){ layoutObj.remove(k); stripped=true; }
+            if(stripped){ save.buttonLayoutJson=layoutObj.toString(); save.save(); }
+        }catch(Exception ignored){}
         // 0.9.4 one-time layout refresh: pre-0.9.4 saved layouts have no
         // crouch/prone/lean keys and the old default overlapped buttons
         // (btnPhone under btnBag = "手机拿不出来"). If the saved layout is
@@ -707,7 +814,7 @@ public class MainActivity extends Activity {
         String[] car={"btnGas","btnBrake","btnReverse","btnLeft","btnRight","btnHand","btnHorn"};
         for(String k:foot){ Button b=touchBtns.get(k); if(b!=null) b.setVisibility(driving?View.GONE:View.VISIBLE); }
         for(String k:car){ Button b=touchBtns.get(k); if(b!=null) b.setVisibility(driving?View.VISIBLE:View.GONE); }
-        Button carBtn=touchBtns.get("btnCar"); if(carBtn!=null) carBtn.setText(driving?"下车":"上车");
+        // 0.9.9: icon buttons carry no text; car button icon is static
         if(joystick!=null) joystick.setVisibility(driving?View.GONE:View.VISIBLE);
         if(hudSpeed!=null) hudSpeed.setVisibility(driving?View.VISIBLE:View.GONE);
     }
@@ -718,13 +825,18 @@ public class MainActivity extends Activity {
                     String js=NativeBridge.nativeStateJson();
                     if(js!=null&&js.length()>2){
                         lastState=new JSONObject(js);
-                        minimap.state=lastState;
                         JSONObject s=lastState;
-                        hudHp.setText("生命 "+Math.max(0,s.optInt("hp"))+" · 护甲 "+s.optInt("armor")+" · 体力 "+s.optInt("stam"));
+                        boolean creative=s.optInt("gameMode",0)==1;
+                        hudHp.setVisibility(creative?View.GONE:View.VISIBLE); // 0.9.9 creative: no health bar
+                        hudHp.setText("生命 "+Math.max(0,s.optInt("hp"))+" · 护甲 "+s.optInt("armor")+" · 体力 "+s.optInt("stam")+" · 饥饿 "+Math.round(s.optDouble("hunger",100)));
                         chipBleed.setVisibility(s.optInt("bleed")==1?View.VISIBLE:View.GONE);
                         chipFracture.setVisibility(s.optInt("fracture")==1?View.VISIBLE:View.GONE);
                         chipPain.setVisibility(s.optDouble("pain")>0?View.VISIBLE:View.GONE);
-                        hudInfo.setText("科恩币 ¥"+s.optLong("currency")+"\n背包 "+s.optInt("bagCells",s.optInt("bagCount"))+"/24格 · ¥"+s.optInt("bagValue"));
+                        hudInfo.setText((creative?"创造模式":"生存模式")+" · 等级 "+s.optInt("xpLevel")+"\n背包 "+s.optInt("bagCells",s.optInt("bagCount"))+"/24格");
+                        updateHotbar();
+                        if(s.optInt("digFail")==1 && System.currentTimeMillis()-lastDigToastMs>2500){
+                            lastDigToastMs=System.currentTimeMillis();
+                            toast(creative?"":"挖不动：需要更好的镐（背包里合成/装备工具）或方块不足"); }
                         if(hudScore!=null) hudScore.setText(s.optString("map","中央对掏场")+" · A队 "+s.optInt("scoreA")+" : "+s.optInt("scoreB")+" B队 · 击杀 "+s.optInt("kills")+" · 死亡 "+s.optInt("deaths"));
                         double dt2=s.optDouble("dayTime",10); int hh=(int)dt2, mm=(int)((dt2-hh)*60);
                         hudClock.setText(String.format("%02d:%02d",hh,mm)+(s.optInt("rain")==1?" 🌧":" ☀"));
@@ -732,7 +844,7 @@ public class MainActivity extends Activity {
                         if(!wid.equals(lastWid)){ lastWid=wid; iconLeft(hudWeapon,Icons.weapon(wid,72),10); }
                         hudWeapon.setText(weaponName(wid)+"\n"+("knife".equals(wid)?"—":s.optInt("mag")+" / "+s.optInt("reserve"))+(s.optDouble("reload")>0?" 换弹中…":""));
                         hudWeapon.setVisibility(s.optInt("driving")==1?View.GONE:View.VISIBLE);
-                        String[] prompts={"","开门","关门","上车","搜刮物资","驾驶中","进入商店"};
+                        String[] prompts={"","开门","关门","上车","搜刮物资","驾驶中",""};
                         int pc=s.optInt("prompt",0);
                         String pr=(pc>=0&&pc<prompts.length)?prompts[pc]:"";
                         if(s.optInt("driving")==1) pr="驾驶中";
@@ -747,28 +859,12 @@ public class MainActivity extends Activity {
                         StringBuilder stars=new StringBuilder(); for(int i=0;i<5;i++) stars.append(i<s.optInt("wanted")?"★":"☆");
                         hudStars.setText(s.optInt("wanted")>0?stars.toString():"");
                         if(s.optInt("driving")==1) hudSpeed.setText(Math.round(s.optDouble("speed"))+" km/h · 车况 "+Math.round(s.optDouble("carHp",100))+"%");
-                        String shop=s.optString("shop",""); if(shop.length()>0) showShop(shop);
+                        // 0.9.9: shops removed; native shop events ignored
                         lastCrashVol=(float)s.optDouble("crashVol",lastCrashVol);
                         String snd=s.optString("sound",""); if(snd.length()>0) playSound(snd);
                         updateAudio(s); // 0.9.3 ambient/driving loops
-                        // 0.9.3 waypoint distance/direction hint
-                        if(s.optInt("wpOn")==1){
-                            double dx=s.optDouble("wpX")-s.optDouble("px"), dz=s.optDouble("wpZ")-s.optDouble("pz");
-                            double dist=Math.hypot(dx,dz);
-                            double yaw=s.optDouble("yaw");
-                            double fx=Math.sin(yaw), fz=Math.cos(yaw);
-                            double dot=(dx*fx+dz*fz)/Math.max(1,dist);
-                            double cross=(fz*dx-fx*dz)/Math.max(1,dist);
-                            String arrow=dot>0.7?"↑":dot<-0.7?"↓":cross>0?"→":"←";
-                            hudWp.setText("航点 "+arrow+" "+Math.round(dist)+"m");
-                            hudWp.setVisibility(View.VISIBLE);
-                        } else hudWp.setVisibility(View.GONE);
                         hudFps.setText(save.showFps?Math.round(s.optDouble("fps"))+" FPS":"");
                         updateControlVisibility();
-                        minimap.invalidate();
-                        // 0.9.4: keep the big map live while open (0.9.3 froze it
-                        // on the snapshot from open time, hiding the new pin)
-                        if(mapScreen!=null&&mapScreen.getVisibility()==View.VISIBLE){ mapView.state=s; mapView.invalidate(); }
                     }
                 }catch(Exception ignored){}
             }
@@ -783,13 +879,13 @@ public class MainActivity extends Activity {
         homeScreen=new FrameLayout(this);
         CoverView cover=new CoverView(this);
         homeScreen.addView(cover,new FrameLayout.LayoutParams(-1,-1));
-        TextView sub=mkText("中央对掏场 · NOVA CITY 0.9.8 · 中央一栋楼，两边对打",16,Color.WHITE);
+        TextView sub=mkText("NOVA CITY 0.9.9 · 平地测试 · 挖方块、合成、附魔、联机",16,Color.WHITE);
         sub.setTypeface(android.graphics.Typeface.DEFAULT_BOLD); sub.setShadowLayer(10,0,2,Color.BLACK);
         homeScreen.addView(sub,lp(-2,-2,Gravity.TOP|Gravity.LEFT,42,128,0,0));
         homeStats=mkText("",14,Color.WHITE); homeStats.setBackground(glass(80,130)); homeStats.setPadding(18,12,18,12);
         homeScreen.addView(homeStats,lp(430,-2,Gravity.TOP|Gravity.RIGHT,0,24,24,0));
         LinearLayout menu=new LinearLayout(this); menu.setOrientation(LinearLayout.VERTICAL);
-        String[][] items={{"开始游戏","start"},{"仓库","warehouse"},{"联络人","contacts"},{"任务","tasks"},{"市场","market"},{"改枪 / 配装","modding"},{"联机","net"},{"设置","settings"},{"检查更新","update"}};
+        String[][] items={{"开始游戏","start"},{"仓库","warehouse"},{"联机","net"},{"设置","settings"},{"检查更新","update"}}; // 0.9.9: contacts/tasks/market/modding removed (Minecraft pivot)
         for(final String[] it:items){
             Button b=mkBtn(it[0],19); b.setGravity(Gravity.LEFT|Gravity.CENTER_VERTICAL); b.setPadding(24,0,0,0);
             b.setBackground(neonBtnBg());
@@ -804,8 +900,8 @@ public class MainActivity extends Activity {
         root.addView(homeScreen,new FrameLayout.LayoutParams(-1,-1));
     }
     private void refreshHome(){
-        homeStats.setText("科恩币 ¥"+save.currency+"\n仓库 "+save.warehouseCells()+"/64 格 · 价值 ¥"+save.warehouseValue()
-            +"\n任务完成 "+save.completedMissions.size()+" · 车辆 "+save.ownedVehicles.size()+" 辆\n击杀 "+save.statKills+" · 最佳单局 ¥"+save.statBestHaul);
+        homeStats.setText((save.worldMode==1?"平地测试":"中央对掏场")+" · "+(save.gameMode==1?"创造模式":"生存模式")
+            +"\n仓库 "+save.warehouseCells()+"/64 格 · 武器 "+save.ownedWeapons.size()+" 把\n击杀 "+save.statKills+" · 经验等级 "+(int)Math.sqrt(Math.max(0,save.xp)/5.0));
     }
     private void onHomeMenu(String k){
         if(k.equals("start")) enterWorld();
@@ -814,7 +910,7 @@ public class MainActivity extends Activity {
         else if(k.equals("tasks")) showTasks();
         else if(k.equals("market")) showMarket();
         else if(k.equals("modding")) showModding();
-        else if(k.equals("net")) showNetReserved();
+        else if(k.equals("net")) showLan();
         else if(k.equals("settings")) showSettings();
         else if(k.equals("update")) checkUpdate(true);
     }
@@ -828,7 +924,7 @@ public class MainActivity extends Activity {
     private void enterWorld(){
         homeScreen.setVisibility(View.GONE); subScreen.setVisibility(View.GONE);
         loadingScreen.setVisibility(View.VISIBLE);
-        final String[] tips={"提示：每扇门都能打开，按开门键进屋搜刮。","提示：按上车键开车，油门/刹车/方向键驾驶。","提示：撞到行人会增加通缉星，去联络人处交罚款清除。","提示：任务标记是黄色光柱，小地图上也有黄点。","提示：视角键切换第一/第三人称。","提示：死了会在诊所复活，仓库不会丢。","提示：设置里可开陀螺仪瞄准，倾斜手机微调准星。","提示：陀螺仪驾驶开启后，倾斜手机可转向。"};
+        final String[] tips={"提示：底部物品栏点选方块，按放置键搭、挖掘键拆。","提示：石头和矿石需要镐，背包里可以合成工具。","提示：靠近工作台才能合成高级物品，靠近熔炉才能烧制。","提示：挖矿石和打怪获得经验，靠近附魔台可以附魔。","提示：创造模式无血条、方块无限、可以飞行，在设置里切换。","提示：晚上生存模式会有怪物，饿了吃猪肉牛肉。","提示：设置里可开陀螺仪瞄准，倾斜手机微调准星。","提示：联机在主页「联机」里创建/加入房间（同一WiFi）。"};
         loadTip.setText(tips[(int)(Math.random()*tips.length)]);
         final int[] prog={0};
         final Runnable step=new Runnable(){ public void run(){
@@ -840,7 +936,7 @@ public class MainActivity extends Activity {
                 pushSaveToNative();
                 paused=false; inGame=true;
                 hud.setVisibility(View.VISIBLE); applyLayout();
-                toast("欢迎来到中央对掏场：中间一栋楼，两边对打；蓝衣小人是靶子");
+                toast(save.worldMode==1?"欢迎来到平地测试：挖方块、合成、盖房子":"欢迎来到中央对掏场：中间一栋楼，两边对打");
             }
         }};
         loadBar.setProgress(0); ui.postDelayed(step,160);
@@ -927,8 +1023,7 @@ public class MainActivity extends Activity {
             cell.addView(iv,new LinearLayout.LayoutParams(64,64));
             TextView nm=new TextView(this); nm.setText(it.name); nm.setTextSize(10); nm.setTextColor(Color.WHITE); nm.setGravity(Gravity.CENTER);
             cell.addView(nm);
-            TextView vl=new TextView(this); vl.setText("¥"+it.value); vl.setTextSize(10); vl.setTextColor(Color.rgb(255,233,168)); vl.setGravity(Gravity.CENTER);
-            cell.addView(vl);
+            // 0.9.9: money removed — no value label
             GradientDrawable d=new GradientDrawable(); d.setColor(Color.argb(70,255,255,255)); d.setCornerRadius(12);
             d.setStroke(3,colors[Math.max(0,Math.min(4,it.rarity))]); cell.setBackground(d);
             GridLayout.LayoutParams p=new GridLayout.LayoutParams(GridLayout.spec(fy,gh),GridLayout.spec(fx,gw));
@@ -943,10 +1038,8 @@ public class MainActivity extends Activity {
         AlertDialog.Builder b=new AlertDialog.Builder(this);
         b.setIcon(new BitmapDrawable(getResources(),Icons.item(it.name,it.rarity,72)));
         b.setTitle(it.name+"（"+rar[Math.max(0,Math.min(4,it.rarity))]+"）");
-        b.setMessage("价值 ¥"+it.value+" · 出售得 ¥"+Math.round(it.value*save.fluct)+"\n重量 "+it.w+"kg · 占格 "+it.gw+"×"+it.gh);
+        b.setMessage("重量 "+it.w+"kg · 占格 "+it.gw+"×"+it.gh);
         if(warehouse){
-            b.setPositiveButton("出售",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
-                save.warehouse.remove(idx); save.currency+=Math.round(it.value*save.fluct); save.save(); showWarehouse(); } });
             b.setNeutralButton("丢弃",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
                 save.warehouse.remove(idx); save.save();
                 // 0.9.3: in-game discard tosses the item onto the ground (arc anim, pickup-able)
@@ -961,18 +1054,17 @@ public class MainActivity extends Activity {
     }
     private void showWarehouse(){
         openSub("仓库");
-        subBody.addView(rowText("科恩币 ¥"+save.currency+" · 总价值 ¥"+Math.round(save.warehouseValue()*save.fluct)+" · 容量 "+save.warehouseCells()+"/64 格 · 行情 ×"+String.format("%.2f",save.fluct)));
+        subBody.addView(rowText("容量 "+save.warehouseCells()+"/64 格 · 武器在下面点「装备」换上（创造模式全部可用）"));
         LinearLayout btns=new LinearLayout(this);
-        Button s1=rowBtn("按价值排序"); s1.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+        Button s1=rowBtn("排序"); s1.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
             java.util.Collections.sort(save.warehouse,new java.util.Comparator<SaveManager.Item>(){ public int compare(SaveManager.Item a,SaveManager.Item b){ return b.value-a.value; } });
             save.save(); showWarehouse(); } });
-        Button s2=rowBtn("卖白色杂物"); s2.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
-            long s=0; java.util.Iterator<SaveManager.Item> it=save.warehouse.iterator();
-            while(it.hasNext()){ SaveManager.Item i=it.next(); if(i.rarity==0){ s+=Math.round(i.value*save.fluct); it.remove(); } }
-            save.currency+=s; save.save(); showWarehouse(); } });
-        Button s3=rowBtn("全部出售"); s3.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
-            long s=0; for(SaveManager.Item i:save.warehouse) s+=Math.round(i.value*save.fluct);
-            save.currency+=s; save.warehouse.clear(); save.save(); showWarehouse(); } });
+        Button s2=rowBtn("清理白色杂物"); s2.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            java.util.Iterator<SaveManager.Item> it=save.warehouse.iterator();
+            while(it.hasNext()){ SaveManager.Item i=it.next(); if(i.rarity==0) it.remove(); }
+            save.save(); showWarehouse(); } });
+        Button s3=rowBtn("清空仓库"); s3.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.warehouse.clear(); save.save(); showWarehouse(); } });
         btns.addView(s1); btns.addView(s2); btns.addView(s3); subBody.addView(btns);
         // 0.9.8: owned weapons with 装备 buttons (buy -> warehouse -> equip here)
         subBody.addView(rowText("我的武器（点「装备」换成主武器，进游戏按切枪切换）："));
@@ -985,7 +1077,7 @@ public class MainActivity extends Activity {
             row.addView(eb); subBody.addView(row);
         }
         subBody.addView(buildGrid(save.warehouse,8,8,true));
-        subBody.addView(rowText("点物品查看详情/出售。白色普通 · 绿色优秀 · 蓝色稀有 · 紫色史诗 · 金色传说"));
+        subBody.addView(rowText("点物品查看详情/丢弃。白色普通 · 绿色优秀 · 蓝色稀有 · 紫色史诗 · 金色传说"));
     }
     // 0.9.8: bought weapons go to the WAREHOUSE (ownedWeapons); the user
     // equips them manually in the warehouse screen. No auto-equip on buy.
@@ -996,12 +1088,82 @@ public class MainActivity extends Activity {
         save.save(); pushSaveToNative();
         toast("已买入 "+weaponName(wid)+"，已放入仓库（去仓库点「装备」换上）");
     }
-    // 0.9.8: multiplayer is an interface stub only - no server, no connection.
-    private void showNetReserved(){
-        openSub("联机（接口预留，暂未开放）");
-        subBody.addView(rowText("正式版会开放联机。现在只有接口，没有服务器，不会联网，也不会扣流量。"));
-        subBody.addView(rowText("引擎里已预留 NetInterface / INetTransport（连接、断开、发送、接收、房间概念）和本地回环传输，之后接服务器时直接换传输层就行。"));
-        subBody.addView(rowText("现在先单机对掏：中央一栋楼，两边对打，蓝衣小人是靶子。"));
+    // 0.9.9 LAN multiplayer （局域网联机）: UDP host-relayed, same WiFi, no server.
+    private void showLan(){
+        openSub("局域网联机");
+        subBody.addView(rowText("两台手机连同一个WiFi即可联机（最多8人）。一方创建房间，另一方加入。"));
+        subBody.addView(rowText("你的名字："));
+        final EditText nameEt=new EditText(this); nameEt.setText(save.playerName); nameEt.setTextColor(Color.WHITE); subBody.addView(nameEt);
+        final TextView status=rowText("状态："+(NativeBridge.LOADED?NativeBridge.nativeNetStatus():"未联机"));
+        final Runnable[] refresher=new Runnable[1];
+        refresher[0]=new Runnable(){ public void run(){
+            if(subScreen.getVisibility()==View.VISIBLE && "局域网联机".equals(subTitle.getText().toString())){
+                String st=NativeBridge.LOADED?NativeBridge.nativeNetStatus():"";
+                StringBuilder sb=new StringBuilder("状态："+st);
+                if(lastState!=null&&lastState.optInt("netActive")==1){
+                    sb.append("\n比分 A队 ").append(lastState.optInt("scoreA")).append(" : ").append(lastState.optInt("scoreB")).append(" B队");
+                    JSONArray ps=lastState.optJSONArray("netPlayers");
+                    if(ps!=null){ sb.append("\n玩家："); for(int i=0;i<ps.length();i++){ JSONObject pp=ps.optJSONObject(i);
+                        if(pp!=null) sb.append("\n· ").append(pp.optString("name")).append(pp.optInt("team")==0?"（A队）":"（B队）")
+                            .append(" 生命").append(pp.optInt("hp")).append(pp.optInt("dead")==1?" 已倒下":""); } }
+                }
+                status.setText(sb.toString());
+                ui.postDelayed(refresher[0],1000);
+            } } };
+        LinearLayout row1=new LinearLayout(this);
+        Button hostBtn=rowBtn("创建房间");
+        hostBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.playerName=nameEt.getText().toString().trim(); if(save.playerName.isEmpty()) save.playerName="房主"; save.save();
+            new Thread(new Runnable(){ public void run(){
+                final boolean ok=NativeBridge.LOADED&&NativeBridge.nativeNetHost(save.playerName);
+                ui.post(new Runnable(){ public void run(){ toast(ok?"房间已创建，让朋友点「加入房间」搜索":"创建失败：端口被占用"); } });
+            }}).start(); } });
+        Button leaveBtn=rowBtn("退出联机");
+        leaveBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            if(NativeBridge.LOADED) NativeBridge.nativeNetLeave(); toast("已退出联机"); } });
+        row1.addView(hostBtn); row1.addView(leaveBtn); subBody.addView(row1);
+        subBody.addView(rowText("加入房间（自动搜索同一WiFi的房间）："));
+        final LinearLayout found=new LinearLayout(this); found.setOrientation(LinearLayout.VERTICAL); subBody.addView(found);
+        Button searchBtn=rowBtn("搜索房间");
+        searchBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.playerName=nameEt.getText().toString().trim(); if(save.playerName.isEmpty()) save.playerName="玩家"; save.save();
+            found.removeAllViews(); found.addView(rowText("搜索中…"));
+            new Thread(new Runnable(){ public void run(){
+                final String res=NativeBridge.LOADED?NativeBridge.nativeNetDiscover():"";
+                ui.post(new Runnable(){ public void run(){
+                    found.removeAllViews();
+                    if(res==null||res.trim().isEmpty()){ found.addView(rowText("没找到房间：确认双方同一WiFi、房主已创建房间，或用下面手动输入IP。")); return; }
+                    for(String line: res.trim().split("\n")){
+                        String[] f=line.split("\\|"); if(f.length<3) continue;
+                        final String ip=f[1];
+                        Button b=rowBtn(f[0]+" · "+ip+" · "+f[2]+"人");
+                        b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ joinLan(ip); } });
+                        found.addView(b);
+                    }
+                }});
+            }}).start(); } });
+        subBody.addView(searchBtn);
+        subBody.addView(rowText("手动输入房主IP（搜索不到时用）："));
+        final EditText ipEt=new EditText(this); ipEt.setHint("例如 192.168.1.5"); ipEt.setTextColor(Color.WHITE); subBody.addView(ipEt);
+        Button joinBtn=rowBtn("加入");
+        joinBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.playerName=nameEt.getText().toString().trim(); if(save.playerName.isEmpty()) save.playerName="玩家"; save.save();
+            joinLan(ipEt.getText().toString().trim()); } });
+        subBody.addView(joinBtn);
+        String myIp=NativeBridge.LOADED?NativeBridge.nativeNetLocalIp():"";
+        subBody.addView(rowText("本机IP："+(myIp==null||myIp.isEmpty()?"（未连WiFi）":myIp)+" · 端口 29199（发现 29198）"));
+        subBody.addView(rowText("说明：房主判定生命和比分；方块修改暂不同步（各自世界）。版本不一致会拒绝加入。"));
+        subBody.addView(status);
+        ui.postDelayed(refresher[0],500);
+    }
+    private void joinLan(final String ip){
+        if(ip==null||ip.isEmpty()){ toast("先输入房主IP"); return; }
+        toast("加入中…");
+        new Thread(new Runnable(){ public void run(){
+            final boolean ok=NativeBridge.LOADED&&NativeBridge.nativeNetJoin(ip,save.playerName);
+            final String st=NativeBridge.LOADED?NativeBridge.nativeNetStatus():"";
+            ui.post(new Runnable(){ public void run(){ toast(ok?"已加入房间":("加入失败："+st)); } });
+        }}).start();
     }
     // 0.9.8: warehouse weapon equip - sets the primary slot via equippedPrimary
     private void equipWeapon(String wid){
@@ -1279,8 +1441,35 @@ public class MainActivity extends Activity {
         final CheckBox fpCb=new CheckBox(this); fpCb.setText("第一人称（关=第三人称骨骼角色）"); fpCb.setTextColor(Color.WHITE); fpCb.setChecked(save.firstPerson); subBody.addView(fpCb);
         final CheckBox glassCb=new CheckBox(this); glassCb.setText("液态玻璃真模糊+折射（关=假玻璃省电）"); glassCb.setTextColor(Color.WHITE); glassCb.setChecked(save.glassBlur); subBody.addView(glassCb);
         final CheckBox npcCb=new CheckBox(this); npcCb.setText("对掏靶子人/行人（默认开，关了就没有靶子打）"); npcCb.setTextColor(Color.WHITE); npcCb.setChecked(save.npcsEnabled); subBody.addView(npcCb); // 0.9.8 arena targets default ON
-        subBody.addView(rowText("地图：中央对掏场（0.9.8 新地图，香港地图代码保留未启用）"));
-        subBody.addView(rowText("联机：接口预留，暂未开放（无服务器，不联网）"));
+        // 0.9.9 world + game mode selectors (persisted, applied live)
+        subBody.addView(rowText("地图（切换后立即生效，方块修改会重置）："));
+        LinearLayout wrow=new LinearLayout(this);
+        for(final String[] w:new String[][]{{"1","平地测试"},{"0","中央对掏场"}}){
+            Button b=rowBtn(w[1]+(save.worldMode==Integer.parseInt(w[0])?" ✓":""));
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                save.worldMode=Integer.parseInt(w[0]); save.save(); pushSettingsToNative(); showSettings(); } });
+            wrow.addView(b);
+        }
+        subBody.addView(wrow);
+        subBody.addView(rowText("游戏模式：创造（无血条/无限方块/可飞行）· 生存（有血条/方块有限/会饿会死）"));
+        LinearLayout grow2=new LinearLayout(this);
+        for(final String[] g:new String[][]{{"1","创造模式"},{"0","生存模式"}}){
+            Button b=rowBtn(g[1]+(save.gameMode==Integer.parseInt(g[0])?" ✓":""));
+            b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                save.gameMode=Integer.parseInt(g[0]);
+                if(save.gameMode==1){ // creative: all weapons available in warehouse
+                    for(String wid:new String[]{"akm","m4a1","mp5","s12k","mosin","pistol","knife"})
+                        if(!save.ownedWeapons.contains(wid)) save.ownedWeapons.add(wid);
+                }
+                save.save(); pushSettingsToNative(); showSettings(); } });
+            grow2.addView(b);
+        }
+        subBody.addView(grow2);
+        final CheckBox gltfCb=new CheckBox(this); gltfCb.setText("glTF 模型（展示步枪 + 枪械外观）"); gltfCb.setTextColor(Color.WHITE); gltfCb.setChecked(save.gltfTest); subBody.addView(gltfCb);
+        gltfCb.setOnCheckedChangeListener((b,c)->{ save.gltfTest=c; save.save(); pushSettingsToNative(); });
+        Button lanBtn=rowBtn("局域网联机（创建/加入房间）");
+        lanBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showLan(); } });
+        subBody.addView(lanBtn);
         final CheckBox touchCb=new CheckBox(this); touchCb.setText("触控调试（显示指针ID/区域，截图反馈用）"); touchCb.setTextColor(Color.WHITE); touchCb.setChecked(save.touchDebug); subBody.addView(touchCb); // 0.9.4
         // 0.9.6 CGTE engine demo section (dormant modules, default off)
         subBody.addView(rowText("CGTE Engine 0.9.8 · 引擎演示（通用模块，默认关）"));
@@ -1330,7 +1519,7 @@ public class MainActivity extends Activity {
         Button updBtn=rowBtn("检查更新");
         updBtn.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ checkUpdate(true); } });
         subBody.addView(updBtn);
-        subBody.addView(rowText("存档备份 / 导入旧存档\n可导入《撤离行动》旧版导出的存档文本，科恩币/仓库/武器都会迁移。"));
+        subBody.addView(rowText("存档备份 / 导入旧存档\n可导入旧版导出的存档文本，仓库/武器/设置都会迁移（金钱系统已取消，旧字段自动忽略）。"));
         final EditText saveEt=new EditText(this); saveEt.setHint("粘贴旧版导出的存档文本"); saveEt.setTextColor(Color.WHITE); saveEt.setMinLines(4);
         subBody.addView(saveEt);
         LinearLayout srow=new LinearLayout(this);
@@ -1601,7 +1790,7 @@ public class MainActivity extends Activity {
     // ---------- 0.9.3 phone: raise 3D phone -> NOVA OS apps UI ----------
     private boolean phoneRaised=false;
     private long phoneDownT=0;
-    private void onPhoneBtn(){
+    private void onPhoneBtn(){ toast("手机已取消（0.9.9 改为我的世界方向）"); if(true) return;
         if(!inGame) return;
         if(!phoneRaised){
             phoneRaised=true;
@@ -1611,7 +1800,7 @@ public class MainActivity extends Activity {
             showNovaPhone();
         }
     }
-    private void lowerPhone(){
+    private void lowerPhone(){ if(true) return; // 0.9.9 phone removed
         phoneRaised=false;
         try{ NativeBridge.nativeSetPhoneOut(false); }catch(Throwable ignored){}
     }
@@ -1805,6 +1994,7 @@ public class MainActivity extends Activity {
         root.addView(mapScreen,new FrameLayout.LayoutParams(-1,-1));
     }
     private void showBigMap(){
+        if(true) return; // 0.9.9: map removed (more view area)
         if(!inGame) return;
         paused=true;
         subScreen.setVisibility(View.GONE);
@@ -1819,6 +2009,158 @@ public class MainActivity extends Activity {
         bagScreen=new FrameLayout(this); bagScreen.setBackgroundColor(Color.argb(170,0,0,0));
         bagScreen.setVisibility(View.GONE);
         root.addView(bagScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    // 0.9.9 item names by id (mirrors native Crafting.h)
+    private static final String[] ITEM_NAMES=new String[64];
+    static{
+        String[][] nm={{"1","草"},{"2","泥土"},{"3","石头"},{"4","原木"},{"5","树叶"},{"6","沙子"},{"7","木板"},{"8","玻璃"},{"9","砖块"},{"10","基岩"},
+        {"11","木棍"},{"12","圆石"},{"13","沙砾"},{"14","砂岩"},{"15","石砖"},{"16","白羊毛"},{"17","红羊毛"},{"18","蓝羊毛"},{"19","黄羊毛"},{"20","绿羊毛"},
+        {"21","混凝土"},{"22","水"},{"23","火把"},{"24","梯子"},{"25","栅栏"},{"26","木门"},{"27","煤矿"},{"28","铁矿"},{"29","金矿"},{"30","钻石矿"},
+        {"31","工作台"},{"32","熔炉"},{"33","箱子"},{"34","床"},{"35","附魔台"},{"36","黑曜石"},{"37","花"},
+        {"40","煤炭"},{"42","钻石"},{"43","铁锭"},{"44","金锭"},{"45","书"},{"46","猪肉"},{"47","牛肉"},{"48","腐肉"},{"49","骨头"},
+        {"50","木镐"},{"51","石镐"},{"52","铁镐"},{"53","木斧"},{"54","石斧"},{"55","铁斧"},{"56","木锹"},{"57","石锹"},{"58","铁锹"},{"59","木剑"},{"60","石剑"},{"61","铁剑"}};
+        for(String[] e:nm) ITEM_NAMES[Integer.parseInt(e[0])]=e[1];
+    }
+    private static String itemName(int id){ return id>=0&&id<64&&ITEM_NAMES[id]!=null?ITEM_NAMES[id]:"物品"+id; }
+    private static final int[] PLACEABLE={1,2,3,4,5,6,7,8,9,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37};
+    // recipe labels + needTable flags, index-matched to native kRecipes
+    private static final String[] RECIPES={
+        "原木×1 → 木板×4","木板×2 → 木棍×4","木棍+煤炭 → 火把×4","木板×4 → 工作台","泥土+树叶 → 草","树叶×4 → 泥土",
+        "沙子×4 → 砂岩","石头×4 → 石砖×4","沙子+沙砾+石头 → 混凝土×2","圆石×8 → 熔炉","木板×8 → 箱子","木板+白羊毛 → 床",
+        "木棍×7 → 梯子×3","木板+木棍 → 栅栏×3","木板×6 → 木门","木板+树叶 → 书","石头+玻璃 → 黑曜石×2","黑曜石+书+钻石 → 附魔台",
+        "白羊毛+花 → 红羊毛","白羊毛+花 → 蓝羊毛","白羊毛+花 → 黄羊毛","白羊毛+花 → 绿羊毛",
+        "木板+木棍 → 木镐","圆石+木棍 → 石镐","铁锭+木棍 → 铁镐","木板+木棍 → 木斧","圆石+木棍 → 石斧","铁锭+木棍 → 铁斧",
+        "木板+木棍 → 木锹","圆石+木棍 → 石锹","铁锭+木棍 → 铁锹","木板+木棍 → 木剑","圆石+木棍 → 石剑","铁锭+木棍 → 铁剑"};
+    private static final boolean[] RECIPE_TABLE={false,false,false,false,false,false,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true,true,true,true,true,true};
+    private static final String[] SMELTS={"沙子 → 玻璃","铁矿 → 铁锭","金矿 → 金锭","圆石 → 石头","泥土 → 砖块","原木 → 煤炭"};
+    private static final String[] ENCH_NAMES={"无","效率","锋利","保护","耐久","时运"};
+    private void bagAction(final String act){
+        NativeBridge.nativeAction(act);
+        ui.postDelayed(new Runnable(){ public void run(){ if(bagScreen.getVisibility()==View.VISIBLE) showBag(); } },150);
+    }
+    private void buildMinecraftBag(LinearLayout col){
+        JSONObject st=lastState;
+        boolean creative=st!=null&&st.optInt("gameMode",0)==1;
+        JSONArray inv=st!=null?st.optJSONArray("blockInv"):null;
+        JSONArray dur=st!=null?st.optJSONArray("toolDur"):null;
+        JSONArray ench=st!=null?st.optJSONArray("ench"):null;
+        int sel=st!=null?st.optInt("selBlock",7):7;
+        int curTool=st!=null?st.optInt("curTool",0):0;
+        // --- blocks ---
+        col.addView(rowText("方块（点选后用放置键搭，最高64格；"+(creative?"创造模式无限":"生存按数量消耗")+"）："));
+        LinearLayout brow=new LinearLayout(this); brow.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout curRow=null;
+        for(int i=0;i<PLACEABLE.length;i++){
+            if(i%6==0){ curRow=new LinearLayout(this); brow.addView(curRow); }
+            final int id=PLACEABLE[i];
+            int cnt=inv!=null?inv.optInt(id,0):0;
+            Button bb=rowBtn(itemName(id)+(creative?"":"×"+cnt)+(id==sel?" ✓":""));
+            bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                NativeBridge.nativeAction("selBlock"+id); toast("已选："+itemName(id)); bagAction("noop"); } });
+            curRow.addView(bb);
+        }
+        col.addView(brow);
+        // --- tools ---
+        col.addView(rowText("工具（点选装备，挖矿/打怪用；当前："+(curTool==0?"徒手":itemName(curTool))+"）："));
+        LinearLayout trow=new LinearLayout(this); trow.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout tcur=null;
+        for(int id=50;id<=61;id++){
+            if((id-50)%4==0){ tcur=new LinearLayout(this); trow.addView(tcur); }
+            final int tid=id;
+            int cnt=inv!=null?inv.optInt(id,0):0;
+            if(!creative&&cnt<=0) continue;
+            int d=dur!=null?dur.optInt(id,0):0;
+            String en=""; if(ench!=null){ JSONArray e=ench.optJSONArray(id); if(e!=null&&e.optInt(0)>0) en=" ["+ENCH_NAMES[e.optInt(0)]+e.optInt(1)+"]"; }
+            Button bb=rowBtn(itemName(id)+(creative?"":" 耐久"+d)+en+(id==curTool?" ✓":""));
+            bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("tool"+tid); } });
+            tcur.addView(bb);
+        }
+        Button hand=rowBtn("徒手"); hand.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("tool0"); } });
+        trow.addView(hand); col.addView(trow);
+        // --- food ---
+        if(!creative){
+            LinearLayout frow=new LinearLayout(this);
+            for(final int fid:new int[]{46,47,48}){
+                int cnt=inv!=null?inv.optInt(fid,0):0; if(cnt<=0) continue;
+                Button bb=rowBtn("吃"+itemName(fid)+"×"+cnt);
+                bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("eat"+fid); } });
+                frow.addView(bb);
+            }
+            if(frow.getChildCount()>0){ col.addView(rowText("食物（饥饿 "+Math.round(st!=null?st.optDouble("hunger",100):100)+"）：")); col.addView(frow); }
+        }
+        // --- crafting ---
+        boolean nearTable=st!=null&&st.optInt("nearTable")==1;
+        col.addView(rowText("合成"+(creative?"（创造模式免工作台）":(nearTable?"（在工作台旁）":"（高级配方需要靠近工作台）"))+"："));
+        LinearLayout crow=new LinearLayout(this); crow.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout ccur=null;
+        for(int i=0;i<RECIPES.length;i++){
+            if(i%2==0){ ccur=new LinearLayout(this); crow.addView(ccur); }
+            final int ri=i;
+            Button bb=rowBtn(RECIPES[i]+(RECIPE_TABLE[i]&&!nearTable&&!creative?"（需工作台）":""));
+            bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("craft"+ri); } });
+            ccur.addView(bb);
+        }
+        col.addView(crow);
+        // --- smelting ---
+        boolean nearFurnace=st!=null&&st.optInt("nearFurnace")==1;
+        col.addView(rowText("熔炉烧制"+(creative?"（创造模式免熔炉）":(nearFurnace?"（在熔炉旁）":"（需要靠近熔炉）"))+"："));
+        LinearLayout srow=new LinearLayout(this); srow.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout scur=null;
+        for(int i=0;i<SMELTS.length;i++){
+            if(i%3==0){ scur=new LinearLayout(this); srow.addView(scur); }
+            final int si=i;
+            Button bb=rowBtn(SMELTS[i]);
+            bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("smelt"+si); } });
+            scur.addView(bb);
+        }
+        col.addView(srow);
+        // --- enchanting ---
+        boolean nearEnchant=st!=null&&st.optInt("nearEnchant")==1;
+        int lvl=st!=null?st.optInt("xpLevel",0):0;
+        col.addView(rowText("附魔（经验等级 "+lvl+(creative?"，创造免费":(nearEnchant?"，在附魔台旁":"，需要靠近附魔台"))+"）："));
+        if(nearEnchant||creative){
+            LinearLayout erow=new LinearLayout(this); erow.setOrientation(LinearLayout.VERTICAL);
+            for(int id=50;id<=61;id++){
+                int cnt=inv!=null?inv.optInt(id,0):0; if(!creative&&cnt<=0) continue;
+                final int tid=id;
+                int kind=(id<=52)?0:(id<=55)?1:(id<=58)?2:3;
+                int[] opts=kind==0?new int[]{1,5,4}:(kind==1?new int[]{1,2,4}:(kind==2?new int[]{1,4,3}:new int[]{2,3,4}));
+                LinearLayout r=new LinearLayout(this);
+                r.addView(rowText(itemName(id)+"："));
+                for(int o=0;o<3;o++) for(int L=1;L<=3;L++){
+                    final int oo=o, LL=L;
+                    Button bb=rowBtn(ENCH_NAMES[opts[o]]+L+(creative?"":"("+L+"级)"));
+                    bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("enchant"+tid+"_"+oo+"_"+LL); } });
+                    r.addView(bb);
+                }
+                erow.addView(r);
+            }
+            col.addView(erow);
+        }
+        // --- chest ---
+        boolean nearChest=st!=null&&st.optInt("nearChest")==1;
+        if(nearChest||creative){
+            JSONArray ch=st!=null?st.optJSONArray("chestInv"):null;
+            col.addView(rowText("箱子（点存入/取出，每次16个）："));
+            LinearLayout chrow=new LinearLayout(this); chrow.setOrientation(LinearLayout.VERTICAL);
+            for(int id=1;id<64;id++){
+                int have=inv!=null?inv.optInt(id,0):0; int stored=ch!=null?ch.optInt(id,0):0;
+                if(have<=0&&stored<=0) continue;
+                final int cid=id;
+                LinearLayout r=new LinearLayout(this);
+                r.addView(rowText(itemName(id)+" 身上"+have+" 箱中"+stored));
+                Button put=rowBtn("存入"); put.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("chestPut"+cid); } });
+                Button take=rowBtn("取出"); take.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("chestTake"+cid); } });
+                r.addView(put); r.addView(take); chrow.addView(r);
+            }
+            col.addView(chrow);
+        }
+        // --- bed ---
+        if(st!=null&&st.optInt("nearBed")==1){
+            Button sleep=rowBtn("睡觉（设为重生点）");
+            sleep.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagAction("sleep"); toast("重生点已设在床边"); } });
+            col.addView(sleep);
+        }
     }
     private void showBag(){
         if(!inGame) return;
@@ -1845,18 +2187,9 @@ public class MainActivity extends Activity {
         col.addView(buildGrid(save.warehouse,8,8,true));
         TextView med=mkText("药品：绷带×"+save.meds.getOrDefault("bandage",0)+" 止痛×"+save.meds.getOrDefault("painkiller",0)+" 手术×"+save.meds.getOrDefault("surgery",0)+" 医疗包×"+save.meds.getOrDefault("medkit",0),13,Color.WHITE);
         col.addView(med);
-        col.addView(rowText("点物品可出售或丢弃（丢弃会扔到地上，可捡回）"));
-        // 0.9.8 搭方块：选方块（无限量测试），最高可搭 64 格 = 64 米
-        col.addView(rowText("搭方块（最高 64 格/64 米，方块无限量；搭的方块本次游戏有效）："));
-        LinearLayout brow=new LinearLayout(this);
-        String[][] blks={{"1","草"},{"2","泥土"},{"3","石头"},{"4","原木"},{"5","树叶"},{"6","沙子"},{"7","木板"},{"8","玻璃"}};
-        for(final String[] bk: blks){
-            Button bb=rowBtn(bk[1]);
-            bb.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
-                NativeBridge.nativeAction("selBlock"+bk[0]); toast("已选方块："+bk[1]+"（按「放置」搭、「挖掘」拆）"); } });
-            brow.addView(bb);
-        }
-        col.addView(brow);
+        col.addView(rowText("点物品可丢弃（丢弃会扔到地上，可捡回）"));
+        // 0.9.9 Minecraft UI: blocks / tools / crafting / smelting / enchanting / food / chest
+        buildMinecraftBag(col);
         Button close=mkBtn("关闭",16);
         close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagScreen.setVisibility(View.GONE); paused=false; } });
         col.addView(close);

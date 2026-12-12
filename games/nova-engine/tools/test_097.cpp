@@ -66,20 +66,23 @@ int main() {
     float headTop = head->world.m[13] + head->partOffset.y + headH/2;
     float ratio = headTop / headH;
     printf("INFO human height=%.3fm head=%.3fm ratio=%.2f heads\n", headTop, headH, ratio);
-    CHECK(ratio > 7.2f && ratio < 7.9f, "human: height is ~7.5 heads (realistic proportions)");
-    CHECK(std::abs(headTop - 1.79f) < 0.05f, "human: total height ~1.79m");
+    // 0.9.9: BLOCKY proportions supersede 0.9.7 realistic (Minecraft pivot)
+    CHECK(std::abs(head->partScale.x-0.5f)<0.01f && std::abs(head->partScale.y-0.5f)<0.01f && std::abs(head->partScale.z-0.5f)<0.01f,
+          "human: cubic head 0.5m (blocky)");
+    CHECK(ratio > 3.8f && ratio < 4.6f, "human: height ~4.2 heads (blocky proportions)");
+    CHECK(headTop > 1.9f && headTop < 2.2f, "human: total height ~2.09m blocky (visual; collision stays 1.8m)");
     float hipY = pelvis->world.m[13] + legL->offset.y;
     float kneeY = shinL->world.m[13];
     float ankleY = find("footL")->world.m[13];
     printf("INFO hip=%.2f knee=%.2f ankle=%.2f\n", hipY, kneeY, ankleY);
-    CHECK(std::abs(hipY-0.92f)<0.04f && std::abs(kneeY-0.49f)<0.04f && std::abs(ankleY-0.09f)<0.04f,
-          "human: hip/knee/ankle heights match anatomy (0.92/0.49/0.09)");
+    CHECK(std::abs(hipY-0.92f)<0.04f && std::abs(kneeY-0.52f)<0.04f && std::abs(ankleY-0.16f)<0.05f,
+          "human: hip/knee/ankle heights blocky (0.92/0.52/0.16)");
     float wristY = handL->world.m[13];
     float fingertipY = wristY + handL->partOffset.y - handL->partScale.y/2;
     printf("INFO wrist=%.2f fingertip=%.2f (mid-thigh ~0.70)\n", wristY, fingertipY);
-    CHECK(std::abs(fingertipY-0.70f)<0.09f, "human: fingertips reach mid-thigh (thigh spans 0.49..0.92)");
+    CHECK(std::abs(fingertipY-0.78f)<0.09f, "human: fingertips reach thigh (blocky)");
     float shoulderY = armL->world.m[13];
-    CHECK(std::abs(shoulderY-1.47f)<0.04f, "human: shoulder height ~1.47m");
+    CHECK(shoulderY > 1.3f && shoulderY < 1.6f, "human: shoulder height blocky range");
     // stance poses still run without NaN (crouch/prone/dive/ragdoll paths)
     bool finite = true;
     for (int st = 0; st <= 3; st++) {

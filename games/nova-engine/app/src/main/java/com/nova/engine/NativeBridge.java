@@ -48,4 +48,16 @@ public class NativeBridge {
     public static native void nativeSetPhoneOut(boolean on);
     // 0.9.6 CGTE engine demos: 0=HK game, 1=procedural terrain, 2=voxel blocks
     public static native void nativeSetDemoMode(int mode, boolean chunkDebug);
+    // 0.9.9 glTF 2.0 models from APK assets (tinygltf + stb_image in C++)
+    public static native boolean nativeLoadGltf(String name, byte[] main, String[] auxNames, byte[][] auxData);
+    public static native void nativeSetGltfEnabled(boolean on);
+    // 0.9.9 Minecraft pivot: world/game modes + LAN multiplayer
+    public static native void nativeSetWorldMode(int mode); // 0 arena, 1 flat
+    public static native void nativeSetGameMode(int mode);  // 0 survival, 1 creative
+    public static native boolean nativeNetHost(String name);
+    public static native boolean nativeNetJoin(String ip, String name);
+    public static native void nativeNetLeave();
+    public static native String nativeNetStatus();
+    public static native String nativeNetDiscover();
+    public static native String nativeNetLocalIp();
 }
