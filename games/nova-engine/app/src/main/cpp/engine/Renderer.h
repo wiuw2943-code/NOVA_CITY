@@ -25,6 +25,13 @@ struct RenderState {
     float outfit[3]{0.12f,0.62f,0.78f}; float carHp{100};
     int qualityTier{1}; // 0 smooth, 1 balanced, 2 hd (0.6)
     bool npcsEnabled{false}; // 0.9.1: pedestrians/police/hostiles off by default (map testing)
+    // 0.9.3 additions
+    bool phoneOut{false};    // phone raised in hand (FP viewmodel / TP hand prop)
+    float pickupT{-1};       // pickup reach animation 0..1, -1 = inactive
+    float carAnim{-1};       // enter/exit car animation 0..1, -1 = inactive
+    bool carAnimEnter{true}; // true = entering (FP->chase cam), false = exiting
+    int carAnimIdx{-1};      // vehicle index for the animation (camera blend target)
+    float wpX{0}, wpZ{0}; bool wpOn{false}; // big-map waypoint beam
 };
 // Procedural texture ids (generated in C++, no asset files)
 enum TexId { TEX_NONE=0, TEX_ASPHALT=1, TEX_CONCRETE=2, TEX_BRICK=3, TEX_PLASTER=4, TEX_ROOF=5, TEX_GRASS=6, TEX_WOOD=7, TEX_METAL=8, TEX_SAND=9, TEX_DIRT=10, TEX_TILE=11, TEX_SIGN0=12, TEX_SIGN1=13, TEX_SIGN2=14, TEX_SIGN3=15, TEX_SIGN4=16, TEX_SIGN5=17, TEX_SIGN6=18, TEX_SIGN7=19, TEX_COUNT=20 }; // 0.9: +dirt/tile/8 Chinese neon signs (Signs.h, generated)
@@ -82,6 +89,7 @@ private:
     void drawBoxTex(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale);
     void drawBoxE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float uvScale, float emissive, const float* emColor);
     void drawCyl(const Mat4& vp, const Mat4& model, const float* tint, int tex);
+    void drawCylE(const Mat4& vp, const Mat4& model, const float* tint, int tex, float emissive, const float* emColor); // 0.9.3 ellipse pools/shadows
     void drawGlass(float x, float y, float w, float h, float r, float g, float b, float a, float t, bool blur);
     void blit(GLuint tex);
     void blurPass(GLuint src, GLuint dstFbo, int w, int h, float dx, float dy);

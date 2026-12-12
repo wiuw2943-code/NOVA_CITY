@@ -63,4 +63,13 @@ JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetSafeMode(JNIEn
 JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetNpcsEnabled(JNIEnv*, jobject, jboolean on){
     g_engine.setNpcsEnabled(on==JNI_TRUE);
 }
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeDiscard(JNIEnv* env, jobject, jstring item){
+    g_engine.discard(j2s(env,item));
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetWaypoint(JNIEnv*, jobject, jfloat x, jfloat z, jboolean on){
+    g_engine.setWaypoint(x,z,on==JNI_TRUE);
+}
+JNIEXPORT void JNICALL Java_com_nova_engine_NativeBridge_nativeSetPhoneOut(JNIEnv*, jobject, jboolean on){
+    g_engine.setPhoneOut(on==JNI_TRUE);
+}
 } // extern C

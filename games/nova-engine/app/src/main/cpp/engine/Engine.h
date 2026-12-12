@@ -35,6 +35,9 @@ public:
     void setSafeMode(bool on); // 0.9.1 crash-loop protection (Java launch flag)
     void setNpcsEnabled(bool on); // 0.9.1: pedestrians/police/hostiles, default OFF for map testing
     void startMission(const std::string& id);
+    void discard(const std::string& itemJson);   // 0.9.3: toss item forward (arc) -> ground loot
+    void setWaypoint(float x,float z,bool on);   // 0.9.3: big-map waypoint marker
+    void setPhoneOut(bool on);                   // 0.9.3: raise/lower phone viewmodel
     std::string stateJson();
     std::string exportGameplayJson(); // currency/kills/bag/completed for Java to merge into save
 private:
@@ -91,6 +94,12 @@ private:
     std::string pendingShop_; std::string soundEvent_;
     float outfit_[3]{0.12f,0.62f,0.78f}; int carColorIdx_{-1}; int carUpgrade_{0};
     float wantedDecayT_{0}; int escortPed_{-1};
+    // 0.9.3 interaction animations + phone + waypoint + gull cries
+    float carAnimT_{-1}; bool carAnimEnter_{true}; int carAnimIdx_{-1}; Vec3 carAnimFrom_{};
+    float pickupAnimT_{-1};
+    bool phoneOut_{false};
+    bool wpOn_{false}; float wpX_{0}, wpZ_{0};
+    float gullCryT_{6};
     unsigned rng_{12345};
     float rnd(){ rng_=rng_*1664525u+1013904223u; return (rng_>>8)/16777216.0f; }
     void step(float dt);

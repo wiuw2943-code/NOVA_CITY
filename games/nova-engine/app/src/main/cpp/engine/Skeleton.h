@@ -23,7 +23,8 @@ public:
     void buildHumanoid();
     void setOutfit(float r, float g, float b);
     // state: 0 idle, 1 walk, 2 run, 3 jump ; speed01 for blend
-    void update(float time, int state, float speed01, float dt);
+    // 0.9.3: bend 0..1 = pickup bend-over pose (spine pitches forward, arms reach down)
+    void update(float time, int state, float speed01, float dt, float bend = 0.0f, float limp = 0.0f);
     const std::vector<Bone>& bones() const { return bones_; }
 private:
     std::vector<Bone> bones_;

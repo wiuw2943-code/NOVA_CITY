@@ -92,6 +92,25 @@ void Engine::resetPosition() {
     camYaw_ = 0; fpPitch_ = 0;
     NOVA_LOGI("resetPosition to spawn");
 }
+void Engine::discard(const std::string& itemJson){
+    // 0.9.3: toss an item forward; World::update flies it on an arc and lands it
+    // as ground loot. Minimal field parsing (Java sends a fixed shape).
+    auto jstr=[&](const char* k)->std::string{ std::string key=std::string("\"")+k+"\":\""; size_t p=itemJson.find(key); if(p==std::string::npos) return ""; p+=key.size(); size_t e=itemJson.find('"',p); return e==std::string::npos?"":itemJson.substr(p,e-p); };
+    auto jint=[&](const char* k)->int{ std::string key=std::string("\"")+k+"\":"; size_t p=itemJson.find(key); if(p==std::string::npos) return 0; return std::atoi(itemJson.c_str()+p+key.size()); };
+    auto jflt=[&](const char* k)->float{ std::string key=std::string("\"")+k+"\":"; size_t p=itemJson.find(key); if(p==std::string::npos) return 0; return (float)std::atof(itemJson.c_str()+p+key.size()); };
+    Toss t; t.active=true;
+    t.loot.name=jstr("name"); t.loot.value=jint("value"); t.loot.w=jflt("w");
+    t.loot.gw=jint("gw"); t.loot.gh=jint("gh"); t.loot.rarity=jint("rarity"); t.loot.icon=jstr("icon");
+    if (t.loot.name.empty() || world_.driving()) return;
+    float s=std::sin(camYaw_), c=std::cos(camYaw_);
+    t.pos={player_.pos.x+s*0.6f, 1.3f, player_.pos.z+c*0.6f};
+    t.vel={s*5.5f, 3.2f, c*5.5f};
+    t.spin=0;
+    world_.tosses.push_back(t);
+    NOVA_LOGI("discard toss %s", t.loot.name.c_str());
+}
+void Engine::setWaypoint(float x,float z,bool on){ wpX_=x; wpZ_=z; wpOn_=on; }
+void Engine::setPhoneOut(bool on){ phoneOut_=on; }
 void Engine::gyroCalibrate() {
     gyroSmX_ = gyroSmY_ = gyroSmZ_ = 0;
     gyroSteerVal_ = 0;
@@ -180,6 +199,7 @@ void Engine::action(const char* id){
         int li=world_.nearestLoot(player_.pos,3.4f);
         if(li>=0 && !world_.driving()){
             auto& l=world_.loots[li]; l.taken=true;
+            pickupAnimT_=0; // 0.9.3 reach-down animation
             bag_.push_back({l.name,l.value,l.w,l.gw,l.gh,l.rarity,l.icon});
             if(activeMission_=="m3") collectCount_++;
             NOVA_LOGI("loot %s", l.name.c_str());
@@ -331,9 +351,21 @@ void Engine::useMed(){
     else if(hp_<100&&meds_[3]>0){ meds_[3]--; hp_=std::min(100.0f,hp_+50); }
     else if(meds_[1]>0){ meds_[1]--; pain_=0; }
 }
+// 0.9.3 stylised blood spray + ground decal (counts quality-gated, hard caps)
+static void spawnBlood(World& w, Vec3 at, int count, unsigned& rng){
+    auto rnd2=[&](){ rng=rng*1664525u+1013904223u; return (rng>>8)/16777216.0f; };
+    for(int i=0;i<count && (int)w.particles.size()<240;i++){
+        Particle pt; pt.pos=at;
+        pt.vel={(rnd2()-0.5f)*3.0f, rnd2()*2.5f, (rnd2()-0.5f)*3.0f};
+        pt.life=0.5f+rnd2()*0.5f;
+        w.particles.push_back(pt);
+    }
+    if((int)w.decals.size()<40){ Decal dc; dc.pos={at.x,0.06f,at.z}; dc.life=20.0f; dc.size=0.8f+rnd2()*0.7f; w.decals.push_back(dc); }
+}
 void Engine::damagePlayer(float dmg){
     if(armor_>0){ float absorbed=std::min(armor_,dmg*0.6f); armor_-=absorbed; dmg-=absorbed; }
     hp_-=dmg; dmgFlash_=1.0f;
+    spawnBlood(world_, {player_.pos.x,1.2f,player_.pos.z}, qualityTier_==0?5:12, rng_);
     if(rnd()<0.25f) bleed_=true;
     if(rnd()<0.15f) fracture_=true;
     if(hp_<=0) respawnClinic();
@@ -349,6 +381,7 @@ void Engine::respawnClinic(){
 }
 void Engine::hitPed(Ped& p,float dmg,bool /*head*/){
     p.hp-=dmg; hitmark_=1.0f;
+    spawnBlood(world_, {p.pos.x,1.2f,p.pos.z}, qualityTier_==0?6:14, rng_);
     if(p.hp<=0&&p.alive){
         p.alive=false; p.down=true; p.downTimer=8; kills_++;
         if(!p.hostile) wanted_=std::min(5,wanted_+1);
@@ -468,7 +501,35 @@ void Engine::step(float dt){
     gunKick_*=0.8f;
     if(bleed_){ hp_-=1.2f*dt; if(hp_<=0) respawnClinic(); }
     pain_=std::max(0.0f,pain_-dt);
-    if (world_.driving()) {
+    // 0.9.3 pickup/door-reach arm animation timer (0.5s sin curve in Renderer/Skeleton)
+    if (pickupAnimT_>=0) { pickupAnimT_ += dt/0.5f; if (pickupAnimT_>=1.0f) pickupAnimT_=-1; }
+    // 0.9.3 seagull cries near the harbour
+    gullCryT_-=dt;
+    if (gullCryT_<=0) { gullCryT_=7.0f+rnd()*8.0f; if (std::abs(player_.pos.z)<650.0f) soundEvent_="gull"; }
+    // 0.9.3 enter/exit car animation (~0.6s): door swings, player slides in/out,
+    // camera blends in Renderer via RenderState.carAnim. Input is ignored meanwhile.
+    if (carAnimT_>=0) {
+        carAnimT_ += dt/0.6f;
+        float t = std::min(carAnimT_,1.0f);
+        Vehicle& cv = world_.vehicles[carAnimIdx_];
+        float d = t<0.35f ? t/0.35f : (t>0.7f ? (1.0f-t)/0.3f : 1.0f);
+        cv.doorOpen = clampf(d,0.0f,1.0f);
+        Vec3 seat{cv.pos.x,0,cv.pos.z};
+        Vec3 start = carAnimEnter_ ? carAnimFrom_ : seat;
+        Vec3 target = carAnimEnter_ ? seat : carAnimFrom_;
+        float e = t*t*(3.0f-2.0f*t);
+        player_.pos.x = start.x+(target.x-start.x)*e;
+        player_.pos.z = start.z+(target.z-start.z)*e;
+        player_.pos.y = 0; player_.vel = {0,0,0};
+        playerYaw_ = cv.yaw; camYaw_ = cv.yaw;
+        animState_=0; promptCode_=5;
+        if (carAnimT_>=1.0f) {
+            cv.doorOpen=0;
+            if (carAnimEnter_) { world_.drivingIdx=carAnimIdx_; cv.speed=0; cv.traffic=false; }
+            carAnimT_=-1; carAnimIdx_=-1;
+        }
+        actPressed_=false;
+    } else if (world_.driving()) {
         Vehicle* car=world_.curCar();
         throttle_ = (gas_||btnJump_) ? 1.0f : 0.0f;
         brake_ = brakeBtn_ ? 1.0f : 0.0f;
@@ -511,8 +572,12 @@ void Engine::step(float dt){
             }
         }
         if (actPressed_ && std::abs(car->speed) < 0.5f) {
+            // 0.9.3: animated exit (door swing + step out), never into a wall
+            int idx = world_.drivingIdx;
             world_.drivingIdx = -1;
-            placePlayer({car->pos.x + 2.2f, 0, car->pos.z}); // 0.7: never exit into a wall
+            carAnimT_=0; carAnimEnter_=false; carAnimIdx_=idx;
+            carAnimFrom_ = findOpenPoint({car->pos.x + 2.2f, 0, car->pos.z});
+            soundEvent_="door";
         }
         if(world_.driving()){ player_.pos = car->pos; camYaw_ = car->yaw; }
         animState_ = 0; promptCode_=5;
@@ -563,8 +628,8 @@ void Engine::step(float dt){
         else if(d) promptCode_=d->open?2:1; else if(vi>=0) promptCode_=3; else if(li>=0) promptCode_=4;
         if (actPressed_) {
             if (si>=0) { pendingShop_=world_.shops[si].type; }
-            else if (d) { d->open = !d->open; d->target = d->open ? 1.85f : 0.0f; }
-            else if (vi>=0) { world_.drivingIdx = vi; world_.vehicles[vi].speed = 0; world_.vehicles[vi].traffic=false; }
+            else if (d) { d->open = !d->open; d->target = d->open ? 1.85f : 0.0f; pickupAnimT_=0; /* hand reach */ }
+            else if (vi>=0) { carAnimT_=0; carAnimEnter_=true; carAnimIdx_=vi; carAnimFrom_=player_.pos; soundEvent_="door"; }
             else if (li>=0) action("loot");
         }
     }
@@ -579,7 +644,9 @@ void Engine::step(float dt){
     updateMission(dt);
     animTime_ += dt;
     float speed01 = world_.driving() ? 0 : clampf(std::sqrt(player_.vel.x*player_.vel.x+player_.vel.z*player_.vel.z)/5.2f,0,1);
-    skeleton_.update(animTime_, animState_, speed01, dt);
+    float bend = pickupAnimT_>=0 ? std::sin(std::min(pickupAnimT_,1.0f)*3.14159f) : 0.0f;
+    float limp = (fracture_ || hp_<35.0f) ? 1.0f : 0.0f; // 0.9.3 injured pose
+    skeleton_.update(animTime_, animState_, speed01, dt, bend, limp);
 }
 void Engine::frame(float dt){
     if(!initialized_) return;
@@ -608,6 +675,10 @@ void Engine::frame(float dt){
     const MissionDef* m=curMission();
     st.markerOn = m!=nullptr && m->kind==0;
     if(m){ st.markerX=m->x; st.markerZ=m->z; }
+    // 0.9.3 animation/phone/waypoint state for the renderer
+    st.phoneOut=phoneOut_; st.pickupT=pickupAnimT_;
+    st.carAnim=carAnimT_; st.carAnimEnter=carAnimEnter_; st.carAnimIdx=carAnimIdx_;
+    st.wpOn=wpOn_; st.wpX=wpX_; st.wpZ=wpZ_;
     renderer_.render(st, world_, skeleton_);
 }
 std::string Engine::stateJson(){
@@ -627,6 +698,9 @@ std::string Engine::stateJson(){
     addi("prompt",promptCode_); addi("bagValue",bagVal); addi("bagCount",(long)bag_.size());
     { long bc=0; for(auto& b:bag_) bc+=b.gw*b.gh; addi("bagCells",bc); }
     addi("firstPerson",firstPerson_?1:0); addi("slot",slot_); addi("gyroMode",gyroMode_); addf("gyroSteer",gyroSteerVal_);
+    // 0.9.3: bridge detection for driving audio, phone/waypoint state for HUD
+    addi("onBridge",(world_.driving()&&std::abs(player_.pos.x)<12.0f&&std::abs(player_.pos.z)<500.0f)?1:0);
+    addi("phoneOut",phoneOut_?1:0); addi("wpOn",wpOn_?1:0); addf("wpX",wpX_); addf("wpZ",wpZ_);
     addf("dayTime",dayTime_); addi("rain",rain_?1:0);
     { const Vehicle* cc=world_.drivingIdx>=0?&world_.vehicles[world_.drivingIdx]:nullptr; addf("carHp",cc?cc->hp:100); }
     o+="\"shop\":\""+pendingShop_+"\","; pendingShop_="";

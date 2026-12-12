@@ -25,7 +25,9 @@ public class SaveManager {
         public static Item fromJson(JSONObject o){return new Item(o.optString("name","物品"),o.optInt("value",500),o.optDouble("w",1),o.optInt("gw",1),o.optInt("gh",1),o.optInt("rarity",0),o.optString("icon","📦"));}
         public Item copy(){return new Item(name,value,w,gw,gh,rarity,icon);}
     }
-    public int saveVersion=12;
+    public int saveVersion=13;
+    // 0.9.3: big-map waypoint (absent in old saves -> no waypoint)
+    public double waypointX=0, waypointZ=0; public boolean hasWaypoint=false;
     public long currency=20000;
     public List<Item> warehouse=new ArrayList<>();
     public List<String> ownedWeapons=new ArrayList<>();
@@ -84,6 +86,7 @@ public class SaveManager {
             JSONObject md=new JSONObject(); for(Map.Entry<String,Integer> e:meds.entrySet()) md.put(e.getKey(),e.getValue()); o.put("meds",md);
             o.put("completedMissions",new JSONArray(completedMissions)); o.put("activeMission",activeMission);
             o.put("playerX",playerX); o.put("playerZ",playerZ); o.put("hasPos",hasPos); o.put("wanted",wanted);
+            o.put("waypointX",waypointX); o.put("waypointZ",waypointZ); o.put("hasWaypoint",hasWaypoint);
             o.put("outfitColor",outfitColor); o.put("carColor",carColor); o.put("carUpgrade",carUpgrade);
             JSONObject se=new JSONObject(); se.put("sens",sens); se.put("vol",vol); se.put("quality",quality); se.put("showFps",showFps);
             se.put("invertY",invertY); se.put("invertMove",invertMove); se.put("updateUrl",updateUrl); se.put("buttonLayoutJson",buttonLayoutJson);
@@ -130,6 +133,7 @@ public class SaveManager {
             if(o.has("activeMission")) activeMission=o.optString("activeMission","");
             if(o.has("playerX")){ playerX=o.optDouble("playerX",playerX); playerZ=o.optDouble("playerZ",playerZ); hasPos=o.optBoolean("hasPos",true); }
             if(o.has("wanted")) wanted=o.optInt("wanted",0);
+            if(o.has("hasWaypoint")){ hasWaypoint=o.optBoolean("hasWaypoint",false); waypointX=o.optDouble("waypointX",0); waypointZ=o.optDouble("waypointZ",0); }
             if(o.has("outfitColor")) outfitColor=o.optInt("outfitColor",0);
             if(o.has("carColor")) carColor=o.optInt("carColor",-1);
             if(o.has("carUpgrade")) carUpgrade=o.optInt("carUpgrade",0);
@@ -172,7 +176,7 @@ public class SaveManager {
             // harbour). Remap to the TST waterfront spawn; native findOpenPoint also
             // validates on load. Everything else is preserved.
             if(incomingVersion<11){ playerX=20; playerZ=-525; hasPos=true; }
-            saveVersion=12;
+            saveVersion=13; // 0.9.3: waypoint fields added (default none); everything else preserved
             return true;
         }catch(Exception e){ return false; }
     }

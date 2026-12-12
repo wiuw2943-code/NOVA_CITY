@@ -37,7 +37,7 @@ void Skeleton::setOutfit(float r, float g, float b) {
             col(bone, r*0.45f, g*0.45f, b*0.5f);
     }
 }
-void Skeleton::update(float time, int state, float speed01, float dt) {
+void Skeleton::update(float time, int state, float speed01, float dt, float bend, float limp) {
     float target = (state == 1 || state == 2) ? 1.0f : 0.0f;
     blend_ += (target - blend_) * std::min(1.0f, dt * 8.0f);
     float airTarget = state == 3 ? 1.0f : 0.0f;
@@ -58,6 +58,38 @@ void Skeleton::update(float time, int state, float speed01, float dt) {
     setRot("foreR", lerpf(-0.3f - std::max(0.0f, ph) * 0.4f * amp, -0.4f, airBlend_), 0, 0);
     setRot("spine", 0.08f * amp + idle * 0.5f, ph * 0.06f * amp, 0);
     setRot("head", -0.05f * amp, -ph * 0.05f * amp, 0);
+    // 0.9.3 pickup bend: spine pitches forward, both arms reach down-forward,
+    // head looks down; blended over the locomotion pose (bend 0..1).
+    if (bend > 0.001f) {
+        float b = clampf(bend, 0.0f, 1.0f);
+        auto mixRot = [&](const char* n, float rx, float ry, float rz) {
+            int i = idx(n); if (i < 0) return;
+            bones_[i].rx = lerpf(bones_[i].rx, rx, b);
+            bones_[i].ry = lerpf(bones_[i].ry, ry, b);
+            bones_[i].rz = lerpf(bones_[i].rz, rz, b);
+        };
+        mixRot("spine", 0.85f, 0, 0);
+        mixRot("head", 0.45f, 0, 0);
+        mixRot("armL", -1.15f, 0, 0.1f);
+        mixRot("armR", -1.15f, 0, -0.1f);
+        mixRot("foreL", -0.25f, 0, 0);
+        mixRot("foreR", -0.25f, 0, 0);
+    }
+    // 0.9.3 injured pose (fracture / low HP): right arm hangs limp, right leg
+    // drags (reduced swing), spine lists slightly. Stylised, no dismemberment.
+    if (limp > 0.001f) {
+        float b = clampf(limp, 0.0f, 1.0f);
+        auto mixRot2 = [&](const char* n, float rx, float ry, float rz) {
+            int i = idx(n); if (i < 0) return;
+            bones_[i].rx = lerpf(bones_[i].rx, rx, b);
+            bones_[i].ry = lerpf(bones_[i].ry, ry, b);
+            bones_[i].rz = lerpf(bones_[i].rz, rz, b);
+        };
+        mixRot2("armR", 0.15f, 0, -0.35f);
+        mixRot2("foreR", -0.1f, 0, 0);
+        mixRot2("legR", bones_[idx("legR")].rx * 0.35f, 0, -0.06f);
+        mixRot2("spine", bones_[idx("spine")].rx + 0.12f, 0, 0.08f);
+    }
     // world matrices top-down (bones are stored parent-first)
     for (auto& b : bones_) {
         Mat4 local = Mat4::translation(b.offset) * Mat4::rotationX(b.rx) * Mat4::rotationY(b.ry) * Mat4::rotationZ(b.rz);

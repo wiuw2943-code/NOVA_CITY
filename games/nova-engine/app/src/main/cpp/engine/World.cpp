@@ -1,5 +1,6 @@
 #include "World.h"
 #include <cmath>
+#include <algorithm>
 namespace nova {
 static int texForBox(Vec3 c, Vec3 s, float r, float g, float b){
     // 0.6 procedural texture assignment (ids match Renderer TexId)
@@ -96,6 +97,16 @@ void World::building(float x, float z, float w, float d, float h, float r, float
         winBox(*this, {wx, h * 0.58f, z + d/2 + 0.02f}, {1.15f, 1.15f, 0.08f});
         winBox(*this, {wx, h * 0.58f, z - d/2 - 0.02f}, {1.15f, 1.15f, 0.08f});
         box({wx, h * 0.58f + 0.62f, z + d/2 + 0.02f}, {1.3f, 0.1f, 0.1f}, 0.9f, 0.9f, 0.88f, false);
+        // 0.9.3 detail pass (all non-collider, 1:1 metre proportions): full window
+        // frame (sill + sides + center mullion), AC outdoor unit under one window
+        box({wx, h * 0.58f - 0.62f, z + d/2 + 0.03f}, {1.3f, 0.09f, 0.12f}, 0.88f, 0.88f, 0.86f, false); // sill
+        box({wx - 0.62f, h * 0.58f, z + d/2 + 0.02f}, {0.09f, 1.25f, 0.1f}, 0.88f, 0.88f, 0.86f, false);
+        box({wx + 0.62f, h * 0.58f, z + d/2 + 0.02f}, {0.09f, 1.25f, 0.1f}, 0.88f, 0.88f, 0.86f, false);
+        box({wx, h * 0.58f, z + d/2 + 0.03f}, {0.06f, 1.15f, 0.09f}, 0.82f, 0.82f, 0.8f, false); // mullion
+        if (wi == 1) { // AC unit (0.8x0.55x0.3m typical split-system outdoor box) + fan grille
+            box({wx, h * 0.58f - 1.05f, z + d/2 + 0.22f}, {0.85f, 0.58f, 0.32f}, 0.78f, 0.8f, 0.82f, false);
+            box({wx, h * 0.58f - 1.05f, z + d/2 + 0.39f}, {0.6f, 0.4f, 0.02f}, 0.3f, 0.32f, 0.35f, false);
+        }
     }
     winBox(*this, {x - w/2 - 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f});
     winBox(*this, {x + w/2 + 0.02f, h * 0.58f, z}, {0.08f, 1.15f, 1.15f});
@@ -127,8 +138,30 @@ void World::building(float x, float z, float w, float d, float h, float r, float
             float wx = x + wi * w / 3.2f;
             box({wx, h * 0.52f, z + d/2 + 0.45f}, {1.7f, 0.1f, 0.9f}, 0.6f, 0.58f, 0.55f, false); // slab
             box({wx, h * 0.52f + 0.4f, z + d/2 + 0.88f}, {1.7f, 0.7f, 0.05f}, 0.35f, 0.35f, 0.38f, false); // railing
+            // 0.9.3: railing balusters + top rail + side rails + planter box
+            box({wx, h * 0.52f + 0.78f, z + d/2 + 0.88f}, {1.74f, 0.06f, 0.08f}, 0.3f, 0.3f, 0.33f, false);
+            for (int bi = -2; bi <= 2; bi++)
+                box({wx + bi * 0.34f, h * 0.52f + 0.4f, z + d/2 + 0.88f}, {0.05f, 0.72f, 0.05f}, 0.3f, 0.3f, 0.33f, false);
+            box({wx - 0.85f, h * 0.52f + 0.4f, z + d/2 + 0.45f}, {0.05f, 0.72f, 0.9f}, 0.35f, 0.35f, 0.38f, false);
+            box({wx + 0.85f, h * 0.52f + 0.4f, z + d/2 + 0.45f}, {0.05f, 0.72f, 0.9f}, 0.35f, 0.35f, 0.38f, false);
+            box({wx, h * 0.52f + 0.22f, z + d/2 + 0.7f}, {1.2f, 0.22f, 0.3f}, 0.45f, 0.32f, 0.2f, false); // planter
+            box({wx, h * 0.52f + 0.42f, z + d/2 + 0.7f}, {1.1f, 0.2f, 0.26f}, 0.25f, 0.5f, 0.22f, false); // plants
         }
     }
+    // 0.9.3 detail pass: storefront awning (styles 1/5), rooftop stair hut + pipes
+    // (flat-roof styles), downpipe on the side wall. All non-collider decoration.
+    if (style==1 || style==5) {
+        boxR({x, 2.35f, z + d/2 + 0.75f}, {w*0.8f, 0.07f, 1.6f}, 0.8f, 0.3f, 0.25f, -0.38f, 0); // shop awning
+        box({x - w*0.36f, 1.9f, z + d/2 + 1.35f}, {0.06f, 1.9f, 0.06f}, 0.3f, 0.3f, 0.33f, false); // awning posts
+        box({x + w*0.36f, 1.9f, z + d/2 + 1.35f}, {0.06f, 1.9f, 0.06f}, 0.3f, 0.3f, 0.33f, false);
+    }
+    if (style==1||style==2||style==3) {
+        box({x - w/4, h + 0.85f, z + d/5}, {1.8f, 1.7f, 1.6f}, r*0.88f, g*0.88f, b*0.88f, false); // rooftop stair hut
+        box({x - w/4, h + 1.78f, z + d/5}, {2.0f, 0.12f, 1.8f}, 0.4f, 0.4f, 0.43f, false);          // hut cap
+        box({x + w/3, h + 0.5f, z - d/5}, {0.18f, 1.0f, 0.18f}, 0.55f, 0.57f, 0.6f, false);        // vent pipe
+        box({x + w/3, h + 1.05f, z - d/5}, {0.3f, 0.1f, 0.3f}, 0.45f, 0.47f, 0.5f, false);          // pipe cap
+    }
+    box({x + w/2 + 0.12f, h/2, z - d/4}, {0.12f, h, 0.12f}, 0.6f, 0.62f, 0.65f, false); // downpipe
     if (style==3) { // warehouse: roller door + vents
         box({x, 1.3f, z + d/2 + 0.04f}, {3.4f, 2.6f, 0.08f}, 0.55f, 0.57f, 0.6f, false);
         box({x - w/3, h - 0.8f, z + d/2 + 0.04f}, {0.9f, 0.7f, 0.07f}, 0.3f, 0.3f, 0.33f, false);
@@ -174,6 +207,12 @@ void World::build() {
     // colliders, no interiors) to be filled district-by-district in later versions.
     // Landmark-inspired shapes are original stylized interpretations, not copies.
     boxes.clear(); doors.clear(); vehicles.clear(); peds.clear(); loots.clear(); shops.clear(); lamps.clear(); trafficLights.clear();
+    gulls.clear(); tosses.clear();
+    // 0.9.3: seagull flocks circling over Victoria Harbour (few, distance-culled in Renderer)
+    { const float gc[5][4]={{-60,-120,70,30},{120,80,55,24},{-260,200,80,34},{240,-260,65,28},{0,0,90,38}};
+      for(int i=0;i<10;i++){ Gull g; g.center={gc[i%5][0]+(i/5)*30.0f, 0, gc[i%5][1]+(i/5)*-40.0f};
+          g.radius=gc[i%5][2]+(i%3)*12.0f; g.height=gc[i%5][3]+(i%4)*2.5f;
+          g.phase=i*0.83f; g.speed=0.16f+(i%4)*0.03f; gulls.push_back(g); } }
     auto sign=[&](float x,float y,float z,float w,float h,int id,float rotY=0.0f){
         StaticBox sb; sb.center={x,y,z}; sb.size={w,h,0.12f}; sb.color[0]=1;sb.color[1]=1;sb.color[2]=1;sb.color[3]=1;
         sb.collider=false; sb.tex=12+id; sb.uvScale=1.0f; sb.emissive=1.25f; sb.rotY=rotY; boxes.push_back(sb);
@@ -397,11 +436,52 @@ void World::build() {
         float h=14+rnd()*rnd()*85;                             // 14..~99m towers
         float cr=0.55f+rnd()*0.3f, cg=0.52f+rnd()*0.28f, cb=0.5f+rnd()*0.3f;
         box({x,h/2,z}, {w,h,d}, cr,cg,cb);
-        if(rnd()<0.5f) boxes.back().emissiveNight=0.18f;       // lit windows feel at night
+        boxes.back().emissiveNight=0.35f;       // lit windows feel at night
         if(rnd()<0.3f) box({x,h+1.2f,z}, {w*0.5f,2.4f,d*0.5f}, cr*0.9f,cg*0.9f,cb*0.9f, false); // rooftop block
     }
     // Causeway Bay / North Point denser shore massing (east island)
-    for(float gx=600;gx<=1250;gx+=48){ float h=25+rnd()*55; box({gx+(rnd()-0.5f)*14,h/2,600+(rnd()-0.5f)*30}, {20+rnd()*14,h,20+rnd()*14}, 0.6f+rnd()*0.25f,0.58f+rnd()*0.22f,0.55f+rnd()*0.25f); boxes.back().emissiveNight=0.2f; }
+    for(float gx=600;gx<=1250;gx+=48){ float h=25+rnd()*55; box({gx+(rnd()-0.5f)*14,h/2,600+(rnd()-0.5f)*30}, {20+rnd()*14,h,20+rnd()*14}, 0.6f+rnd()*0.25f,0.58f+rnd()*0.22f,0.55f+rnd()*0.25f); boxes.back().emissiveNight=0.35f; }
+    // ===== 0.9.3 vegetation: palms / banyans / pines / bushes / grass / planters =====
+    // Trunks collide; canopies, bushes and tufts do not. Counts kept modest for
+    // the Kirin 985 (static batch; see README perf notes).
+    auto palm=[&](float x,float z,float h){
+        box({x,h/2,z}, {0.28f,h,0.28f}, 0.45f,0.36f,0.26f); // trunk (collider)
+        for(int i=0;i<6;i++){ float a=i*1.047f;
+            boxR({x+std::sin(a)*1.1f,h+0.15f,z+std::cos(a)*1.1f}, {0.5f,0.06f,2.4f}, 0.16f,0.42f,0.2f, 0.35f, a); }
+        box({x,h+0.1f,z}, {0.5f,0.35f,0.5f}, 0.4f,0.3f,0.18f, false); // crown
+    };
+    auto banyan=[&](float x,float z,float s){
+        box({x,1.4f*s,z}, {0.5f*s,2.8f*s,0.5f*s}, 0.4f,0.3f,0.2f); // trunk (collider)
+        box({x,3.4f*s,z}, {3.6f*s,1.6f*s,3.6f*s}, 0.15f,0.4f,0.18f, false);
+        box({x+1.2f*s,2.9f*s,z+0.8f*s}, {2.2f*s,1.2f*s,2.2f*s}, 0.18f,0.45f,0.2f, false);
+        box({x-1.1f*s,3.0f*s,z-0.9f*s}, {2.0f*s,1.1f*s,2.0f*s}, 0.13f,0.38f,0.16f, false);
+    };
+    auto pine=[&](float x,float z,float h){
+        box({x,0.9f,z}, {0.3f,1.8f,0.3f}, 0.38f,0.28f,0.18f); // trunk (collider)
+        boxR({x,1.8f+h*0.35f,z}, {1.9f,h*0.7f,1.9f}, 0.1f,0.32f,0.16f, 0, 0.785f);
+        boxR({x,1.8f+h*0.75f,z}, {1.2f,h*0.55f,1.2f}, 0.12f,0.36f,0.18f, 0, 0.785f);
+    };
+    auto bush=[&](float x,float z,float s){
+        box({x,0.35f*s,z}, {1.1f*s,0.7f*s,1.1f*s}, 0.16f,0.4f,0.2f, false);
+        box({x+0.4f*s,0.5f*s,z+0.3f*s}, {0.7f*s,0.5f*s,0.7f*s}, 0.2f,0.46f,0.22f, false);
+    };
+    // palm rows on both promenades (keep the bridge corridor |x|<10 clear)
+    for(float x=-320;x<=320;x+=32){ if(std::abs(x)<10) continue; palm(x+(rnd()-0.5f)*6,-516,4.5f+rnd()*1.5f); palm(x+(rnd()-0.5f)*6,516,4.5f+rnd()*1.5f); }
+    // banyans in detailed districts (sidewalk spots, clear of doors/roads)
+    const float banSpots[10][2]={{-30,-560},{70,-560},{-120,-600},{150,-600},{30,560},{-90,560},{180,600},{400,600},{-30,-840},{60,-840}};
+    for(auto& bs:banSpots) banyan(bs[0],bs[1],0.9f+rnd()*0.4f);
+    // pines on the Peak slopes + Lion Rock foot
+    for(int i=0;i<14;i++) pine(60+rnd()*260, 900+rnd()*220, 3.5f+rnd()*2.5f);
+    for(int i=0;i<10;i++) pine(380+rnd()*240, -1420+rnd()*180, 3.5f+rnd()*2.5f);
+    // bushes + grass tufts + planters along promenades and district streets
+    for(int i=0;i<40;i++){ float x=-340+rnd()*680; bush(x, (i%2? -528:528)+(rnd()-0.5f)*4, 0.8f+rnd()*0.5f); }
+    for(int i=0;i<24;i++){ float x=-200+rnd()*400; bush(x, -570-rnd()*90, 0.7f+rnd()*0.5f); }
+    for(int i=0;i<120;i++){ float x=-500+rnd()*1000, z=(rnd()<0.5f? -520-rnd()*140 : 520+rnd()*140);
+        box({x,0.22f,z}, {0.5f,0.45f,0.5f}, 0.2f,0.48f,0.22f, false); } // grass tufts (no collider)
+    for(float x=-300;x<=300;x+=50){ // promenade planters with shrubs (bridge corridor clear)
+        if(std::abs(x)<10) continue;
+        box({x,0.3f,-530}, {2.2f,0.6f,1.0f}, 0.55f,0.5f,0.45f); bush(x,-530,1.1f);
+        box({x,0.3f,530}, {2.2f,0.6f,1.0f}, 0.55f,0.5f,0.45f); bush(x,530,1.1f); }
     // ===== shops (zones in front of doors) =====
     auto shop=[&](float x,float z,const char* t,const char* n){ ShopZone s; s.x=x; s.z=z; s.type=t; s.name=n; shops.push_back(s); };
     shop(0,-852,"gun","槍店·旺角"); shop(0,628,"store","便利店·中環"); shop(420,588,"clinic","診所·灣仔");
@@ -411,23 +491,23 @@ void World::build() {
     auto addCar=[&](float x,float z,float yaw,const char* type,const char* name,float r,float g,float b,float ms,bool pol=false,bool traf=false){
         Vehicle v; v.pos={x,0,z}; v.yaw=yaw; v.type=type; v.name=name; v.color[0]=r;v.color[1]=g;v.color[2]=b;v.color[3]=1; v.maxSpeed=ms; v.police=pol; v.traffic=traf; vehicles.push_back(v);
     };
-    addCar(14,-535,1.57f,"sedan","轿车",0.8f,0.2f,0.15f,22);
-    addCar(-24,-535,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,22);
-    addCar(30,535,-1.57f,"suv","SUV",0.3f,0.3f,0.35f,21);
-    addCar(-18,535,-1.57f,"pickup","皮卡",0.25f,0.45f,0.7f,20);
-    addCar(10,-870,0,"moto","摩托车",0.85f,0.35f,0.1f,28);
-    addCar(-580,-845,1.57f,"sedan","轿车",0.2f,0.6f,0.3f,22);
-    addCar(430,565,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,22);
-    addCar(112,-588,0.5f,"police","警车",0.9f,0.9f,0.95f,26,true);
-    addCar(-60,-528,1.57f,"bus","双层巴士",0.85f,0.65f,0.15f,18);      // parked double-decker (TST)
-    addCar(90,528,-1.57f,"bus","双层巴士",0.75f,0.2f,0.15f,18);       // parked double-decker (Central)
-    addCar(-200,545,1.57f,"tram","叮叮车",0.15f,0.5f,0.3f,12,false,true); // tram traffic (island shore)
-    addCar(260,545,-1.57f,"tram","叮叮车",0.7f,0.3f,0.55f,12,false,true);
+    addCar(14,-535,1.57f,"sedan","轿车",0.8f,0.2f,0.15f,46);
+    addCar(-24,-535,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,46);
+    addCar(30,535,-1.57f,"suv","SUV",0.3f,0.3f,0.35f,42);
+    addCar(-18,535,-1.57f,"pickup","皮卡",0.25f,0.45f,0.7f,40);
+    addCar(10,-870,0,"moto","摩托车",0.85f,0.35f,0.1f,52);
+    addCar(-580,-845,1.57f,"sedan","轿车",0.2f,0.6f,0.3f,46);
+    addCar(430,565,1.57f,"taxi","出租车",0.95f,0.8f,0.2f,46);
+    addCar(112,-588,0.5f,"police","警车",0.9f,0.9f,0.95f,48,true);
+    addCar(-60,-528,1.57f,"bus","双层巴士",0.85f,0.65f,0.15f,28);      // parked double-decker (TST)
+    addCar(90,528,-1.57f,"bus","双层巴士",0.75f,0.2f,0.15f,28);       // parked double-decker (Central)
+    addCar(-200,545,1.57f,"tram","叮叮车",0.15f,0.5f,0.3f,14,false,true); // tram traffic (island shore)
+    addCar(260,545,-1.57f,"tram","叮叮车",0.7f,0.3f,0.55f,14,false,true);
     addCar(-300,-300,0,"ferry","渡轮",0.94f,0.94f,0.92f,8,false,true);    // harbour ferry (decorative route)
-    addCar(3,-200,0,"sedan","轿车",0.6f,0.6f,0.65f,22,false,true);    // bridge traffic
-    addCar(-3,240,3.14f,"sedan","轿车",0.25f,0.45f,0.7f,22,false,true);
+    addCar(3,-200,0,"sedan","轿车",0.6f,0.6f,0.65f,46,false,true);    // bridge traffic
+    addCar(-3,240,3.14f,"sedan","轿车",0.25f,0.45f,0.7f,46,false,true);
     policeCar.pos={112,0,-588}; policeCar.yaw=0.5f; policeCar.police=true; policeCar.type="police"; policeCar.name="警车";
-    policeCar.color[0]=0.9f;policeCar.color[1]=0.9f;policeCar.color[2]=0.95f;policeCar.color[3]=1; policeCar.maxSpeed=27;
+    policeCar.color[0]=0.9f;policeCar.color[1]=0.9f;policeCar.color[2]=0.95f;policeCar.color[3]=1; policeCar.maxSpeed=48;
     // ===== pedestrians (detailed districts only) =====
     const float pedSpots[11][2]={{-60,-540},{30,-545},{100,-560},{-150,-560},{20,540},{-90,545},{140,555},{430,560},{-20,-855},{50,-850},{-580,-855}};
     for(int i=0;i<11;i++){
@@ -462,6 +542,28 @@ void World::build() {
     drivingIdx=-1;
 }
 void World::update(float dt) {
+    // 0.9.3: blood particles (gravity, short life) + decals (fade over ~20s)
+    for (auto& pt : particles) {
+        if (pt.life<=0) continue;
+        pt.life-=dt; pt.vel.y-=9.0f*dt; pt.pos+=pt.vel*dt;
+        if (pt.pos.y<0.05f) { pt.pos.y=0.05f; pt.vel={0,0,0}; }
+    }
+    particles.erase(std::remove_if(particles.begin(),particles.end(),[](const Particle& q){ return q.life<=0; }),particles.end());
+    for (auto& dc : decals) dc.life-=dt;
+    decals.erase(std::remove_if(decals.begin(),decals.end(),[](const Decal& q){ return q.life<=0; }),decals.end());
+    // 0.9.3: discarded items fly in an arc, land, and become pickup loot again
+    for (auto& t : tosses) {
+        if (!t.active) continue;
+        t.vel.y -= 14.0f * dt;
+        t.pos += t.vel * dt;
+        t.spin += dt * 7.0f;
+        if (t.pos.y <= 0.35f) {
+            t.active = false;
+            t.loot.pos = {t.pos.x, 0.6f, t.pos.z};
+            t.loot.taken = false;
+            loots.push_back(t.loot);
+        }
+    }
     // 0.8.1: substep door swing (<=1/60 chunks) so a frame spike can't snap a door
     // panel through the player; player depenetration in stepBody then resolves any
     // overlap against the (now always-colliding) door AABB instead of clipping.
@@ -537,9 +639,17 @@ int World::nearestShop(Vec3 p, float maxDist){
 }
 void Vehicle::drive(float throttle, float steer, float brake, bool handbrake, float dt) {
     const float maxRev = -9.0f;
-    speed += throttle * 9.0f * dt;
-    speed -= speed * 0.6f * dt;
-    if (brake > 0) speed -= (speed > 0 ? 14.0f : -6.0f) * brake * dt;
+    // 0.9.3 acceleration curve: strong low-end, tapering to zero at maxSpeed.
+    // Old model (speed += 9*dt; speed -= 0.6*speed*dt) equilibrated at 15 m/s
+    // (54 km/h) for EVERY vehicle — the reported "speed stops rising" bug.
+    float headroom = clampf(1.0f - speed / maxSpeed, 0.0f, 1.0f);
+    speed += throttle * 10.0f * headroom * dt;
+    speed -= speed * 0.02f * dt; // mild aero drag (equilibrium ~92-97% of maxSpeed, host-tested)
+    if (throttle == 0 && brake == 0) speed -= (speed > 0 ? 1.0f : (speed < 0 ? -1.0f : 0.0f)) * 0.6f * dt; // rolling resistance
+    // 0.9.3 reverse gear (GTA style): brake key brakes while moving forward;
+    // at standstill / crawling it becomes REVERSE (capped at maxRev -9 m/s).
+    // Old code had the sign wrong: brake at standstill accelerated FORWARD.
+    if (brake > 0) speed -= (speed > 0.3f ? 14.0f : 7.0f) * brake * dt;
     if (handbrake) speed -= speed * 2.2f * dt;
     speed = clampf(speed, maxRev, maxSpeed);
     if (std::abs(speed) < 0.05f && throttle == 0) speed = 0;

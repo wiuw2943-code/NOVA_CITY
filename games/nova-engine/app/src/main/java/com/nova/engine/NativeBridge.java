@@ -37,4 +37,8 @@ public class NativeBridge {
     // 0.9.1: crash-loop safe mode (256 textures, no MSAA, smooth tier) + NPC toggle (default OFF)
     public static native void nativeSetSafeMode(boolean on);
     public static native void nativeSetNpcsEnabled(boolean on);
+    // 0.9.3: discard toss, big-map waypoint, phone viewmodel
+    public static native void nativeDiscard(String itemJson);
+    public static native void nativeSetWaypoint(float x, float z, boolean on);
+    public static native void nativeSetPhoneOut(boolean on);
 }

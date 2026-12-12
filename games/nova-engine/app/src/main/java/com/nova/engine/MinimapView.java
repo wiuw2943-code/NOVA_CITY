@@ -67,6 +67,14 @@ public class MinimapView extends View {
             if(pd.optInt(2)==1) blip(cv,cx,cy,scale,px,pz,(float)pd.optDouble(0),(float)pd.optDouble(1),Color.rgb(240,80,80),"hostile");
         }
         if(state.optInt("markerOn",0)==1) blip(cv,cx,cy,scale,px,pz,(float)state.optDouble("markerX",0),(float)state.optDouble("markerZ",0),Color.rgb(255,210,60),"mission");
+        if(state.optInt("wpOn",0)==1){ // 0.9.3 waypoint cross (cyan)
+            float wx2=cx+((float)state.optDouble("wpX",0)-px)*scale, wy2=cy+((float)state.optDouble("wpZ",0)-pz)*scale;
+            float dx=wx2-cx, dy=wy2-cy; float dd=(float)Math.hypot(dx,dy); float RR=Math.min(w,h)/2f-10;
+            if(dd>RR){ wx2=cx+dx/dd*RR; wy2=cy+dy/dd*RR; }
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(Color.rgb(80,220,255));
+            cv.drawCircle(wx2,wy2,9,p); cv.drawLine(wx2-12,wy2,wx2+12,wy2,p); cv.drawLine(wx2,wy2-12,wx2,wy2+12,p);
+            p.setStyle(Paint.Style.FILL);
+        }
         p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); p.setTextSize(20); p.setTextAlign(Paint.Align.CENTER);
         cv.drawText("N",cx,cy-R+22,p);
         // player arrow: forward=(sin yaw, cos yaw); map angle from north clockwise

@@ -1,1 +1,1 @@
-{"apkUrl":"https://example.com/nova/NOVA_ENGINE_0.9.2-debug.apk","changelog":"NOVA CITY 0.9.2：陀螺仪左右方向修正（真机反馈左右反了，本版改默认方向，上下保持 0.8.1 的修正）；覆盖安装存档自动保留，若之前开过「陀螺仪方向反转」本版会自动关掉，别再手动开。","version":"0.9.2","versionCode":12}
+{"apkUrl": "https://example.com/nova/NOVA_ENGINE_0.9.3-debug.apk", "changelog": "NOVA CITY 0.9.3：双指操作修复（摇杆先按也能转视角）、车辆倒车挡与真实极速、驾驶/环境音效（发动机/胎噪/桥上风声与接缝声/海浪/海鸥/脚步）、手机模型与 NOVA OS 应用界面、大地图航点、暗区式背包（左侧人物+装备）、第一人称手臂、上车/拾取/丢弃动画、海鸥与动态海面、车辆损伤阶段、夜间亮度提升、植被增加。覆盖安装存档自动保留。", "version": "0.9.3", "versionCode": 13}

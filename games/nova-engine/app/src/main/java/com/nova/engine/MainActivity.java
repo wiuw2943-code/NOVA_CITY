@@ -53,16 +53,20 @@ import javax.microedition.khronos.opengles.GL10;
 /** Merged NOVA ENGINE 0.4: C++ GLES3 engine (NativeBridge) + Java text UI.
  *  No WebView. GLSurfaceView owns EGL; C++ renders scene + real blur/refraction glass. */
 public class MainActivity extends Activity {
-    public static final String VERSION="0.9.2"; public static final int VERSION_CODE=12;
+    public static final String VERSION="0.9.3"; public static final int VERSION_CODE=13;
     private SaveManager save;
     private GLSurfaceView glView;
     private FrameLayout root, hud, homeScreen, subScreen, loadingScreen, bagScreen, pauseScreen, layoutScreen;
     private LinearLayout subBody;
     private TextView subTitle, hudHp, hudInfo, hudWeapon, hudPrompt, hudMission, hudStars, hudSpeed, hudFps, homeStats, loadTip;
-    private TextView hudClock;
+    private TextView hudClock, hudWp;
     private LinearLayout hudStatusRow; private View chipBleed, chipFracture, chipPain;
     private String lastWid="";
     private android.media.SoundPool soundPool; private int sndShot=0,sndHorn=0,sndCrash=0,sndSwing=0,sndBusted=0;
+    // 0.9.3 ambient/driving audio (loops + one-shots)
+    private int sndEngine=0,sndRoad=0,sndWind=0,sndCity=0,sndSea=0,sndJoint=0,sndGull=0,sndStep=0,sndDoor=0;
+    private int strEngine=0,strRoad=0,strWind=0,strCity=0,strSea=0;
+    private float lastJointZ=0; private long lastStepMs=0;
     private ProgressBar loadBar;
     private MinimapView minimap;
     private JoystickView joystick;
@@ -187,6 +191,7 @@ public class MainActivity extends Activity {
     private void pushSaveToNative(){
         if(!NativeBridge.LOADED) return;
         try{ NativeBridge.nativeApplySave(save.exportText()); }catch(Throwable ignored){}
+        try{ NativeBridge.nativeSetWaypoint((float)save.waypointX,(float)save.waypointZ,save.hasWaypoint); }catch(Throwable ignored){}
         pushSettingsToNative();
     }
     /** Merge native gameplay export (currency/kills/bag/missions) into Java save. */
@@ -279,34 +284,13 @@ public class MainActivity extends Activity {
         });
         glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
         root.addView(glView,new FrameLayout.LayoutParams(-1,-1));
-        // 0.7 multi-touch look: track the look finger by pointer ID. The old listener used
-        // pointer-0 coordinates and only ACTION_DOWN, so while the joystick finger was down
-        // the look finger's deltas were wrong/lost ("画面无法移动"). HUD buttons and the
-        // joystick are separate views on top and consume their own pointers first; any
-        // pointer reaching glView is a look drag and combines with gyro in C++.
-        glView.setOnTouchListener(new View.OnTouchListener(){
-            int lookId=-1; float lx=0,ly=0;
-            public boolean onTouch(View v,MotionEvent e){
-                if(!inGame||paused) return false;
-                int act=e.getActionMasked();
-                if(act==MotionEvent.ACTION_DOWN||act==MotionEvent.ACTION_POINTER_DOWN){
-                    if(lookId<0){ int i=e.getActionIndex(); lookId=e.getPointerId(i); lx=e.getX(i); ly=e.getY(i); }
-                    return true;
-                }
-                if(act==MotionEvent.ACTION_MOVE&&lookId>=0){
-                    int i=e.findPointerIndex(lookId);
-                    if(i>=0){ NativeBridge.nativeLook(e.getX(i)-lx, e.getY(i)-ly); lx=e.getX(i); ly=e.getY(i); }
-                    return true;
-                }
-                if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_POINTER_UP||act==MotionEvent.ACTION_CANCEL){
-                    int i=e.getActionIndex();
-                    if(e.getPointerId(i)==lookId) lookId=-1;
-                    return true;
-                }
-                return false;
-            }
-        });
-        buildHud(); buildHome(); buildSub(); buildLoading(); buildBag(); buildPause(); buildLayoutEditor();
+        // 0.9.3: look-drag moved to Activity.dispatchTouchEvent (see below).
+        // User repro: joystick FIRST then look finger = camera dead; look first
+        // = both work. The glView listener only saw pointers that survived
+        // dispatch through the HUD layer; when the joystick grabbed the first
+        // pointer, later pointers could be swallowed before reaching glView.
+        // Activity-level observation sees EVERY pointer regardless of order.
+        buildHud(); buildHome(); buildSub(); buildLoading(); buildBag(); buildPause(); buildLayoutEditor(); buildMap();
         setContentView(root);
         hideBars();
         showHome();
@@ -322,6 +306,56 @@ public class MainActivity extends Activity {
         if(inGame) pullNativeToSave(); if(save!=null) save.save(); }
     @Override protected void onResume(){ super.onResume(); glView.onResume(); hideBars();
         if(sensorMgr!=null&&gyroSensor!=null) sensorMgr.registerListener(gyroListener,gyroSensor,SensorManager.SENSOR_DELAY_GAME); }
+    // ---------- 0.9.3 multi-touch look (Activity level) ----------
+    // Observes every MotionEvent before views consume them. A pointer that
+    // lands on empty screen (not on joystick/buttons/minimap) becomes the
+    // look pointer, tracked by ID; its MOVE deltas go to nativeLook and ADD
+    // with gyro in C++. Works whether joystick or look finger goes down first.
+    private int lookId=-1; private float lookLX=0, lookLY=0;
+    private boolean onControl(float wx,float wy){
+        int[] loc=new int[2];
+        getWindow().getDecorView().getLocationOnScreen(loc);
+        float sx=wx+loc[0], sy=wy+loc[1];
+        if(joystick!=null&&joystick.getVisibility()==View.VISIBLE){
+            joystick.getLocationOnScreen(loc);
+            if(sx>=loc[0]&&sx<=loc[0]+joystick.getWidth()&&sy>=loc[1]&&sy<=loc[1]+joystick.getHeight()) return true;
+        }
+        if(minimap!=null&&minimap.getVisibility()==View.VISIBLE){
+            minimap.getLocationOnScreen(loc);
+            if(sx>=loc[0]&&sx<=loc[0]+minimap.getWidth()&&sy>=loc[1]&&sy<=loc[1]+minimap.getHeight()) return true;
+        }
+        for(Button b:touchBtns.values()){
+            if(b.getVisibility()!=View.VISIBLE) continue;
+            b.getLocationOnScreen(loc);
+            if(sx>=loc[0]&&sx<=loc[0]+b.getWidth()&&sy>=loc[1]&&sy<=loc[1]+b.getHeight()) return true;
+        }
+        return false;
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e){
+        if(inGame&&!paused&&NativeBridge.LOADED){
+            int act=e.getActionMasked();
+            if(act==MotionEvent.ACTION_DOWN||act==MotionEvent.ACTION_POINTER_DOWN){
+                int i=e.getActionIndex();
+                if(lookId<0&&!onControl(e.getX(i),e.getY(i))){
+                    lookId=e.getPointerId(i); lookLX=e.getX(i); lookLY=e.getY(i);
+                }
+            } else if(act==MotionEvent.ACTION_MOVE&&lookId>=0){
+                int i=e.findPointerIndex(lookId);
+                if(i>=0){ NativeBridge.nativeLook(e.getX(i)-lookLX,e.getY(i)-lookLY); lookLX=e.getX(i); lookLY=e.getY(i); }
+            } else if(act==MotionEvent.ACTION_UP||act==MotionEvent.ACTION_POINTER_UP||act==MotionEvent.ACTION_CANCEL){
+                int i=e.getActionIndex();
+                if(e.getPointerId(i)==lookId){
+                    lookId=-1;
+                    // hand over to another still-down non-control pointer if any
+                    for(int k=0;k<e.getPointerCount();k++){
+                        if(k==i) continue;
+                        if(!onControl(e.getX(k),e.getY(k))){ lookId=e.getPointerId(k); lookLX=e.getX(k); lookLY=e.getY(k); break; }
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(e);
+    }
     @Override public void onBackPressed(){ if(inGame) pauseGame(); else super.onBackPressed(); }
     @Override public boolean onKeyDown(int code,KeyEvent e){
         switch(code){
@@ -384,6 +418,10 @@ public class MainActivity extends Activity {
         hud.addView(hudStatusRow,lp(-2,-2,Gravity.LEFT|Gravity.BOTTOM,14,0,0,150));
         hudClock=mkText("",13,Color.WHITE); hudClock.setBackground(glass(60,100)); hudClock.setPadding(12,6,12,6);
         hud.addView(hudClock,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,58,0,0));
+        hudWp=mkText("",13,Color.rgb(120,230,255)); hudWp.setBackground(glass(60,100)); hudWp.setPadding(12,6,12,6);
+        hudWp.setVisibility(View.GONE);
+        hud.addView(hudWp,lp(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL,0,96,0,0));
+        minimap.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showBigMap(); } }); // 0.9.3 tap minimap = big map
         hudFps=mkText("",12,Color.rgb(160,255,160));
         hud.addView(hudFps,lp(-2,-2,Gravity.TOP|Gravity.LEFT,240,16,0,0));
         joystick=new JoystickView(this);
@@ -408,6 +446,7 @@ public class MainActivity extends Activity {
         addTouchBtn("btnHorn","喇叭",58,0);
         addTouchBtn("btnGas","油门",72,Color.argb(90,60,170,110));
         addTouchBtn("btnBrake","刹车",64,Color.argb(90,200,60,60));
+        addTouchBtn("btnReverse","倒车",64,Color.argb(90,200,140,40)); // 0.9.3: same brake input, GTA-style reverse at standstill
         addTouchBtn("btnLeft","◀",64,0);
         addTouchBtn("btnRight","▶",64,0);
         addTouchBtn("btnHand","手刹",58,0);
@@ -422,12 +461,14 @@ public class MainActivity extends Activity {
         b.setTag(id);
         b.setOnTouchListener(new View.OnTouchListener(){
             public boolean onTouch(View v,MotionEvent e){
-                boolean down=e.getActionMasked()==MotionEvent.ACTION_DOWN;
-                boolean up=e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL;
+                // 0.9.3: accept POINTER_DOWN/UP too so a button pressed while
+                // joystick+look fingers are already down still registers.
+                boolean down=e.getActionMasked()==MotionEvent.ACTION_DOWN||e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN;
+                boolean up=e.getActionMasked()==MotionEvent.ACTION_UP||e.getActionMasked()==MotionEvent.ACTION_POINTER_UP||e.getActionMasked()==MotionEvent.ACTION_CANCEL;
                 if(!down&&!up) return true;
                 if(id.equals("btnFire")) NativeBridge.nativeSetBtn("fire",down);
                 else if(id.equals("btnGas")) NativeBridge.nativeSetBtn("gas",down);
-                else if(id.equals("btnBrake")) NativeBridge.nativeSetBtn("brake",down);
+                else if(id.equals("btnBrake")||id.equals("btnReverse")) NativeBridge.nativeSetBtn("brake",down);
                 else if(id.equals("btnLeft")) NativeBridge.nativeSetBtn("left",down);
                 else if(id.equals("btnRight")) NativeBridge.nativeSetBtn("right",down);
                 else if(id.equals("btnHand")) NativeBridge.nativeSetBtn("hand",down);
@@ -445,7 +486,7 @@ public class MainActivity extends Activity {
                     else if(id.equals("btnBag")) showBag();
                     else if(id.equals("btnPause")) pauseGame();
                     else if(id.equals("btnSettings")){ settingsFromGame=true; paused=true; showSettings(); }
-                    else if(id.equals("btnPhone")) showPhone();
+                    else if(id.equals("btnPhone")) onPhoneBtn();
                 }
                 return true;
             }
@@ -456,10 +497,13 @@ public class MainActivity extends Activity {
     private JSONObject defaultLayout(){
         try{
             JSONObject o=new JSONObject();
-            putL(o,"joy",11,80,1,1); putL(o,"btnFire",89,72,1,1); putL(o,"btnAds",77,63,1,1); putL(o,"btnJump",78,86,1,1);
-            putL(o,"btnDoor",70,50,1,1); putL(o,"btnCar",70,36,1,1); putL(o,"btnLoot",88,48,1,1); putL(o,"btnReload",80,45,1,1);
-            putL(o,"btnSwap",89,32,1,1); putL(o,"btnMed",80,31,1,1); putL(o,"btnView",70,20,1,1); putL(o,"btnBag",62,13,1,1); putL(o,"btnPause",54,9,1,1); putL(o,"btnPhone",62,26,1,1); putL(o,"btnSettings",46,9,1,1);
-            putL(o,"btnGas",90,74,1,1); putL(o,"btnBrake",78,76,1,1); putL(o,"btnLeft",12,74,1,1); putL(o,"btnRight",24,74,1,1); putL(o,"btnHand",90,54,1,1); putL(o,"btnHorn",78,54,1,1);
+            // 0.9.3: default layout spread like a normal mobile FPS (user: buttons
+            // were clustered on the right). Only the DEFAULT changed — a saved
+            // custom layout in the save file is kept untouched.
+            putL(o,"joy",11,80,1,1); putL(o,"btnFire",88,74,1,1); putL(o,"btnAds",76,66,1,1); putL(o,"btnJump",79,87,1,1);
+            putL(o,"btnDoor",68,52,1,1); putL(o,"btnCar",68,38,1,1); putL(o,"btnLoot",88,50,1,1); putL(o,"btnReload",78,48,1,1);
+            putL(o,"btnSwap",89,34,1,1); putL(o,"btnMed",79,33,1,1); putL(o,"btnView",66,18,1,1); putL(o,"btnBag",54,14,1,1); putL(o,"btnPause",48,10,1,1); putL(o,"btnPhone",58,26,1,1); putL(o,"btnSettings",40,10,1,1);
+            putL(o,"btnGas",90,76,1,1); putL(o,"btnBrake",77,78,1,1); putL(o,"btnReverse",77,62,1,1); putL(o,"btnLeft",12,76,1,1); putL(o,"btnRight",25,76,1,1); putL(o,"btnHand",90,56,1,1); putL(o,"btnHorn",78,46,1,1);
             return o;
         }catch(Exception e){ return new JSONObject(); }
     }
@@ -500,7 +544,7 @@ public class MainActivity extends Activity {
     private void updateControlVisibility(){
         boolean driving=lastState!=null&&lastState.optInt("driving",0)==1;
         String[] foot={"btnFire","btnAds","btnJump","btnDoor","btnLoot","btnReload","btnSwap","btnMed","btnView"};
-        String[] car={"btnGas","btnBrake","btnLeft","btnRight","btnHand","btnHorn"};
+        String[] car={"btnGas","btnBrake","btnReverse","btnLeft","btnRight","btnHand","btnHorn"};
         for(String k:foot){ Button b=touchBtns.get(k); if(b!=null) b.setVisibility(driving?View.GONE:View.VISIBLE); }
         for(String k:car){ Button b=touchBtns.get(k); if(b!=null) b.setVisibility(driving?View.VISIBLE:View.GONE); }
         Button carBtn=touchBtns.get("btnCar"); if(carBtn!=null) carBtn.setText(driving?"下车":"上车");
@@ -544,6 +588,19 @@ public class MainActivity extends Activity {
                         if(s.optInt("driving")==1) hudSpeed.setText(Math.round(s.optDouble("speed"))+" km/h · 车况 "+Math.round(s.optDouble("carHp",100))+"%");
                         String shop=s.optString("shop",""); if(shop.length()>0) showShop(shop);
                         String snd=s.optString("sound",""); if(snd.length()>0) playSound(snd);
+                        updateAudio(s); // 0.9.3 ambient/driving loops
+                        // 0.9.3 waypoint distance/direction hint
+                        if(s.optInt("wpOn")==1){
+                            double dx=s.optDouble("wpX")-s.optDouble("px"), dz=s.optDouble("wpZ")-s.optDouble("pz");
+                            double dist=Math.hypot(dx,dz);
+                            double yaw=s.optDouble("yaw");
+                            double fx=Math.sin(yaw), fz=Math.cos(yaw);
+                            double dot=(dx*fx+dz*fz)/Math.max(1,dist);
+                            double cross=(fz*dx-fx*dz)/Math.max(1,dist);
+                            String arrow=dot>0.7?"↑":dot<-0.7?"↓":cross>0?"→":"←";
+                            hudWp.setText("航点 "+arrow+" "+Math.round(dist)+"m");
+                            hudWp.setVisibility(View.VISIBLE);
+                        } else hudWp.setVisibility(View.GONE);
                         hudFps.setText(save.showFps?Math.round(s.optDouble("fps"))+" FPS":"");
                         updateControlVisibility();
                         minimap.invalidate();
@@ -723,7 +780,14 @@ public class MainActivity extends Activity {
             b.setPositiveButton("出售",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
                 save.warehouse.remove(idx); save.currency+=Math.round(it.value*save.fluct); save.save(); showWarehouse(); } });
             b.setNeutralButton("丢弃",new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d,int w){
-                save.warehouse.remove(idx); save.save(); showWarehouse(); } });
+                save.warehouse.remove(idx); save.save();
+                // 0.9.3: in-game discard tosses the item onto the ground (arc anim, pickup-able)
+                if(inGame&&NativeBridge.LOADED){
+                    try{ NativeBridge.nativeDiscard(it.toJson().toString()); }catch(Exception ignored){}
+                    toast("已丢出："+it.name+"（地上可捡回）");
+                    if(bagScreen.getVisibility()==View.VISIBLE){ bagScreen.setVisibility(View.GONE); paused=false; }
+                } else showWarehouse();
+            } });
         }
         b.setNegativeButton("关闭",null); b.show();
     }
@@ -993,13 +1057,117 @@ public class MainActivity extends Activity {
     // ---------- sounds (generated wav + SoundPool) ----------
     private void initSounds(){
         try{
-            soundPool=new android.media.SoundPool.Builder().setMaxStreams(6).build();
+            soundPool=new android.media.SoundPool.Builder().setMaxStreams(10).build();
             sndShot=soundPool.load(writeWav("shot.wav",genNoise(0.13,0.9,1800)),1);
             sndHorn=soundPool.load(writeWav("horn.wav",genTone(0.35,420,0.6)),1);
             sndCrash=soundPool.load(writeWav("crash.wav",genNoise(0.3,0.8,300)),1);
             sndSwing=soundPool.load(writeWav("swing.wav",genNoise(0.09,0.35,900)),1);
             sndBusted=soundPool.load(writeWav("busted.wav",genTone(0.4,660,0.5)),1);
+            // 0.9.3: ambient + driving loops and one-shots (all procedural, RMS-checked host-side)
+            sndEngine=soundPool.load(writeWav("engine.wav",genEngine()),1);
+            sndRoad=soundPool.load(writeWav("road.wav",genLoopNoise(1.5,0.5,500)),1);
+            sndWind=soundPool.load(writeWav("wind.wav",genLoopNoise(2.0,0.55,900)),1);
+            sndCity=soundPool.load(writeWav("city.wav",genLoopNoise(3.0,0.35,250)),1);
+            sndSea=soundPool.load(writeWav("sea.wav",genSea()),1);
+            sndJoint=soundPool.load(writeWav("joint.wav",genThump()),1);
+            sndGull=soundPool.load(writeWav("gull.wav",genGull()),1);
+            sndStep=soundPool.load(writeWav("step.wav",genNoise(0.07,0.5,700)),1);
+            sndDoor=soundPool.load(writeWav("door.wav",genThump()),1);
         }catch(Exception ignored){}
+    }
+    /** Looped filtered noise (seamless-ish: crossfaded ends). */
+    private byte[] genLoopNoise(double sec,double vol,double decayHz){
+        int rate=22050, n=(int)(rate*sec); byte[] d=new byte[n*2]; double lp=0; double a=Math.min(1,decayHz/rate*6.28);
+        java.util.Random r=new java.util.Random(7); double[] s=new double[n];
+        for(int i=0;i<n;i++){ double w=r.nextDouble()*2-1; lp+=a*(w-lp); s[i]=lp; }
+        int fade=rate/10;
+        for(int i=0;i<fade;i++){ double f=(double)i/fade; s[i]=s[i]*f+s[n-fade+i]*(1-f); }
+        for(int i=0;i<n;i++){ short v=(short)(s[i]*vol*30000); d[i*2]=(byte)(v&0xff); d[i*2+1]=(byte)((v>>8)&0xff); }
+        return d;
+    }
+    /** Engine hum: 55Hz fundamental + harmonics, 1s seamless loop (integer cycles). */
+    private byte[] genEngine(){
+        int rate=22050, n=rate; byte[] d=new byte[n*2];
+        for(int i=0;i<n;i++){ double t=(double)i/rate;
+            double v=Math.sin(2*Math.PI*55*t)*0.6+Math.sin(2*Math.PI*110*t)*0.3+Math.sin(2*Math.PI*165*t)*0.15;
+            short s=(short)(v*0.55*30000); d[i*2]=(byte)(s&0xff); d[i*2+1]=(byte)((s>>8)&0xff); }
+        return d;
+    }
+    /** Sea waves: filtered noise with slow 4s swell envelope, seamless loop. */
+    private byte[] genSea(){
+        int rate=22050, n=rate*4; byte[] d=new byte[n*2]; double lp=0; double a=Math.min(1,600.0/rate*6.28);
+        java.util.Random r=new java.util.Random(11); double[] s=new double[n];
+        for(int i=0;i<n;i++){ double w=r.nextDouble()*2-1; lp+=a*(w-lp); s[i]=lp; }
+        int fade=rate/5;
+        for(int i=0;i<fade;i++){ double f=(double)i/fade; s[i]=s[i]*f+s[n-fade+i]*(1-f); }
+        for(int i=0;i<n;i++){ double env=0.45+0.55*Math.pow(0.5+0.5*Math.sin(2*Math.PI*i/(double)n),1.5);
+            short v=(short)(s[i]*env*0.7*30000); d[i*2]=(byte)(v&0xff); d[i*2+1]=(byte)((v>>8)&0xff); }
+        return d;
+    }
+    /** Short low thump (bridge expansion joint / car door). */
+    private byte[] genThump(){
+        int rate=22050, n=(int)(rate*0.16); byte[] d=new byte[n*2];
+        for(int i=0;i<n;i++){ double t=(double)i/rate; double env=Math.exp(-t*28);
+            double v=Math.sin(2*Math.PI*70*t)*env;
+            short s=(short)(v*0.9*30000); d[i*2]=(byte)(s&0xff); d[i*2+1]=(byte)((s>>8)&0xff); }
+        return d;
+    }
+    /** Seagull cry: two descending chirps. */
+    private byte[] genGull(){
+        int rate=22050, n=(int)(rate*0.7); byte[] d=new byte[n*2];
+        for(int i=0;i<n;i++){ double t=(double)i/rate; double v=0;
+            double t1=t, t2=t-0.32;
+            if(t1>=0&&t1<0.28) v+=Math.sin(2*Math.PI*(1400-900*t1/0.28)*t1)*Math.sin(Math.PI*t1/0.28)*0.5;
+            if(t2>=0&&t2<0.28) v+=Math.sin(2*Math.PI*(1300-800*t2/0.28)*t2)*Math.sin(Math.PI*t2/0.28)*0.45;
+            short s=(short)(v*30000); d[i*2]=(byte)(s&0xff); d[i*2+1]=(byte)((s>>8)&0xff); }
+        return d;
+    }
+    private int startLoop(int snd,float vol){
+        if(soundPool==null||snd==0) return 0;
+        return soundPool.play(snd,vol,vol,1,-1,1.0f);
+    }
+    private void setLoopVol(int stream,float vol,float rate){
+        if(soundPool==null||stream==0) return;
+        soundPool.setVolume(stream,vol,vol);
+        if(rate>0) soundPool.setRate(stream,rate);
+    }
+    private void stopLoop(int stream){ if(soundPool!=null&&stream!=0) soundPool.stop(stream); }
+    /** 0.9.3: per-tick ambient/driving audio from native state (hudLoop). */
+    private void updateAudio(JSONObject s){
+        if(soundPool==null) return;
+        float vol=save.vol;
+        boolean driving=s.optInt("driving")==1;
+        double spdKmh=s.optDouble("speed",0);
+        double pz=s.optDouble("pz",0);
+        boolean onBridge=s.optInt("onBridge")==1;
+        // city ambience always in game (quiet), sea near harbour
+        if(strCity==0) strCity=startLoop(sndCity,vol*0.35f); else setLoopVol(strCity,vol*0.35f,1.0f);
+        float seaV=(float)(Math.abs(pz)<700?vol*0.5f:0f);
+        if(strSea==0&&seaV>0) strSea=startLoop(sndSea,seaV); else setLoopVol(strSea,seaV,1.0f);
+        if(driving){
+            float engV=vol*(0.35f+0.4f*(float)Math.min(1.0,spdKmh/120.0));
+            float rate=0.8f+(float)Math.min(1.2,spdKmh/90.0); // pitch rises with speed
+            if(strEngine==0) strEngine=startLoop(sndEngine,engV); else setLoopVol(strEngine,engV,rate);
+            float roadV=vol*(float)Math.min(0.8,spdKmh/150.0);
+            if(strRoad==0) strRoad=startLoop(sndRoad,roadV); else setLoopVol(strRoad,roadV,1.0f);
+            float windV=onBridge?vol*(float)Math.min(0.9,0.3+spdKmh/120.0):0f;
+            if(strWind==0&&windV>0) strWind=startLoop(sndWind,windV); else setLoopVol(strWind,windV,1.0f);
+            // expansion-joint thumps every 24m on the bridge
+            if(onBridge&&spdKmh>8){
+                double jz=Math.floor(pz/24.0);
+                if(jz!=Math.floor(lastJointZ/24.0)&&lastJointZ!=0&&sndJoint!=0) soundPool.play(sndJoint,vol,vol,1,0,1.0f);
+            }
+            lastJointZ=(float)pz;
+        } else {
+            stopLoop(strEngine); strEngine=0; stopLoop(strRoad); strRoad=0; stopLoop(strWind); strWind=0;
+            // footsteps while walking (joystick pushed, on foot)
+            double jm=Math.hypot(joystick.dx,joystick.dy);
+            if(jm>0.25){
+                long now=System.currentTimeMillis();
+                long interval=jm>0.9?300:420;
+                if(now-lastStepMs>interval&&sndStep!=0){ soundPool.play(sndStep,vol*0.7f,vol*0.7f,1,0,1.0f); lastStepMs=now; }
+            }
+        }
     }
     private byte[] genNoise(double sec,double vol,double decayHz){
         int rate=22050, n=(int)(rate*sec); byte[] d=new byte[n*2]; double lp=0; double a=Math.min(1,decayHz/rate*6.28);
@@ -1028,7 +1196,7 @@ public class MainActivity extends Activity {
     private void put16(byte[] b,int o,int v){ b[o]=(byte)v; b[o+1]=(byte)(v>>8); }
     private void playSound(String s){
         if(soundPool==null) return;
-        int id=s.equals("shot")?sndShot:s.equals("horn")?sndHorn:s.equals("crash")?sndCrash:s.equals("swing")?sndSwing:s.equals("busted")?sndBusted:0;
+        int id=s.equals("shot")?sndShot:s.equals("horn")?sndHorn:s.equals("crash")?sndCrash:s.equals("swing")?sndSwing:s.equals("busted")?sndBusted:s.equals("gull")?sndGull:s.equals("door")?sndDoor:0;
         if(id!=0) soundPool.play(id,save.vol,save.vol,1,0,1.0f);
     }
 
@@ -1126,11 +1294,105 @@ public class MainActivity extends Activity {
             subScreen.setVisibility(View.GONE); paused=false; } });
         subBody.addView(close);
     }
-    private void showPhone(){
+    // ---------- 0.9.3 phone: raise 3D phone -> NOVA OS apps UI ----------
+    private boolean phoneRaised=false;
+    private void onPhoneBtn(){
+        if(!inGame) return;
+        if(!phoneRaised){
+            phoneRaised=true;
+            NativeBridge.nativeSetPhoneOut(true);
+            toast("已掏出手机，再按一次打开 NOVA OS");
+        } else {
+            showNovaPhone();
+        }
+    }
+    private void lowerPhone(){
+        phoneRaised=false;
+        try{ NativeBridge.nativeSetPhoneOut(false); }catch(Throwable ignored){}
+    }
+    /** NOVA OS home screen recreated in Java (style after the user's NOVA OS
+     *  phone project: status bar, NOVA brand, big clock, weather widget,
+     *  search bar, 4-column gradient app grid + dock, liquid glass). */
+    private void showNovaPhone(){
         if(!inGame) return;
         paused=true;
-        openSub("📱 手机");
-        subBody.addView(rowText("联系人（点任务接取）"));
+        openSub("NOVA OS");
+        // status bar: game clock + battery
+        LinearLayout status=new LinearLayout(this); status.setOrientation(LinearLayout.HORIZONTAL);
+        String clock="--:--";
+        if(lastState!=null){ double dt2=lastState.optDouble("dayTime",10); int hh=(int)dt2, mm=(int)((dt2-hh)*60); clock=String.format("%02d:%02d",hh,mm); }
+        int batt=100;
+        try{ android.content.Intent bi=registerReceiver(null,new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if(bi!=null) batt=bi.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL,100); }catch(Exception ignored){}
+        TextView st1=rowText(clock+"  ·  NOVA OS"); TextView st2=rowText("🔋 "+batt+"%");
+        status.addView(st1); status.addView(st2); subBody.addView(status);
+        TextView brand=mkText("N O V A",30,Color.WHITE); brand.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        subBody.addView(brand);
+        TextView bigClock=mkText(clock,44,Color.WHITE); bigClock.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        subBody.addView(bigClock);
+        String weather=lastState!=null&&lastState.optInt("rain")==1?"🌧 下雨，出行注意":"🌤️ 美好的一天，从这里开始";
+        LinearLayout wgt=new LinearLayout(this); wgt.setOrientation(LinearLayout.VERTICAL); wgt.setBackground(glass(70,120)); wgt.setPadding(18,12,18,12);
+        wgt.addView(rowText(weather)); wgt.addView(rowText("欢迎回来 · 你的数字空间已准备就绪"));
+        subBody.addView(wgt);
+        final android.widget.EditText search=new android.widget.EditText(this);
+        search.setHint("⌕ 搜索应用与功能"); search.setTextColor(Color.WHITE); search.setHintTextColor(Color.argb(150,255,255,255));
+        search.setBackground(glass(55,100)); search.setPadding(18,10,18,10);
+        subBody.addView(search);
+        final GridLayout grid=new GridLayout(this); grid.setColumnCount(4);
+        subBody.addView(grid);
+        final String[][] apps={
+            {"电话","☎","#34c759"},{"任务","✓","#ff9500"},{"地图","◎","#0a84ff"},{"浏览器","🌐","#5e5ce6"},
+            {"计算器","🧮","#ff6482"},{"设置","⚙","#8e8e93"},{"相机","📷","#ffd60a"},{"仓库","🎒","#64d2ff"}};
+        final Runnable[] rebuild=new Runnable[1];
+        rebuild[0]=new Runnable(){ public void run(){
+            grid.removeAllViews();
+            String q=search.getText().toString().trim();
+            for(final String[] a:apps){
+                if(q.length()>0&&!a[0].contains(q)) continue;
+                LinearLayout cell=new LinearLayout(MainActivity.this); cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER);
+                TextView icon=mkText(a[1],26,Color.WHITE); icon.setGravity(Gravity.CENTER);
+                GradientDrawable gd=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor(a[2]),Color.argb(255,30,30,60)});
+                gd.setCornerRadius(28); icon.setBackground(gd);
+                cell.addView(icon,new LinearLayout.LayoutParams(110,110));
+                TextView lb=mkText(a[0],13,Color.WHITE); lb.setGravity(Gravity.CENTER); cell.addView(lb);
+                cell.setPadding(10,10,10,10);
+                cell.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ onPhoneApp(a[0]); } });
+                grid.addView(cell);
+            }
+        }};
+        rebuild[0].run();
+        search.addTextChangedListener(new android.text.TextWatcher(){
+            public void afterTextChanged(android.text.Editable s){ rebuild[0].run(); }
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+        });
+        // dock
+        LinearLayout dock=new LinearLayout(this); dock.setOrientation(LinearLayout.HORIZONTAL); dock.setGravity(Gravity.CENTER);
+        dock.setBackground(glass(70,120)); dock.setPadding(10,8,10,8);
+        for(final String d:new String[]{"浏览器","地图","任务","设置"}){
+            Button b=rowBtn(d); b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ onPhoneApp(d); } });
+            dock.addView(b);
+        }
+        subBody.addView(dock);
+        Button close=rowBtn("收起手机（继续游戏）");
+        close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            subScreen.setVisibility(View.GONE); paused=false; lowerPhone(); } });
+        subBody.addView(close);
+    }
+    private void onPhoneApp(String name){
+        if(name.equals("电话")){ showContacts(); }
+        else if(name.equals("任务")){ showPhoneMissions(); }
+        else if(name.equals("地图")){ showBigMap(); }
+        else if(name.equals("浏览器")){ showPhoneBrowser(); }
+        else if(name.equals("计算器")){ showPhoneCalc(); }
+        else if(name.equals("设置")){ settingsFromGame=true; paused=true; showSettings(); }
+        else if(name.equals("相机")){ toast("相机：占位功能（截图请用系统截屏）"); }
+        else if(name.equals("仓库")){ showWarehouse(); }
+    }
+    private void showPhoneMissions(){
+        openSub("📋 任务");
+        subBody.addView(rowText("联系人发来的任务（点接取）"));
         for(final String[] m:MISSIONS){
             boolean done=save.completedMissions.contains(m[0]);
             LinearLayout row=new LinearLayout(this);
@@ -1139,14 +1401,99 @@ public class MainActivity extends Activity {
             b.setEnabled(!done);
             b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
                 save.activeMission=m[0]; save.save(); NativeBridge.nativeStartMission(m[0]);
-                subScreen.setVisibility(View.GONE); paused=false; toast("已接任务："+m[1]); } });
+                subScreen.setVisibility(View.GONE); paused=false; lowerPhone(); toast("已接任务："+m[1]); } });
             row.addView(b); subBody.addView(row);
         }
-        subBody.addView(rowText("地图标记：黄点=任务 · $=枪店 · +=诊所 · 车=车行 · 警=警局 · 白点=车辆 · 红点=敌人"));
-        Button close=rowBtn("关闭手机（继续游戏）");
-        close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
-            subScreen.setVisibility(View.GONE); paused=false; } });
-        subBody.addView(close);
+        Button back=rowBtn("返回手机桌面");
+        back.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showNovaPhone(); } });
+        subBody.addView(back);
+    }
+    private void showPhoneBrowser(){
+        openSub("🌐 浏览器");
+        subBody.addView(rowText("输入网址，用系统浏览器打开："));
+        final android.widget.EditText url=new android.widget.EditText(this);
+        url.setHint("https://"); url.setTextColor(Color.WHITE); url.setHintTextColor(Color.argb(150,255,255,255));
+        url.setBackground(glass(55,100)); url.setPadding(18,10,18,10);
+        subBody.addView(url);
+        Button go=rowBtn("打开");
+        go.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            String u=url.getText().toString().trim();
+            if(u.length()==0) u="https://www.baidu.com";
+            if(!u.startsWith("http")) u="https://"+u;
+            try{ startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(u))); }
+            catch(Exception e){ toast("打不开浏览器"); }
+        }});
+        subBody.addView(go);
+        Button back=rowBtn("返回手机桌面");
+        back.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showNovaPhone(); } });
+        subBody.addView(back);
+    }
+    private void showPhoneCalc(){
+        openSub("🧮 计算器");
+        final TextView disp=mkText("0",30,Color.WHITE); disp.setGravity(Gravity.RIGHT);
+        disp.setBackground(glass(60,100)); disp.setPadding(18,12,18,12);
+        subBody.addView(disp);
+        final double[] acc={0}; final String[] op={""}; final boolean[] fresh={true};
+        String[][] keys={{"7","8","9","÷"},{"4","5","6","×"},{"1","2","3","−"},{"0","C","=","+"}};
+        for(String[] row:keys){
+            LinearLayout lr=new LinearLayout(this);
+            for(final String k:row){
+                Button b=rowBtn(k); b.setLayoutParams(new LinearLayout.LayoutParams(110,70));
+                b.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                    String cur=disp.getText().toString();
+                    if(k.equals("C")){ disp.setText("0"); acc[0]=0; op[0]=""; fresh[0]=true; return; }
+                    if(k.equals("=")){
+                        double cur2=0; try{ cur2=Double.parseDouble(cur); }catch(Exception ignored){}
+                        double r=acc[0];
+                        if(op[0].equals("+")) r=acc[0]+cur2; else if(op[0].equals("−")) r=acc[0]-cur2;
+                        else if(op[0].equals("×")) r=acc[0]*cur2; else if(op[0].equals("÷")) r=cur2==0?0:acc[0]/cur2;
+                        disp.setText(r==Math.floor(r)?String.valueOf((long)r):String.valueOf(r));
+                        op[0]=""; fresh[0]=true; return;
+                    }
+                    if(k.equals("+")||k.equals("−")||k.equals("×")||k.equals("÷")){
+                        try{ acc[0]=Double.parseDouble(cur); }catch(Exception ignored){}
+                        op[0]=k; fresh[0]=true; return;
+                    }
+                    disp.setText(fresh[0]||cur.equals("0")?k:cur+k); fresh[0]=false;
+                }});
+                lr.addView(b);
+            }
+            subBody.addView(lr);
+        }
+        Button back=rowBtn("返回手机桌面");
+        back.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ showNovaPhone(); } });
+        subBody.addView(back);
+    }
+    // ---------- 0.9.3 big map ----------
+    private FrameLayout mapScreen; private MapView mapView;
+    private void buildMap(){
+        mapScreen=new FrameLayout(this); mapScreen.setBackgroundColor(Color.argb(230,8,12,10));
+        mapView=new MapView(this);
+        mapView.listener=new MapView.OnWaypoint(){ public void onWaypoint(float wx,float wz){
+            save.waypointX=wx; save.waypointZ=wz; save.hasWaypoint=true; save.save();
+            NativeBridge.nativeSetWaypoint(wx,wz,true);
+            toast("航点已设：青色光柱 + 小地图标记");
+        }};
+        mapScreen.addView(mapView,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout bar=new LinearLayout(this); bar.setOrientation(LinearLayout.HORIZONTAL);
+        Button clr=rowBtn("清除航点");
+        clr.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            save.hasWaypoint=false; save.save(); NativeBridge.nativeSetWaypoint(0,0,false); mapView.invalidate(); toast("航点已清除"); } });
+        Button cls=rowBtn("关闭地图");
+        cls.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            mapScreen.setVisibility(View.GONE); paused=false; lowerPhone(); } });
+        bar.addView(clr); bar.addView(cls);
+        mapScreen.addView(bar,lp(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL,0,0,0,20));
+        mapScreen.setVisibility(View.GONE);
+        root.addView(mapScreen,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void showBigMap(){
+        if(!inGame) return;
+        paused=true;
+        subScreen.setVisibility(View.GONE);
+        mapView.state=lastState;
+        mapScreen.setVisibility(View.VISIBLE);
+        mapView.invalidate();
     }
 
     // ---------- bag ----------
@@ -1160,17 +1507,32 @@ public class MainActivity extends Activity {
         paused=true;
         pullNativeToSave();
         bagScreen.removeAllViews();
-        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(24,18,24,18);
-        col.setBackground(glass(80,120));
+        // 0.9.3 Arena-Breakout-style split: LEFT character + gear, RIGHT grid.
+        LinearLayout split=new LinearLayout(this); split.setOrientation(LinearLayout.HORIZONTAL); split.setPadding(20,16,20,16);
+        split.setBackground(glass(80,120));
+        LinearLayout left=new LinearLayout(this); left.setOrientation(LinearLayout.VERTICAL); left.setGravity(Gravity.CENTER_HORIZONTAL);
+        CharacterView cv=new CharacterView(this);
+        cv.weaponId=lastState!=null?lastState.optString("weapon","m4a1"):"m4a1";
+        cv.armor=lastState!=null?lastState.optInt("armor",50):50;
+        left.addView(cv,new LinearLayout.LayoutParams(340,520));
+        String wid=cv.weaponId;
+        left.addView(rowText("主武器："+weaponName(wid)));
+        left.addView(rowText("副武器：手枪"));
+        left.addView(rowText("护甲："+cv.armor+" · 头盔：帽子"));
+        left.addView(rowText("背包："+save.warehouseCells()+"/64 格"));
+        split.addView(left);
+        LinearLayout col=new LinearLayout(this); col.setOrientation(LinearLayout.VERTICAL); col.setPadding(16,0,0,0);
         TextView t=mkText("背包（本局战利品已同步到仓库）· 仓库 "+save.warehouseCells()+"/64 格",17,Color.WHITE);
         col.addView(t);
         col.addView(buildGrid(save.warehouse,8,8,true));
         TextView med=mkText("药品：绷带×"+save.meds.getOrDefault("bandage",0)+" 止痛×"+save.meds.getOrDefault("painkiller",0)+" 手术×"+save.meds.getOrDefault("surgery",0)+" 医疗包×"+save.meds.getOrDefault("medkit",0),13,Color.WHITE);
         col.addView(med);
+        col.addView(rowText("点物品可出售或丢弃（丢弃会扔到地上，可捡回）"));
         Button close=mkBtn("关闭",16);
         close.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ bagScreen.setVisibility(View.GONE); paused=false; } });
         col.addView(close);
-        bagScreen.addView(col,lp(-2,-2,Gravity.CENTER,0,0,0,0));
+        split.addView(col);
+        bagScreen.addView(split,lp(-2,-2,Gravity.CENTER,0,0,0,0));
         bagScreen.setVisibility(View.VISIBLE);
     }
 
