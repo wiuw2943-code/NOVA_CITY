@@ -1,0 +1,35 @@
+{
+  "lod": "LOD0=detailed+detail LOD1=detailed LOD2=original",
+  "buildings": 749,
+  "shopfront_bands": 457,
+  "neon_signs": 220,
+  "roof_props": 1496,
+  "roads_ways": 1130,
+  "crosswalks": 38,
+  "traffic_lights": 71,
+  "lamps": 543,
+  "trees": 980,
+  "benches": 220,
+  "bins": 220,
+  "bollards": 402,
+  "bus_stops": 46,
+  "rail_posts": 135,
+  "tris": {
+    "buildings": 47227,
+    "roads": 11188,
+    "ground": 4384,
+    "water": 2992,
+    "hills": 72,
+    "detail_layer": 166862,
+    "lod1_base": 65863,
+    "lod0_total": 232725
+  },
+  "materials_base": 14,
+  "materials_detail": 16,
+  "draw_calls_est_lod0": 30,
+  "glb_bytes": {
+    "lod1_detailed": 4957140,
+    "detail_layer": 12927864,
+    "lod0_combined": 17884792
+  }
+}

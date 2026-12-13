@@ -1,0 +1,20 @@
+{
+  "intact": {
+    "tris": 576,
+    "verts": 336,
+    "objects": 9,
+    "bytes": 44112
+  },
+  "damaged": {
+    "tris": 3876,
+    "verts": 1992,
+    "objects": 12,
+    "bytes": 162684
+  },
+  "wrecked": {
+    "tris": 3876,
+    "verts": 1992,
+    "objects": 12,
+    "bytes": 176604
+  }
+}

@@ -1,0 +1,22 @@
+; Engine configuration file.
+; 主角捏脸系统样例 (Godot 4.8)
+
+config_version=5
+
+[application]
+
+config/name="Hero Creator 主角捏脸"
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.8", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/handheld/orientation="landscape"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.09, 0.11, 0.16, 1)

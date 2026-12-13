@@ -1,0 +1,86 @@
+{
+	"budget": {
+		"draw_calls_max": 220,
+		"lod0_within_budget": true,
+		"tris_max": 350000
+	},
+	"detail_layer_tris": 166862,
+	"detailed_tris": 65863,
+	"draw_call_est_lod0": 161,
+	"draw_call_est_lod1": 145,
+	"draw_call_est_lod2": 138,
+	"note": "visible tris/draw calls counted per LOD (MultiMesh instances expanded for tris, 1 draw call each); shadow pass excluded; real GPU numbers need device test",
+	"npc_animations": {
+		"NPC_00_character-female-a": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_01_character-male-c": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_02_character-worker": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_03_character-female-a": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_04_character-male-c": {
+			"count": 32,
+			"playing": "idle"
+		},
+		"NPC_05_character-worker": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_06_character-female-a": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_07_character-male-c": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_08_character-worker": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_09_character-female-a": {
+			"count": 32,
+			"playing": "idle"
+		},
+		"NPC_10_character-male-c": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_11_character-worker": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_12_character-female-a": {
+			"count": 32,
+			"playing": "idle"
+		},
+		"NPC_13_character-male-c": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_14_character-worker": {
+			"count": 32,
+			"playing": "walk"
+		},
+		"NPC_Knight": {
+			"count": 76,
+			"playing": "Walking_A"
+		}
+	},
+	"npc_count": 16,
+	"scene_load_ms_headless": 622,
+	"traffic_cars": 24,
+	"traffic_multimesh_draw_calls": 16,
+	"visible_tris_lod0": 328488,
+	"visible_tris_lod1": 161626,
+	"visible_tris_lod2": 127989
+}
